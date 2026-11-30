@@ -1,0 +1,87 @@
+---
+id: "01M8PB4CZ73CXQR629C9YYRSAT"
+title: "#698 破壊的な操作の決まりの要点を、Codex 向けの要約に足す"
+date: 2026-11-30
+type: episode
+status: draft
+related:
+  - type: parent_issue
+    ref: "https://github.com/stlwolf/ai-development-hub/issues/698"
+    reason: "本 episode の作業対象"
+  - type: reference
+    ref: "https://github.com/stlwolf/ai-development-hub/pull/697"
+    reason: "検査が置き場のルールを全部見るようにした PR。この欠けはそこで分かった"
+  - type: reference
+    ref: "canonical/rules/careful-operations-rule.md"
+    reason: "要約する元のルール"
+  - type: reference
+    ref: "https://developers.openai.com/codex/hooks"
+    reason: "Codex の hook が信頼の登録まで走らないこと、PreToolUse が shell のコマンドを Bash として見ることの一次情報"
+tags: [codex, agents-md, careful-operations, guardrails-check]
+---
+
+# #698 破壊的な操作の決まりの要点を、Codex 向けの要約に足す
+
+## なぜこの作業が始まったか
+
+Codex に配っている決まりは `canonical/codex/AGENTS.md`（ルールの要点を1行ずつにまとめた要約）だけで、ルールの全文は配っていない。破壊的な操作の決まり（`canonical/rules/careful-operations-rule.md`）は要約に載っておらず、PR #697 で検査（`scripts/check-codex-guardrails.sh`）が置き場のルールを全部見るようになったときに、除外の表に理由つきで残った。owner は 2026-11-27 に「安全の決まりだけを先に足し、渡し方の形は #600 で決める」と決め、2026-11-30 にこの issue を統括が子に任せる小さな直しに入れた。
+
+## この単位の入力
+
+- brief: 統括の委譲の書面（gitignored の作業層）。plan は書かない。認識合わせと設計SO は省き、実装SO（弱・Codex 1レーン）と Copilot 1ラウンドとテストは通す。
+- 境界: `evidence-verification-rule`・`workflow-awareness-rule` は除外の表に残す。Codex への渡し方の形（#600）は決めない。`~/.codex/` の実物を直接編集しない。sync を実物の家のディレクトリに対して実行しない。
+- 注入された knowledge item（統括が採用した3件）:
+  - `01M1VTJJFF1TK067ZX3X912G0P`（常時ロードされる配布物から、別の層が持つことを根拠に規定を書かないとき）: hook が Codex の環境で本当に止めるかを確かめ、確かめていない操作は要約に残す。
+  - `01M50MBKVB6T9QCKEGB8ZG1SET`（文面の変更を文字列の検査で受け入れるとき）: 足した行を部分に分けて1つずつ戻し、検査かテストのどれかが落ちるかを確かめ、落ちない部分は報告に書く。
+  - `01M54X75SV448T2R5Z7MR32E0G`（bash 3.2 でテストの合否を終了コードで読むとき）: 件数の行を両方の bash で比べる。
+
+## 作業の記録
+
+### Step 0: 着手（2026-11-30 22:43）
+
+- baseline: `origin/master` `7ff686f`。
+- worktree: `wt switch --create 'fix/#698_codex_careful_operations' --base master --no-cd`。接頭辞は `fix/` にした。足すのは要約の1行と検査の表の直しで、文書の追加ではなく、Codex に安全の決まりが届いていない欠けを塞ぐ直しだからである。同じ要約にルールを足した #166 は `docs(codex)` だったが、あれは新しく作ったルールを載せたもので、欠けの修正ではなかった。
+- 変更前の件数（bash 5.2.37 と `/bin/bash` 3.2.57 で同じ）: 検査は `Guardrails check passed (12 rule(s): 9 checked, 3 excluded)`、テストは `=== RESULT: pass=24 fail=0 ===`。brief の `=== Results:` ではなく、この行で比べる。
+
+### 判断: hook が止める操作の族も「hook が走っていないときは自分で断る」として要約に書く（2026-11-30 22:50）
+
+issue 本文は「止める hook は Codex にも配っているので、hook が止める操作は機械が止める。届いていないのは文でしか伝えていない部分である」と書き、足す中身を「実行の前に確認する操作の種類」と「hook が見えない形の削除を自分で断ること」の2つにしている。knowledge item `01M1VTJJFF1TK067ZX3X912G0P` に従い、前半の「機械が止める」を Codex の環境で確かめた。
+
+- 配線はある。`canonical/hooks/codex.hooks.json` は `PreToolUse` の matcher `Bash` に `block-destructive.sh` と `block-force-push.sh` を置き、どちらも止めるときは exit 2 で終わる。Codex の公式の hooks の文書（https://developers.openai.com/codex/hooks ・2026-11-30 取得）には、shell のコマンドは `PreToolUse` で `Bash` として見えること、exit 2 で止められることが書いてある。
+- しかし、走ることは配布の時点では決まらない。同じ文書に「Non-managed hooks must be reviewed and trusted before they run」「changed hooks are marked for review and skipped until trusted」とある。hub の `canonical/hooks/README.md` の「Codex の hook の信頼と、engine の子のための hook」節にも、未登録の hook は黙って飛ばされると実機の記録がある。hooks の機能自体も `config.toml` の `[features].hooks = true` が要る実験的な機能である。手元の `~/.codex/config.toml` では `pre_tool_use` の3本が登録済みだったが、これは1つの環境で確かめたことにすぎない。AGENTS.md は sync の先のすべての Codex に届くので、登録されていない環境（新しい機械・hook の定義を変えた直後・登録を飛ばした起動）では、hook が止めるはずの操作を止めるものが無くなる。
+- 元のルールも、hook の無い環境では Blocked の族を自分で断るよう書いている（`careful-operations-rule.md` の「Precedence」節）。
+
+そこで、issue の2つに加えて「hook が走っていないときは Blocked の族を自分で断る」を1つの節で足し、族の名前を1文で並べる。hook が見えない形の削除を断るにも、どの対象が Blocked かを知らないと断れないので、族の列挙は issue の2つ目のためにも要る。表は写さず、確認する操作は種類の名前で並べ、コマンドは対象が実行時に決まる削除の3つだけ例に出す。
+
+昇格の印: Codex に配る hook は信頼の登録まで走らないので、「hook が止めるから要約に書かない」は Codex では成り立たない
+
+### Step 1: 要約・検査の表・テストを直した（2026-11-30 22:55）
+
+- `canonical/codex/AGENTS.md` の「Core Principles」に `15. Careful Operations` を1項目で足した。既定の決め方（名前から作った見出しの語 `Careful Operations` を大文字と小文字を区別せずに探す）で載っていると読まれるので、検査の表に語の行は足していない。中身は3つの文で、確認する操作の種類、hook が見えない形と hook が走っていないときに自分で断ること、Blocked の族の列挙である。
+- `scripts/check-codex-guardrails.sh` の表 `RULE_TABLE` から `careful-operations-rule|excluded|…` の行を外した。
+- `tests/scripts/test_check_codex_guardrails.sh` を直した。
+  - 足した場面: 陽性対照に「`Careful Operations` の行を抜くと rc=1 で `careful-operations-rule (pattern:` が出る」、除外の節に「`Excluded: careful-operations-rule` が WARN に出ない」。
+  - 合わせた場面: 「除外は WARN に出る」の対象を `evidence-verification-rule` に、「除外の表にあるルールが置き場に無くても rc=1」で消すルールを `evidence-verification-rule` に替えた。どちらも除外の表に残るルールでないと、場面の名前と中身が合わなくなる。
+- `scripts/README.md` は直していない。除外の一覧も本数も書いておらず、`excluded` の行の説明は一般の形のままで正しい。
+
+### 失敗: 表から読む名前の本数の下限が、外した行の分だけ足りなくなった（2026-11-30 22:57）
+
+最初の実行で、テストの「検査の表から名前を読めた」が落ちた（`pass=26 fail=1`）。この場面は、検査の表から読んだ名前の本数が `-ge 8` であることを見ている。8 は #697 の時点の表の名前の本数で、`careful-operations-rule` の行を外すと 7 になる。issue 本文は「除外の本数を見ている場面があれば直す」と書いていたが、この場面は除外の本数ではなく表の名前の本数を見ており、issue の列挙には入っていなかった。下限を 7 にし、下限が表の名前の本数であること、名前を外したら合わせて下げることをコメントに書いた。
+
+### Step 2: 受け入れの確かめ（2026-11-30 23:02）
+
+- 件数の行（bash 5.2.37 と `/bin/bash` 3.2.57）: 検査は両方で `Guardrails check passed (12 rule(s): 10 checked, 2 excluded)`。テストは両方で `=== RESULT: pass=27 fail=0 ===`、終了コード 0。2つの bash のテストの出力を別のファイルに取って `diff` し、全文が同じだった。
+- 変更前の master（`7ff686f`）の `AGENTS.md` と検査の表に、新しいテストを当てた（`git archive` で一時の場所に写した）。両方の bash で `pass=24 fail=3` になり、落ちたのは足した3つの場面（抜くと rc=1・欠けた名前が出る・WARN に出ない）だった。
+- `shellcheck scripts/check-codex-guardrails.sh tests/scripts/test_check_codex_guardrails.sh` は何も出さずに通った。触った4つのファイルに制御文字が無いことを `grep -nP` で確かめた。
+- knowledge item `01M50MBKVB6T9QCKEGB8ZG1SET` に従い、足した項目を部分に分けて1つずつ戻した写しに、検査とテストを当てた。
+
+| 戻し方 | 検査 | テスト |
+|---|---|---|
+| 項目を丸ごと消す | 落ちる | 落ちる（`fail=7`） |
+| 見出しを別の語に書き換える | 落ちる | 落ちる（`fail=7`） |
+| 確認する操作の種類の文を消す | 通る | 通る |
+| hook が見えない形と hook が走っていないときに断る文を消す | 通る | 通る |
+| Blocked の族の列挙を消す | 通る | 通る |
+| 見出しだけ残して中身を全部消す | 通る | 通る |
+
+検査が見ているのは見出しの語だけで、中身の3つの文はどれも、消しても検査とテストは通る。ほかの14項目も見出しの語だけを見ており、この検査は「載っているか」を見る検査で、中身を固定する検査ではない。中身を語の行で固定すると、検査の役目を変える判断になり、この issue の範囲を越えるので入れていない。中身は実装SO と Copilot のレビューで見る。報告にもこの表を書く。
