@@ -85,3 +85,28 @@ issue 本文は「止める hook は Codex にも配っているので、hook �
 | 見出しだけ残して中身を全部消す | 通る | 通る |
 
 検査が見ているのは見出しの語だけで、中身の3つの文はどれも、消しても検査とテストは通る。ほかの14項目も見出しの語だけを見ており、この検査は「載っているか」を見る検査で、中身を固定する検査ではない。中身を語の行で固定すると、検査の役目を変える判断になり、この issue の範囲を越えるので入れていない。中身は実装SO と Copilot のレビューで見る。報告にもこの表を書く。
+
+- `projects/orchestration-engine/tests/test_codex_dist.sh`（この検査を呼ぶ既存のテスト。PR #697 の本文で知った）も、両方の bash で `=== RESULT: pass=22 fail=0 ===` だった。
+
+### Step 3: 実装SO（弱・Codex 1レーン）の採否（2026-11-30 23:20）
+
+- 実行: `so-compare --codex-only`・`SO_TIMEOUT=480`。meta は `exit_code=0`・`timeout_status=success`・`tool_status=not_observed`・89 秒・`model_resolved=gpt-6.1-sol`（出所は設定の値で、観測値ではない）・`codex-cli 0.172.0`。出力は worktree の `tmp/so-698-impl/`（gitignored）。依頼文は、変更の目的・確認済みの事実・反証してほしい4つの仮定（要約の忠実さ・hook が走らないときの一文を足す判断・長さ・テストの変更）で組んだ。
+- 採った指摘:
+  - 安全な例外が広がっていた。`outside build/cache dirs` は、用途がビルドやキャッシュなら任意のディレクトリを例外にできる書き方で、ルールの「Exceptions」節は `node_modules` など10個の名前で限っている。たとえば hook が走らない環境で、一覧に無い `/srv/compiler-output` をビルドの出力だとして消すと、要約では許され、ルールでは断る対象になる。hook の `SAFE_DIRS_RE` も同じ10個の名前の完全一致で見ていることを確かめ、名前を並べる形に直した。
+  - `docker system prune` が確認の対象として読めなかった。`deleting or force-stopping containers` は、動いていないイメージやボリュームをまとめて消す操作を含むと読めない。`pruning Docker images/containers/volumes` と `force-removing or stopping containers` に分けた。
+- 一部だけ採った指摘: 長さを削る案として、`Concretizes Safe Operations.` と「Codex は trust の後でないと hook を走らせない」の2つを消せると言われた。前者は消した。後者は残した。SO の指摘とは別に、元の文の「hook が走っていないとき（`when hooks are not running`）は断る」は、Codex から見て hook が走っているかを確かめる手段が無く、条件として使えないことに気づいたためである。文を「Blocked の操作は自分で断り、hook が止めることを当てにしない」と条件の無い形に替え、trust の一文はその理由として残した。元のルールでも Blocked は「hook があれば機械が止め、無ければ自分で断る」ので、どちらの場合も実行しないことに変わりはなく、意味は変えていない。
+
+昇格の印: 常時読まれる要約に書く条件は、読む側のエージェントが自分で確かめられるものにする（「hook が走っていないとき」は Codex から見えない）
+- 問題なしとされた点: hook が走らないときの手当てを足す判断（ルールの「Precedence」節と公式の文書に合う）・テストの変更（`evidence-verification-rule` は除外の表に残る・表の名前は7本・bash 3.2 で使えない書き方は無い）。
+- 直したあと、検査とテストを両方の bash で回し直した。件数の行は Step 2 と同じで、2つの bash の出力の全文も同じだった。部分を戻す表も同じ結果だった。
+
+### 範囲外の発見: bash 3.2 で一時ファイルを作れないと、検査が語の欠けを見逃して通る（2026-11-30 23:15）
+
+実装SO が、範囲外の欠陥として報告した。`scripts/check-codex-guardrails.sh` の `check_rule` は、語の一覧を here-string（`done <<< "$patterns"`）で読む。bash 3.2 は here-string に一時ファイルを使うので、一時ファイルを作れない環境では読めず、ループが一度も回らないまま `return 0` で終わる。SO の Codex のレーンは読み取り専用の sandbox で動いていたので、そこで出た。
+
+手元で再現した。`AGENTS.md` から `Output Contract` の行を抜いた写しに、一時ファイルの置き場への書き込みを禁じた `sandbox-exec` の中で検査を当てた。
+
+- `/opt/homebrew/bin/bash`（5.2）: rc=1。`Guardrails check failed (1 problem(s) / 12 rule(s))`。
+- `/bin/bash`（3.2）: rc=0。`cannot create temp file for here document` が5回出たうえで `Guardrails check passed (12 rule(s): 10 checked, 2 excluded)`。
+
+here-string は master（`7ff686f`）の116行目に既にあり、この PR が入れたものではない。通常の環境（一時ファイルを作れる）では起きない。この issue の範囲は要約と除外の表なので、直さずに統括へ報告する。直し方は、here-string をやめて一時ファイルの要らない読み方にし、読めなかったことを成功として扱わないことである。
