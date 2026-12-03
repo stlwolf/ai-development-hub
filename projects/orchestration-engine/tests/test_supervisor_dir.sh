@@ -72,6 +72,18 @@ ck "名前のある lease に、別の名前のフォルダの席の宣言" "1" 
 ck "合わないときは理由を1行出す" "1" "$(oe_supervisor_board_matches /w/.oe/START-HERE.md beta 2>&1 | grep -c .)"
 ck "席の宣言が空なら rc 2" "2" "$(rc_of oe_supervisor_board_matches "" beta)"
 
+echo "=== (5) symlink を含むパスと、ワークスペースの照合（Copilot の指摘・PR #700） ==="
+TD="$(mktemp -d)"; trap 'rm -rf "$TD"' EXIT
+mkdir -p "$TD/w/.oe/supervisors/gamma/sub" "$TD/w/.oe/supervisors/beta" "$TD/v/.oe/supervisors/beta"
+ln -s ../gamma/sub "$TD/w/.oe/supervisors/beta/link"
+ck "symlink をたどってから名前を決める（beta/link/.. は gamma）" "gamma" "$(oe_supervisor_name_of_board "$TD/w/.oe/supervisors/beta/link/../board.md")"
+ck "symlink のパスは beta の lease との対応を通さない" "1" "$(rc_of oe_supervisor_board_matches "$TD/w/.oe/supervisors/beta/link/../board.md" beta)"
+ck "同じワークスペースの同じ名前なら通る" "0" "$(rc_of oe_supervisor_board_matches "$TD/w/.oe/supervisors/beta/S.md" beta "$TD/w")"
+ck "別のワークスペースの同じ名前は通さない" "1" "$(rc_of oe_supervisor_board_matches "$TD/v/.oe/supervisors/beta/S.md" beta "$TD/w")"
+ck "名前の無い統括どうしは、ワークスペースを照らさない（いまの使い方のまま）" "0" "$(rc_of oe_supervisor_board_matches "$TD/v/.oe/S.md" "" "$TD/w")"
+ck "名前のある lease に、別のワークスペースの .oe 直下の席の宣言は通さない" "1" "$(rc_of oe_supervisor_board_matches "$TD/v/.oe/S.md" beta "$TD/w")"
+ck "作業層の外の席の宣言は、ワークスペースを照らさない（いまの使い方のまま）" "0" "$(rc_of oe_supervisor_board_matches "$TD/notes/board.md" "" "$TD/w")"
+
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
 [ "$FAIL" -eq 0 ] || exit 1

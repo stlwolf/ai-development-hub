@@ -145,9 +145,10 @@ _handoff_default() {
 }
 # 統括の lease の名前と、席の宣言の置き場が合うかを確かめる（DJ-16）。合わなければ理由を stderr に出して rc 1。
 _board_matches_lease() { # <席の宣言> <lease の記録の JSON>
-  local lname
+  local lname lws
   lname="$(printf '%s' "${2:-}" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
-  oe_supervisor_board_matches "${1:-}" "$lname"
+  lws="$(printf '%s' "${2:-}" | jq -r '.workspace // ""' 2>/dev/null)" || lws=""
+  oe_supervisor_board_matches "${1:-}" "$lname" "$lws"
 }
 # 引き継ぎ文書が統括ごとのフォルダの中にあるなら、その名前が lease の統括の名前と同じであることを確かめる
 # （#671 DJ-16 の補正）。名前のある統括の引き継ぎ文書を渡したのに、別の統括（名前の無い統括を含む）の席の宣言を渡すと、

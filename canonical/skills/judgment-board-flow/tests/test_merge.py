@@ -88,8 +88,9 @@ class Workspace:
             for ev in events:
                 f.write(json.dumps(ev, ensure_ascii=False) + "\n")
 
-    def merged(self):
-        with open(os.path.join(self.ws, ".oe", "board-merged.json"), encoding="utf-8") as f:
+    def merged(self, name=""):
+        d = os.path.join(self.ws, ".oe") if not name else os.path.join(self.ws, ".oe", "supervisors", name)
+        with open(os.path.join(d, "board-merged.json"), encoding="utf-8") as f:
             return json.load(f)
 
     def close(self):
@@ -155,7 +156,9 @@ class TestMerge(unittest.TestCase):
         self.w.put("beta", b)
         rc, _, err = run("merge", self.w.ws, "--header", "beta")
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.w.merged()["title"], "統括 beta の判断ボード")
+        # 合わせたデータは出し直す統括の置き場に書く（2人がほぼ同時に合わせても上書きし合わない・Copilot の指摘）
+        self.assertEqual(self.w.merged("beta")["title"], "統括 beta の判断ボード")
+        self.assertFalse(os.path.exists(os.path.join(self.w.ws, ".oe", "board-merged.json")))
         rc, _, _ = run("merge", self.w.ws, "--header", "gamma", "--no-check")
         self.assertEqual(rc, 1)
 
@@ -203,6 +206,16 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         with open(p, encoding="utf-8") as f, open(os.path.join(self.w.ws, ".oe", "board-merged.json"), encoding="utf-8") as g:
             self.assertEqual(f.read(), g.read())
+
+    def test_answered_input_stops(self):
+        a = example()
+        a["status"] = "answered"
+        a["answers"] = {}
+        self.w.put("", a)
+        self.w.put("beta", shifted(example(), "sup_beta_", 100))
+        rc, _, err = run("merge", self.w.ws, "--no-check")
+        self.assertEqual(rc, 1)
+        self.assertIn("live", err)
 
     def test_tabs_in_input_stop(self):
         a = example()
@@ -268,6 +281,23 @@ class TestNextNumber(unittest.TestCase):
         self.w.put("beta", shifted(example(), "sup_beta_", 0))
         rc, out, _ = run("next-number", self.w.ws)
         self.assertTrue(int(out.strip()[1:]) > 300, out)
+
+    def test_first_counter_reads_history(self):
+        """カウンタを初めて作るときは、出したページに残る番号（取り下げた問いを含む）も数える（Copilot の指摘）。"""
+        self.w.put("", example())
+        with open(os.path.join(self.w.ws, ".oe", "page-board-personal.html"), "w", encoding="utf-8") as f:
+            f.write("<p>Q150 は取り下げた</p><p>候補80</p>")
+        rc, out, _ = run("next-number", self.w.ws)
+        self.assertEqual(out.strip(), "Q151")
+        rc, out, _ = run("next-number", self.w.ws, "--kind", "row")
+        self.assertEqual(out.strip(), "候補81")
+
+    def test_at_least(self):
+        self.w.put("", example())
+        rc, out, _ = run("next-number", self.w.ws, "--at-least", "200")
+        self.assertEqual(out.strip(), "Q200")
+        rc, out, _ = run("next-number", self.w.ws)
+        self.assertEqual(out.strip(), "Q201")
 
     def test_stale_lock_is_reclaimed(self):
         self.w.put("", example())

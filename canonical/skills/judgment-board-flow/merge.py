@@ -9,7 +9,8 @@
   やめた統括のデータは board.closed.json に名前を変えるので、ここでは読まない。
 
 サブコマンド:
-  merge        全員のデータを読んで1つのデータ（既定 .oe/board-merged.json）に合わせる。データが1つなら元と同じ
+  merge        全員のデータを読んで1つのデータに合わせる（既定の置き場は、出し直す統括〔--header〕の置き場の
+               board-merged.json。2人がほぼ同時に合わせても、互いの合わせたデータを上書きしない）。データが1つなら元と同じ
                中身をそのまま写す（タブを足さない）。2つ以上なら「いま決めること」と「記録」の2段に統括ごとのタブを
                置く（1段目に判定カードの節と選ぶ表、2段目にそれ以外の表）。合わせたあと、隣のスキル html-one-pager の
                build.py check を通す（カードの key と Q・候補 の番号の統括どうしの重なりは、そこで止まる）。
@@ -218,6 +219,10 @@ def merge(ws, header_name=None):
             raise Bad("統括ごとのデータにはタブを書かない（合わせるときにタブを作る）: %s" % path)
         if not isinstance(d.get("sections"), list):
             raise Bad("sections が並びでない: %s" % path)
+        if d.get("status") != "live" or "answers" in d:
+            # 判断ボードは回答済みにせず live のまま使う（judgment-board-flow の1節）。ほかの統括の未回答のカードと
+            # 1枚に合わせるので、1人の状態をページ全体に当てられない（Copilot の指摘・PR #700）。
+            raise Bad("判断ボードのデータは status を live にし、answers を持たない（決まった問いは表へ移す）: %s" % path)
         datas.append((name, path, d))
     if len(datas) > MAX_TABS_PER_ROW:
         raise Bad("統括が %d 人いる。1段に置けるタブは %d つまでなので、1枚に合わせられない" % (len(datas), MAX_TABS_PER_ROW))
@@ -256,7 +261,14 @@ def cmd_merge(args):
     ws = os.path.abspath(args.workspace)
     if not os.path.isdir(oe_dir(ws)):
         raise Fail("作業層が無い: %s" % oe_dir(ws))
-    out = args.out or os.path.join(oe_dir(ws), "board-merged.json")
+    if args.out:
+        out = args.out
+    elif args.header:
+        if not valid_name(args.header):
+            raise Fail("--header の統括の名前の形が違う: %s" % args.header)
+        out = os.path.join(oe_dir(ws), SUPERVISORS_DIR, args.header, "board-merged.json")
+    else:
+        out = os.path.join(oe_dir(ws), "board-merged.json")
     text, names = merge(ws, args.header)
     write_atomic(out, text)
     print("合わせた: %s（統括 %d 人: %s）" % (out, len(names), "・".join(n or "名前なし" for n in names)), file=sys.stderr)
@@ -341,6 +353,36 @@ def _remove_dir(path):
     os.rmdir(path)
 
 
+def numbers_in_history(ws):
+    """作業層に残る出したページ（page-board*.html）とデータの写し（board*.json*）から、Q と候補の最大の番号を拾う。"""
+    mq, mr = 0, 0
+    dirs = [oe_dir(ws)]
+    sdir = os.path.join(oe_dir(ws), SUPERVISORS_DIR)
+    if os.path.isdir(sdir):
+        dirs += [os.path.join(sdir, n) for n in sorted(os.listdir(sdir)) if valid_name(n)]
+    qre = re.compile(r"(?<![A-Za-z0-9_])Q([1-9][0-9]*)(?![0-9])")
+    rre = re.compile(r"候補([1-9][0-9]*)(?![0-9])")
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for n in sorted(os.listdir(d)):
+            if not (n.startswith("page-board") or n.startswith("board")):
+                continue
+            p = os.path.join(d, n)
+            if not os.path.isfile(p) or n.endswith(".jsonl"):
+                continue
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            for m in qre.finditer(text):
+                mq = max(mq, int(m.group(1)))
+            for m in rre.finditer(text):
+                mr = max(mr, int(m.group(1)))
+    return mq, mr
+
+
 def lock(path):
     """mkdir で取る。置き去りのロックの引き取りは、引き取りのロック（<path>.reclaim）を持つ1人だけが、
     その中で置き去りであることを確かめ直してから行う（取ったばかりの他人のロックを消さないため・実装SO の指摘）。"""
@@ -405,7 +447,15 @@ def cmd_next_number(args):
                     if isinstance(c.get(k), int) and c[k] >= 0:
                         cur[k] = c[k]
         mq, mr = used_numbers(ws)
-        last = max(cur[args.kind], mq if args.kind == "q" else mr)
+        if not os.path.exists(counter):
+            # カウンタを初めて作るときは、取り下げた問いなど、いまのデータと台帳に番号が残っていないものも数える。
+            # 出したページと、データの写し（*.bak*）に残る番号を拾う（多めに数えても番号を飛ばすだけで害は無い・
+            # Copilot の指摘・PR #700）。それでも拾えない過去の番号は --at-least で渡す。Q と候補の両方をカウンタに残す。
+            pq, pr = numbers_in_history(ws)
+            cur["q"] = max(cur["q"], mq, pq)
+            cur["row"] = max(cur["row"], mr, pr)
+        floor = (args.at_least - 1) if args.at_least else 0
+        last = max(cur[args.kind], mq if args.kind == "q" else mr, floor)
         got = list(range(last + 1, last + 1 + args.count))
         cur[args.kind] = got[-1]
         write_atomic(counter, json.dumps(cur, ensure_ascii=False) + "\n")
@@ -449,7 +499,7 @@ def parser():
     sub = p.add_subparsers(dest="cmd")
     m = sub.add_parser("merge", help="全員のデータを1つのデータに合わせ、build.py check を通す")
     m.add_argument("workspace", help="統括のワークスペース（作業層 .oe/ の親）")
-    m.add_argument("-o", "--out", help="合わせたデータの置き場（既定 <workspace>/.oe/board-merged.json）")
+    m.add_argument("-o", "--out", help="合わせたデータの置き場（既定は出し直す統括の置き場の board-merged.json）")
     m.add_argument("--header", help="ページのヘッダー（題・目的・送り元）を取る統括の名前（名前の無い統括は空の文字列。既定は並びの先頭）")
     m.add_argument("--build", help="html-one-pager の build.py のパス（既定は隣のスキルのフォルダ）")
     m.add_argument("--no-check", action="store_true", help="合わせたデータを build.py check に通さない")
@@ -457,6 +507,7 @@ def parser():
     n.add_argument("workspace")
     n.add_argument("--kind", choices=("q", "row"), default="q", help="q は Q<数字>、row は 候補<数字>")
     n.add_argument("--count", type=int, default=1)
+    n.add_argument("--at-least", type=int, default=0, help="この番号より小さい番号は振らない（カウンタを初めて作るとき、前に案内した番号の続きを渡す）")
     u = sub.add_parser("latest-url", help="全員の台帳の published のうち最も新しい URL と版を出す")
     u.add_argument("workspace")
     return p

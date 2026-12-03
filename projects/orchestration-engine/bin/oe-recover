@@ -435,7 +435,7 @@ if [ "$KIND" = "supervisor" ]; then
     notw "board（読み書きできない）。"
     next_ "統括が board の権限を確かめてから、oe-recover をもう一度打ちます。"
     undone "board"
-  elif ! oe_supervisor_board_matches "$BOARD" "$(printf '%s' "$CUR" | jq -r '.supervisor_name // ""')" 2>/dev/null; then
+  elif ! oe_supervisor_board_matches "$BOARD" "$SNAME" "$LWS" 2>/dev/null; then
     # 席の宣言の置き場と lease の統括の名前が合わない（#671 DJ-16）。別の統括の席の宣言を書き換えると、その統括の席を奪う。
     sit "board（${BOARD}）は、この lease（${LID}）の統括の席の宣言ではありません（統括の名前と席の宣言の置き場が合わない）。"
     notw "board（別の統括の席の宣言なので書き換えない）。"

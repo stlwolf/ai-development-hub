@@ -444,6 +444,12 @@ ckc "名前のある統括の席の宣言なら張り替える" "$(cat "$BB")" "
 ck "復帰の登記の label は cockpit <名前>（名前を落とさない・実装SO の指摘）" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/900__2.json" 2>/dev/null)"
 run "$VERB" hint -w "$WS"
 ckc "hint は統括の名前を見出しに出す" "$OUT" "cockpit beta（supervisor"
+# 別のワークスペースの、同じ名前の統括の席の宣言は書き換えない（Copilot の指摘・PR #700）
+OB="$_TMP_DIR/case-named/other/.oe/supervisors/beta/START-HERE.md"; mkdir -p "$(dirname "$OB")"
+printf '%s\n' "# board" "- 現統括: \`%1\`（統括5代目・鮮度: 2026-11-07）" "本文" > "$OB"
+OBEFORE="$(cat "$OB")"
+run as_sup "$VERB" -w "$WS" --board "$OB"
+ck "別のワークスペースの同じ名前の席の宣言は書き換えない" "$OBEFORE" "$(cat "$OB")"
 
 echo "=== 本物に届く経路が無い ==="
 ck "偽の ps と tmux が呼ばれた" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"

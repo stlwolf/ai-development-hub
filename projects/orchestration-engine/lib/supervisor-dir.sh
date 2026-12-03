@@ -21,7 +21,8 @@
 #   oe_supervisor_dir <workspace> [<名前>]           — 統括の作業層の置き場を出す（名前が不正なら rc 2）
 #   oe_supervisor_name_of_board <席の宣言のパス>     — 席の宣言が統括ごとのフォルダの中にあればその名前、無ければ空
 #   oe_supervisor_workspace_of_board <席の宣言のパス> — 席の宣言のパスから workspace を出す（最も近い `.oe` の親。無ければ rc 1）
-#   oe_supervisor_board_matches <席の宣言のパス> <lease の名前> — 席の宣言の置き場と lease の名前が合えば 0、合わなければ 1（DJ-16）
+#   oe_supervisor_board_matches <席の宣言のパス> <lease の名前> [<lease の workspace>] — 席の宣言の置き場と lease の名前
+#                                                     （と、渡されれば workspace）が合えば 0、合わなければ 1（DJ-16）
 #
 # シェルオプションに正しさを依存させない（bash 3.2 でも同じに動く書き方にする）。
 
@@ -78,12 +79,14 @@ _oe_supervisor_lexnorm() {
 _oe_supervisor_abs() {
   local p="${1:-}" d b r
   case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
-  p="$(_oe_supervisor_lexnorm "$p")"
+  # 先に、親のディレクトリを symlink をたどって実のパスに直す（cd -P は `..` も実のディレクトリで解く）。
+  # 文字の上で `..` を先に畳むと、symlink を含むパスで、実際に開くファイルと判定する統括がずれる（Copilot の指摘・PR #700）。
   d="$(dirname "$p")"; b="$(basename "$p")"
-  if r="$(cd "$d" 2>/dev/null && pwd -P)"; then
-    printf '%s/%s' "${r%/}" "$b"
+  case "$b" in .|..) d="$p"; b="" ;; esac
+  if r="$(cd -P "$d" 2>/dev/null && pwd -P)"; then
+    if [ -n "$b" ]; then printf '%s/%s' "${r%/}" "$b"; else printf '%s' "$r"; fi
   else
-    printf '%s' "$p"
+    _oe_supervisor_lexnorm "$p"
   fi
 }
 
@@ -111,9 +114,21 @@ oe_supervisor_workspace_of_board() {
 }
 
 oe_supervisor_board_matches() {
-  local board="${1:-}" lname="${2-}" bname
+  local board="${1:-}" lname="${2-}" lws="${3-}" bname bws lr br
   [ -n "$board" ] || return 2
   bname="$(oe_supervisor_name_of_board "$board")"
+  # 名前だけでは、別のワークスペースの同じ名前の統括の席の宣言を区別できない（Copilot の指摘・PR #700）。
+  # 名前のある統括が絡むとき（席の宣言が統括ごとのフォルダにあるか、lease に名前がある）で、席の宣言が作業層（.oe）の
+  # 中にあり、lease の workspace が渡されたら、実のパスで照らす。名前の無い統括どうしは、いまと同じく照らさない
+  # （worktree を -w に渡して元のワークスペースの席の宣言を使う、いまの使い方を変えない）。
+  if [ -n "$lws" ] && { [ -n "$bname" ] || [ -n "$lname" ]; } && bws="$(oe_supervisor_workspace_of_board "$board")"; then
+    lr="$( (cd -P "$lws" 2>/dev/null && pwd -P) || printf '%s' "${lws%/}")"
+    br="$( (cd -P "$bws" 2>/dev/null && pwd -P) || printf '%s' "${bws%/}")"
+    if [ "$lr" != "$br" ]; then
+      echo "席の宣言（${board}）はワークスペース ${br} のものですが、lease のワークスペースは ${lr} です" >&2
+      return 1
+    fi
+  fi
   if [ "$bname" = "$lname" ]; then return 0; fi
   if [ -n "$bname" ]; then
     echo "席の宣言（${board}）は統括「${bname}」のフォルダにありますが、lease の統括の名前は「${lname:-なし}」です" >&2
