@@ -3,7 +3,7 @@ id: "01M8PAZHVC78WS68K8VZGPQB7S"
 title: "#671 同じリポジトリに統括が複数いても、統括の文書と席が混ざらない作りにする"
 date: 2026-11-30
 type: plan
-status: in-development   # ゲート3 は 1262647 の版で通過（2026-12-04・owner が Q150〜Q156 をすべて推奨どおり。補足は episode の「ゲート3」）
+status: stable   # 実装完了（2026-12-04・PR #700）。ゲート3 は 1262647 の版で通過（owner が Q150〜Q156 をすべて推奨どおり）。承認のあとの直しは「ゲート3 のあとの変更」の H1・H2（どちらも補正）
 so:
   design: weak
   impl: weak
@@ -419,11 +419,11 @@ owner が DJ-9 で「実行時に読む形」を選ぶか、DJ-11 で「見取�
 
 ### GATE I3: A1〜A8 がすべて満たされている（通過・episode の「GATE I3」）
 
-### I4: 実装SO（弱・1レーン）・PR を ready にする・Copilot 1ラウンド
+### I4: 実装SO（弱・1レーン）・PR を ready にする・Copilot 1ラウンド（完了・実装SO の直しは `4da7bf5`・Copilot の直しは `76d5578`）
 
-### GATE I4: 実装SO の採否が episode にあり、Copilot の未返信が0件である
+### GATE I4: 実装SO の採否が episode にあり、Copilot の未返信が0件である（通過・実装SO は7件をすべて直した・Copilot は6件をすべて直して返信した）
 
-### I5: episode を閉じ（採用した knowledge item 7件への観測の書き戻しを含む）、報告して止まる（マージ・worktree の掃除・issue の close・sync はしない）
+### I5: episode を閉じ（採用した knowledge item 7件への観測の書き戻しを含む）、報告して止まる（マージ・worktree の掃除・issue の close・sync はしない）（完了・episode の closure）
 
 ## GATE 3 の問い
 
