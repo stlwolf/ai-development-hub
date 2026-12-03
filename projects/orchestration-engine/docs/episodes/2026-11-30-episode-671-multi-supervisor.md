@@ -239,3 +239,10 @@ owner に聞くもの（brief が名指した5つと、P1 で出た1つ）:
 
 - 直したあと、`test_supervisor_dir.sh`（43件）・`test_lease.sh`（192件）・`test_oe_recover.sh`（136件）・`test_lease_handoff.sh`（104件）・`test_multi_supervisor.sh`（53件）・`test_lease_writers.sh`（70件）が bash 5 と bash 3.2 の両方で通り、`test_merge.py`（25件）と `test_ledger.py` が通った。`shellcheck` は変えたファイルに新しい警告を出さなかった。
 - 失敗と直し（テストを書く途中）: テストの説明文の二重引用の中に、バッククォートで囲んだ `..` を書いてしまい、コマンド置換になった。言葉に置き換えた。
+
+## GATE I3（2026-12-04）
+
+- 実装SO の直しを入れた `4da7bf5` で、engine のテスト全部を bash 5 と bash 3.2 で順に回し、変更の前（`7ff686f`）と比べた。変わった行は、足したテストの件数が増えた行（`test_lease.sh` 154→192・`test_lease_writers.sh` 52→70・`test_lease_handoff.sh` 78→104・`test_handoff_retire.sh` 200→205・`test_oe_recover.sh` 129→136・`test_lease_observe.sh` 27→29・新しい `test_supervisor_dir.sh` 43・新しい `test_multi_supervisor.sh` 53）と、変更の前に落ちていて今回は通った2本（`test_envelope.sh`・`test_prompt_receipt.sh`）だけだった。後の2本はこの変更が触らない仕組みのテストで、変更の前の回でも1回目は通っていたので、回すたびに結果が揺れるテストと読む [speculation]。`test_oe_entry.sh` と `test_oe_refute.sh` は前後で同じ落ち方だった。bash 5 と bash 3.2 の結果は同じだった。
+- スキルのテスト（`test_merge.py` 25件・`test_ledger.py`・`html-one-pager` の `test_build.py`）も通った。
+- 受入 A1〜A8 との照合: A1（名前のある統括の置き場とセッション名と引き継ぎ・I1-2〜I1-5 のテストと M3）・A2（M1〜M8）・A3（上の比べ・写しでの確かめ）・A4（`test_merge.py`・M4・I1-1 の (b)）・A5（M5）・A6（名前の検査のテスト・M6・DJ-16 のテスト）・A7（`doc-flow-guardrail` と `judgment-board-flow` の文書）・A8（`shellcheck` の差の確かめ）がすべて満たされている。
+- 付記: 最初に回したときは、`html-one-pager` のテストを `ls` で探したため、`ls` が飾りつきの出力を返して呼べていなかった。`find` で探し直した。この環境の `ls` は、コマンド置換の中でも飾りつきの出力を返す（I3-4 で会話の記録のパスを取り違えたのと同じ原因）。
