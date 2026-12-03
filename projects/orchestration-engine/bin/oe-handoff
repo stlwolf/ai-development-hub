@@ -91,6 +91,67 @@ _lease_of_pane() {
   printf '%s%s%s%s' "$hit" "$_OE_TPI_TAB" "$pid" "$_OE_TPI_TAB$st"
 }
 
+# --- 引き継ぎ文書の既定と、統括の名前（#671 の DJ-6・DJ-8・DJ-16）---
+# 名前の無い統括の引き継ぎ文書は、いまの <workspace>/.oe/handoff.md。名前のある統括は
+# <workspace>/.oe/supervisors/<名前>/handoff.md。名前は verb ごとに決めた lease から取る。
+#   prepare・start・retire: 自分の lease（前任が打つ prepare と start、take のあとに後継が打つ retire）
+#   take: 席の宣言が指す前任のペインのプロセスを binding に持つ lease（take が進めるのと同じもの）。打ち直しで
+#         前任のペインがもう lease を指さないときは、自分のプロセスを binding に持つ統括の lease
+# 名前を取れなかったときは、「名前が無い」と取り違えない。ワークスペースに名前のある統括がいなければいまの既定に
+# 落とす（統括が1人のときはいまと同じ）。いれば旧い既定に落とさずに止める（名前のある統括の交代で、名前の無い統括の
+# 引き継ぎ文書を読んで申告を照合する形を作らないため）。
+# _handoff_default_for <名前> <取れたか 1|0> — 出力: パス / rc: 0 決まった・1 決まらない（--handoff を求める）
+_handoff_default_for() {
+  local name="${1:-}" got="${2:-0}" dir
+  if [ "$got" = 1 ]; then
+    dir="$(oe_supervisor_dir "$WORKSPACE" "$name")" || return 1
+    printf '%s/handoff.md' "$dir"; return 0
+  fi
+  if declare -F oe_lease_named_in_workspace >/dev/null 2>&1 && oe_lease_named_in_workspace "$WORKSPACE"; then return 1; fi
+  printf '%s/.oe/handoff.md' "$WORKSPACE"
+}
+# 自分の lease の名前。取れれば名前（空も含む）を出して rc 0。
+_supervisor_name_self() {
+  local me
+  me="$(oe_lease_whoami 2>/dev/null)" || return 1
+  printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null
+}
+# take が引き継ぐ lease の名前（読むだけ）。<席の宣言>。取れれば名前を出して rc 0。
+_supervisor_name_take() {
+  local p pl lid me_pid me_st
+  p="${PREDECESSOR:-$(oe_seat_resolve "${1:-}")}"
+  if [ -n "$p" ] && pl="$(_lease_of_pane "$p" 2>/dev/null)"; then
+    lid="${pl%%"$_OE_TPI_TAB"*}"
+    if [ -n "$lid" ]; then oe_lease_get "$lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null; return 0; fi
+  fi
+  me_pid="${CLAUDE_PID:-}"
+  [ -n "$me_pid" ] || return 1
+  me_st="$(oe_tpi_proc_started "$me_pid" 2>/dev/null)" || return 1
+  lid="$(oe_lease_find_by_binding "$me_pid" "$me_st" 2>/dev/null)" || return 1
+  [ "$(printf '%s\n' "$lid" | grep -c .)" -eq 1 ] || return 1
+  [ "$(oe_lease_get "$lid" 2>/dev/null | jq -r '.kind // ""')" = "supervisor" ] || return 1
+  oe_lease_get "$lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null
+}
+# 既定を決める。<役: self|take> [<席の宣言>]。決まらなければ理由を出して rc 1。
+_handoff_default() {
+  local role="${1:-self}" name got=1
+  if [ "$role" = take ]; then name="$(_supervisor_name_take "${2:-}")" || got=0
+  else name="$(_supervisor_name_self)" || got=0
+  fi
+  if ! _handoff_default_for "$name" "$got"; then
+    err "このワークスペースには名前のある統括がいますが、引き継ぐ統括の lease を確かめられないので、引き継ぎ文書の場所が決まりません（--handoff で渡してください）"
+    return 1
+  fi
+}
+# 統括の lease の名前と、席の宣言の置き場が合うかを確かめる（DJ-16）。合わなければ理由を stderr に出して rc 1。
+_board_matches_lease() { # <席の宣言> <lease の記録の JSON>
+  local lname
+  lname="$(printf '%s' "${2:-}" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
+  oe_supervisor_board_matches "${1:-}" "$lname"
+}
+# 登記と交代のイベントの label（DJ-8）。名前の無い統括は cockpit、名前のある統括は cockpit <名前>。
+_cockpit_label() { if [ -n "${1:-}" ]; then printf 'cockpit %s' "$1"; else printf 'cockpit'; fi; }
+
 usage() {
   cat <<'EOF'
 usage:
@@ -114,8 +175,9 @@ usage:
             `--execute` は**検査をやり直してから**前任のペインだけを閉じる。
 
   -w <workspace>      作業ディレクトリ（既定: git のトップレベル、無ければ cwd）
-  --out <path>        prepare: 引き継ぎ文書の置き場（既定: <workspace>/.oe/handoff.md）
-  --handoff <path>    start/take: 引き継ぎ文書の場所（既定は上と同じ）
+  --out <path>        prepare: 引き継ぎ文書の置き場（既定: <workspace>/.oe/handoff.md。名前のある統括は
+                      <workspace>/.oe/supervisors/<名前>/handoff.md）
+  --handoff <path>    start/take/retire: 引き継ぎ文書の場所（既定は上と同じ）
   --board <path>      take: board の場所（既定: $OE_BOARD_FILE）
   --generation <N>    take: 後継が何代目か（省略時は board から読もうとする）
   --predecessor <%N>  前任のペイン（prepare の既定は $TMUX_PANE / take の既定は board の宣言）
@@ -194,7 +256,11 @@ fi
 [ -d "$WORKSPACE" ] || { err "workspace がありません: ${WORKSPACE}"; exit 2; }
 
 cmd_prepare() {
-  [ -n "$OUT" ] || OUT="${OE_HANDOFF_FILE:-${WORKSPACE}/.oe/handoff.md}"
+  if [ -z "$OUT" ]; then
+    if [ -n "${OE_HANDOFF_FILE:-}" ]; then OUT="$OE_HANDOFF_FILE"
+    else OUT="$(_handoff_default self)" || exit 2
+    fi
+  fi
   [ -n "$PREDECESSOR" ] || PREDECESSOR="${TMUX_PANE:-}"
   if [ -z "$PREDECESSOR" ]; then
     err "前任のペインが決まりません（tmux の外なら --predecessor で渡してください）"
@@ -443,7 +509,8 @@ cmd_prepare() {
 # 送ると取りこぼす。ペインが現れてから送る。
 cmd_start() {
   local handoff pane rc self_pane
-  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-${WORKSPACE}/.oe/handoff.md}}"
+  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
+  if [ -z "$handoff" ]; then handoff="$(_handoff_default self)" || exit 1; fi
   [ -f "$handoff" ] || {
     err "引き継ぎ文書がありません: ${handoff}（先に oe-handoff prepare を走らせてください）"
     exit 1; }
@@ -513,7 +580,7 @@ cmd_start() {
 cmd_take() {
   local board handoff self pred sid children child_rc child_count rc
   board="${BOARD:-${OE_BOARD_FILE:-}}"
-  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-${WORKSPACE}/.oe/handoff.md}}"
+  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
   self="${TMUX_PANE:-}"
 
   local -a done_items=() undone_items=()
@@ -540,6 +607,13 @@ cmd_take() {
   [ -r "$board" ] || { err "board が読めません: ${board}"; exit 2; }
   [ -w "$board" ] || { err "board が書けません: ${board}"; exit 2; }
 
+  # 引き継ぎ文書の既定は、引き継ぐ lease の名前で決める（#671 DJ-6・読むだけ）。
+  if [ -z "$handoff" ]; then
+    if ! handoff="$(_handoff_default take "$board")"; then
+      note_undone "引き継ぎ文書の場所が決まらないので席を動かしていない（--handoff で渡す）"
+      report_and_exit 1
+    fi
+  fi
   if [ ! -f "$handoff" ]; then
     err "引き継ぎ文書がありません: ${handoff}"
     note_undone "引き継ぎ文書が無いので席を動かしていない（先に前任のセッションで prepare を走らせる）"
@@ -712,6 +786,11 @@ cmd_take() {
       note_undone "統括の lease に座っていないので席を動かしていない"
       report_and_exit 1
     fi
+    # 席の宣言の置き場と lease の統括の名前が合うかを確かめる（#671 DJ-16）。合わなければ、別の統括の席の宣言である。
+    if ! _board_matches_lease "$board" "$(oe_lease_get "$lid")"; then
+      note_undone "渡された席の宣言（${board}）が、lease ${lid} の統括のものではないので席を動かしていない"
+      report_and_exit 1
+    fi
     # 自分が座っている lease が、今回引き継ぐ前任の lease かを確かめる（実装SO の指摘）。後継が take の前に
     # oe-register root などで自分の lease を作っていると、前任の lease は在任のまま残る。前の generation が
     # 退任していて、その binding が前任のペインのいまのフォアグラウンドのプロセスであることを見る。
@@ -788,6 +867,12 @@ cmd_take() {
       note_undone "前任が統括の lease に座っていないので、lease の記録も席も動かしていない"
       report_and_exit 1
     fi
+    # 席の宣言の置き場と、進める lease の統括の名前が合うかを確かめる（#671 DJ-16）。別の統括の席の宣言を渡されると、
+    # その統括の lease を進めて席を取ってしまうので、lease を進める前に止める。
+    if ! _board_matches_lease "$board" "$snap"; then
+      note_undone "渡された席の宣言（${board}）が、前任の lease ${lid} の統括のものではないので、lease の記録も席も動かしていない"
+      report_and_exit 1
+    fi
     if [ "$(printf '%s' "$snap" | jq -r --argjson p "$pfg_pid" --arg st "$(_oe_tpi_norm "$pfg_st")" '.current_generation as $g
          | any(.generations[]; .generation==$g and .binding != null and .binding.pid==$p and .binding.started==$st)')" != "true" ]; then
       err "lease ${lid} のいまの generation の binding が、前任のペイン ${pred} のプロセスではなくなりました（確かめたあとに動いた）"
@@ -830,10 +915,13 @@ cmd_take() {
   # セッション名の要求を書く（#576）。名前は `cockpit <リポジトリ名> gen<代>`（代が分からなければ代なし）、
   # 要求の ID は `<lease_id>:<generation>` で、同じ take の再試行では同じ値になる。hook が次のプロンプトで
   # 一度だけ改名する。書けなくても席は動かす。
+  # 引き継いだ lease の統括の名前（#671）。名前は lease に残るので、後継は打ち直さない。
+  local sup_name
+  sup_name="$(oe_lease_get "$lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null)" || sup_name=""
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && declare -F oe_session_title_request >/dev/null 2>&1; then
     local tgen tname
     tgen="$(oe_lease_get "$lid" 2>/dev/null | jq -r '.current_generation // empty' 2>/dev/null || true)"
-    if [ -n "$tgen" ] && tname="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "$GENERATION")" \
+    if [ -n "$tgen" ] && tname="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "$GENERATION" "$sup_name")" \
        && oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "${lid}:${tgen}" "$tname"; then
       note_done "セッション名の要求を書いた（${tname}。次のプロンプトで付く）"
     else
@@ -861,8 +949,8 @@ cmd_take() {
   fi
   if [ "$already_root" -eq 1 ]; then
     note_done "自分は既に root として登記されている（登記し直していない）"
-  elif "$OE_HANDOFF_REGISTER" root --label cockpit --force >/dev/null 2>&1; then
-    note_done "自分を root として登記した（label cockpit）"
+  elif "$OE_HANDOFF_REGISTER" root --label cockpit ${sup_name:+--name "$sup_name"} --force >/dev/null 2>&1; then
+    note_done "自分を root として登記した（label $(_cockpit_label "$sup_name")）"
   else
     note_undone "自己登記に失敗した"
     err "自己登記に失敗しました"
@@ -906,7 +994,7 @@ cmd_take() {
     local ev_file ev_before=0
     ev_file="${OE_EVENT_DIR:-}/oe-events.jsonl"
     [ -r "$ev_file" ] && ev_before="$(grep -c '' "$ev_file" 2>/dev/null | tr -d ' ')"
-    oe_event_supervisor_succession "$pred" "$self" "$GENERATION" "$REASON" "$(oe_hs_server_pid)" "cockpit" "cockpit" || true
+    oe_event_supervisor_succession "$pred" "$self" "$GENERATION" "$REASON" "$(oe_hs_server_pid)" "$(_cockpit_label "$sup_name")" "$(_cockpit_label "$sup_name")" || true
     if oe_event_succession_recorded "$pred" "$self" "$ev_before" "$GENERATION" "$(oe_hs_server_pid)"; then
       note_done "交代イベントを記録した（${pred} → ${self}・${GENERATION}代目・${REASON}）"
     else
@@ -939,11 +1027,12 @@ cmd_retire() {
   note_info() { info_items+=("$1"); }
 
   board="${BOARD:-${OE_BOARD_FILE:-}}"
-  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-${WORKSPACE}/.oe/handoff.md}}"
+  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
   self="${TMUX_PANE:-}"
 
   printf '=== oe-handoff retire%s ===\n' "$([ "$EXECUTE" -eq 1 ] && printf ' --execute' || printf '（下見・何も停止しません）')"
 
+  if [ -z "$handoff" ]; then handoff="$(_handoff_default self)" || exit 2; fi
   [ -f "$handoff" ] || { err "引き継ぎ文書がありません: ${handoff}"; exit 2; }
   # **閉じる判断に要る材料が観測できないなら、判断しない。**
   # board と自ペインは「あれば見る」ではなく必須にする。無いまま進むと、後継本人かどうかも
@@ -1003,6 +1092,12 @@ cmd_retire() {
   lws="$(printf '%s' "$cur" | jq -r '.workspace // ""')"
   if [ -n "$lws" ] && [ "$(_realdir "$lws")" != "$(_realdir "$WORKSPACE")" ]; then
     note_fail "lease ${lid} の workspace（${lws}）が、-w の workspace（${WORKSPACE}）と違う。別のリポジトリの記録で判定することになるので閉じない"
+    _retire_report
+  fi
+  # 席の宣言の置き場と lease の統括の名前が合うかを確かめる（#671 DJ-16）。別の統括の席の宣言の註から前任を読むと、
+  # 閉じる相手を取り違える。
+  if ! _board_matches_lease "$board" "$cur" 2>/dev/null; then
+    note_fail "渡された席の宣言（${board}）が、lease ${lid} の統括のものではない（統括の名前と席の宣言の置き場が合わない）。閉じない"
     _retire_report
   fi
   curgen="$(printf '%s' "$cur" | jq -r '.current_generation')"
@@ -1165,7 +1260,7 @@ cmd_retire() {
         if (item == "") next
         gsub(/\001/, "\\|", item); gsub(/\001/, "\\|", disp)
         count++
-        if (disp ~ /^(済んだ|引き継ぐ|取り消す)$/) { printf "D %s\n", item }
+        if (disp ~ /^(済んだ|引き継ぐ|取り消す|担当外)$/) { printf "D %s\n", item }
         else { printf "B %s → 処分[%s]\n", item, disp }
       }
       END { printf "C %d\n", count }')" || parsed=""

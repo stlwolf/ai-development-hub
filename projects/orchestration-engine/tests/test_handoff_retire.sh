@@ -741,6 +741,23 @@ set -e
 ck  "下見は 0 で終わる"       "0" "$rc32"
 nck "PR の処分を落とさない"   "$out32" "PR #501 に処分が付いていない"
 
+echo "[32b] #671: ほかの統括の PR は処分「担当外」で通る"
+OOC="$WS/.oe/handoff-outofcharge.md"
+sed 's/^| PR #392 | 済んだ | これは適法な行 |$/| PR #501 | 担当外 | 統括 beta の担当 |/' "$PROSE" > "$OOC"
+set +e
+out32b="$(GH_PRS='501 draft=false 未処分にしたい PR' "$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$OOC" 2>&1)"; rc32b=$?
+set -e
+ck  "下見は 0 で終わる"               "0" "$rc32b"
+ckc "担当外も処分の付いた行に数える"   "$out32b" "申告の全項目に処分が付いている（1 件）"
+nck "担当外の PR を未処分にしない"     "$out32b" "PR #501 に処分が付いていない"
+BADV="$WS/.oe/handoff-badvocab.md"
+sed 's/^| PR #392 | 済んだ | これは適法な行 |$/| PR #501 | 担当 | 語彙の外 |/' "$PROSE" > "$BADV"
+set +e
+out32c="$(GH_PRS='501 draft=false 未処分にしたい PR' "$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$BADV" 2>&1)"; rc32c=$?
+set -e
+ck  "語彙の外（担当）は通さない"       "1" "$rc32c"
+ckc "語彙の外と言う"                   "$out32c" "処分が付いていない（または語彙の外の）項目がある"
+
 echo "[33] 同一性の検査と kill のあいだに何も挟まない"
 # 以前は pid の突合が子の数え直しより前にあり、**確かめてから閉じるまでに別の処理が入っていた**。
 # そのあいだにペイン番号が再利用されると、確かめた相手と閉じる相手がずれる（実装SO の指摘）。
