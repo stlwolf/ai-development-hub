@@ -98,7 +98,7 @@ cmd_hint() {
   for f in "$OE_LEASE_DIR"/*.json; do
     [ -f "$f" ] || continue
     rows="${rows}$(jq -r 'select(.state=="open") | .current_generation as $g | (.generations[] | select(.generation==$g)) as $c
-      | [ .lease_id, .kind, (.label | gsub("[[:cntrl:]]"; " ")), ($g|tostring), (($c.binding.pid // "")|tostring),
+      | [ .lease_id, .kind, ((.label + (if (.supervisor_name // "") != "" then " " + .supervisor_name else "" end)) | gsub("[[:cntrl:]]"; " ")), ($g|tostring), (($c.binding.pid // "")|tostring),
           ($c.binding.started // ""), (($c.session_ids // []) | last // ""), .workspace, (.parent_lease_id // ""), (.agent // "") ] | join("\u001f")' "$f" 2>/dev/null)
 "
   done
@@ -431,6 +431,12 @@ if [ "$KIND" = "supervisor" ]; then
     sit "board（${BOARD}）を読めないか書けません。"
     notw "board（読み書きできない）。"
     next_ "統括が board の権限を確かめてから、oe-recover をもう一度打ちます。"
+    undone "board"
+  elif ! oe_supervisor_board_matches "$BOARD" "$(printf '%s' "$CUR" | jq -r '.supervisor_name // ""')" 2>/dev/null; then
+    # 席の宣言の置き場と lease の統括の名前が合わない（#671 DJ-16）。別の統括の席の宣言を書き換えると、その統括の席を奪う。
+    sit "board（${BOARD}）は、この lease（${LID}）の統括の席の宣言ではありません（統括の名前と席の宣言の置き場が合わない）。"
+    notw "board（別の統括の席の宣言なので書き換えない）。"
+    next_ "統括が自分の席の宣言のパスを確かめ（名前のある統括は .oe/supervisors/<名前>/ の中）、oe-recover --board <自分の席の宣言> をもう一度打ちます。"
     undone "board"
   else
     declared="$(oe_seat_resolve "$BOARD")"

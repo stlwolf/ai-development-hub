@@ -73,6 +73,12 @@
 #     - 探し方: OE_VITALS_LEASE_ID があればそれ。無ければ、board の置き場（<workspace>/.oe/）から workspace を
 #       決め、その workspace の開いた統括の lease が1つならそれ。複数なら binding のプロセスが生きているものが
 #       1つならそれ。決まらなければ、いままでどおり board のペインで判定する（移行のあいだの逃げ道）。
+#     - #671（同じワークスペースに統括が複数いるとき・plan の DJ-12）: workspace は、board のパスを上にたどって最初に
+#       出会う `.oe` の親にする（名前のある統括の board は .oe/supervisors/<名前>/ に置くので、親の親では取り違える）。
+#       board が .oe/supervisors/<名前>/ の中にあればその名前の lease だけを、.oe 直下にあれば名前の無い lease だけを
+#       候補にする。ワークスペースに名前のある統括がいるときは「生きているのが1つならそれ」に落とさない（見張る統括が
+#       死んだとき、生きている別の統括を選んで死を見逃さないため）。統括ごとに cron（launchd）の job を1本ずつにし、
+#       それぞれの OE_BOARD_FILE にその統括の board を渡す。
 #     - 拍動: lease のいまの generation の session_id か、sidecar の lease_id と generation で選ぶ
 #       （heartbeat の引き方は lib/heartbeat-resolve.sh の1つの関数・N6）。
 #     - death: binding のプロセス（pid と開始時刻）が無いと確かめられたときだけ（DJ-9）。ペインが残っていても、
@@ -254,22 +260,32 @@ resolve_supervisor_lease() {
   [[ -n "${OE_LEASE_DIR:-}" && -d "$OE_LEASE_DIR" ]] || return 0
   if [[ -n "${OE_VITALS_LEASE_ID:-}" ]]; then printf '%s' "$OE_VITALS_LEASE_ID"; return 0; fi
   [[ -n "$OE_BOARD_FILE" ]] || return 0
-  local ws f row id w pid st cands=() alive=()
-  ws="$(_real_dir "$(dirname "$OE_BOARD_FILE")/..")" || return 0
+  local ws wsb want named=0 f row id w nm pid st cands=() alive=()
+  # workspace: 最も近い `.oe` の親（#671）。.oe の外の board は、いままでどおり親の親。
+  if declare -F oe_supervisor_workspace_of_board >/dev/null 2>&1 && wsb="$(oe_supervisor_workspace_of_board "$OE_BOARD_FILE")"; then
+    ws="$(_real_dir "$wsb")" || return 0
+  else
+    ws="$(_real_dir "$(dirname "$OE_BOARD_FILE")/..")" || return 0
+  fi
   [[ -n "$ws" ]] || return 0
+  want=""
+  if declare -F oe_supervisor_name_of_board >/dev/null 2>&1; then want="$(oe_supervisor_name_of_board "$OE_BOARD_FILE")"; fi
   for f in "$OE_LEASE_DIR"/*.json; do
     [[ -f "$f" ]] || continue
     row="$(jq -r 'select(.state=="open" and .kind=="supervisor") | .current_generation as $g
-      | [ .lease_id, (.workspace // ""), ((.generations[] | select(.generation==$g) | .binding.pid // "") | tostring),
-          (.generations[] | select(.generation==$g) | .binding.started // "") ] | @tsv' "$f" 2>/dev/null)" || continue
+      | [ .lease_id, (.workspace // ""), (.supervisor_name // ""), ((.generations[] | select(.generation==$g) | .binding.pid // "") | tostring),
+          (.generations[] | select(.generation==$g) | .binding.started // "") ] | join("\u001f")' "$f" 2>/dev/null)" || continue
     [[ -n "$row" ]] || continue
-    IFS=$'\t' read -r id w pid st <<< "$row"
+    IFS=$'\037' read -r id w nm pid st <<< "$row"
     [[ -n "$w" && "$(_real_dir "$w")" == "$ws" ]] || continue
+    [[ -z "$nm" ]] || named=1
+    [[ "$nm" == "$want" ]] || continue
     cands+=("$id")
     if [[ "$(oe_tpi_proc_state "$pid" "$st")" == "alive" ]]; then alive+=("$id"); fi
   done
   if [[ "${#cands[@]}" -eq 1 ]]; then printf '%s' "${cands[0]}"; return 0; fi
-  if [[ "${#cands[@]}" -gt 1 && "${#alive[@]}" -eq 1 ]]; then printf '%s' "${alive[0]}"; return 0; fi
+  # 名前のある統括がいるワークスペースでは、生きている方へ落とさない（#671 DJ-12）。
+  if [[ "$named" -eq 0 && "${#cands[@]}" -gt 1 && "${#alive[@]}" -eq 1 ]]; then printf '%s' "${alive[0]}"; return 0; fi
   if [[ "${#cands[@]}" -gt 1 ]]; then
     LEASE_NOTE="workspace ${ws} の統括の lease が ${#cands[@]} 件あり、1つに決まらない（OE_VITALS_LEASE_ID で指せる）"
   fi

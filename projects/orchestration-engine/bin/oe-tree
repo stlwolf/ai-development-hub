@@ -169,7 +169,7 @@ if [[ "$MODE" == lease ]]; then
     # 開いた lease を作った順に並べる。1行1件: id US parent US kind US label US gen US pid US started
     _lrows="$(jq -rs 'map(select(type=="object" and .state=="open")) | sort_by(.created_at // "")
       | .[] | .current_generation as $g | (.generations[] | select(.generation==$g)) as $c
-      | [ .lease_id, (.parent_lease_id // ""), (.kind // ""), ((.label // "") | gsub("[[:cntrl:]]"; " ")),
+      | [ .lease_id, (.parent_lease_id // ""), (.kind // ""), (((.label // "") + (if (.supervisor_name // "") != "" then " " + .supervisor_name else "" end)) | gsub("[[:cntrl:]]"; " ")),
           ($g | tostring), (($c.binding.pid // "") | tostring), ($c.binding.started // "") ] | join("\u001f")' \
       "${_lfiles[@]}" 2>/dev/null)" || env_fail "lease の記録を読めません（${OE_LEASE_DIR}）"
   fi
