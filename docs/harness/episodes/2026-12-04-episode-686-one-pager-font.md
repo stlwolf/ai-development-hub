@@ -82,3 +82,14 @@ tags: [skill, html-one-pager, font]
 
 - 差分とコミットの本文を見て、ほかのリポジトリの名前・社名・作業層のパスが入っていないことを確かめてから push し、draft の PR #707 を作った（本文は `Refs #686`）。
 - `gh pr edit 707 --add-reviewer @copilot` で依頼した。`requested_reviewers` は空のままだが、過去の実測ではこの状態でもレビューは届くので、1分おきに見るループ（上限15分）で待つ。
+
+### 撤回: episode に作業層のパスを書き、外した（2026-12-04 02:55・この節は 03:01 に後から書いた）
+
+- Step 0・Step 1・Step 3 の初稿に、手元の作業層のパス（hub の根の `tmp/` の下と、統括の作業層の下）を書いてコミットした（3d32bd6 まで）。
+- コミットした文書には、ほかの人が開けない場所を書かない決まり（`output-format-rule` の「References by number or code」の項）に当たる。次のコミット（bef8587）で「手元の作業層（gitignored）」という書き方に替え、件数や差分の行数などの要点は本文に残した。push の前に直したので、master に入る文書には残らないが、PR のコミット列には初稿が残る。
+- 書いたその場で気づいて直したが、そのときに節を立てなかった。この節は closure の前に後から書いたもので、作業中の追記ではない。
+
+### Step 6: Copilot のレビュー（2026-12-04 03:01）
+
+- 依頼から数分で、Copilot（`copilot-pull-request-reviewer`）が eb088a9 にレビューを付けた。総評は「No actionable issues were found」で、行コメントは0件だった。
+- 未返信のスレッドは0件で、直すものも返信するものも無い。再レビューは頼まない（brief の決まり）。
