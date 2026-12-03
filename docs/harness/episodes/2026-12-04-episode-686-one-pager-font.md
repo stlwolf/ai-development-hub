@@ -31,7 +31,7 @@ tags: [skill, html-one-pager, font]
 - baseline: `origin/master` `d6b2c24`。
 - worktree: `wt switch --create 'ui/#686_one_pager_font' --base master`。接頭辞は `branch-naming` の表の「UI・表示に関わる変更」に当たる `ui/` にした。過去の `html-one-pager` の変更は部品を足すものだったので `feat` だったが、この単位は見た目だけを変える。
 - 変更前のテスト: `canonical/skills/html-one-pager/tests/` を `python3 -m unittest discover -s tests` で回し、Python 3.13.5 と `/usr/bin/python3`（3.9.6）の両方で 526 件が通った。
-- 変更前の描画: `examples/` の JSON 12 件を、`--tmux off --now 2026-12-04T12:00:00+09:00` を付けて、断片（artifact に公開する形）と `--standalone` の両方で作った（24 件。本文の HTML がある見本は `--body` を付けた）。置き場は hub の根の作業層 `tmp/686-one-pager-font/before/`。
+- 変更前の描画: `examples/` の JSON 12 件を、`--tmux off --now 2026-12-04T12:00:00+09:00` を付けて、断片（artifact に公開する形）と `--standalone` の両方で作った（24 件。本文の HTML がある見本は `--body` を付けた）。置き場は手元の作業層（gitignored）で、比べた結果の要点は Step 3 に書く。
 - Google Fonts の CSS を `family=BIZ+UDPGothic:wght@400;700&family=IBM+Plex+Mono:wght@400;500` で取り、BIZ UDPGothic の `font-weight: 400` と `700` の宣言が 124 件ずつ返ることを確かめた（2026-12-04 02:51 ごろ・HTTP 200）。
 
 ### Step 1: フォントの読み込みと太さを直した（2026-12-04 02:54）
@@ -51,7 +51,7 @@ tags: [skill, html-one-pager, font]
 | タブの横の件数（`.hp-tab-n`、「回答待ち 3 件」） | 500 | 400 | 11px の日本語は太字にすると字画が詰まって読みにくい。枠と背景の色で目立っている |
 
 - 決め方の軸: 太さの指定が 500 のままでも、BIZ UDPGothic の 400 と 700 だけを読み込んだページでは、ブラウザが 400 で描く（CSS の太さの合わせ方では、500 が無いときは 500 未満を下へ探す）。前の統括の試しの写しはフォントの名前だけを替えたものなので、owner が「読みづらいところは無い」と判断した見本では、この7か所はすべて 400 で描かれていたことになる。issue が太字を指定した選んだボタンのほかは、owner が見て判断した見た目を保つ 400 を既定にした。
-- 描いた結果で確かめた: Playwright でブランチの見本 `board-tabs.html` を開き、`document.fonts` で BIZ UDPGothic の 400 と 700 と IBM Plex Mono の 400 と 500 が読み込まれたことと、上の7か所の計算された太さを確かめた。選択肢を1つ押して、ボタンが太字になること、畳んだカードの答え・タブの帯・見取り図の状況の表が崩れないことを画像で見た（作業層 `tmp/686-one-pager-font/shot-*.png`）。
+- 描いた結果で確かめた: Playwright でブランチの見本 `board-tabs.html` を開き、`document.fonts` で BIZ UDPGothic の 400 と 700 と IBM Plex Mono の 400 と 500 が読み込まれたことと、上の7か所の計算された太さを確かめた。選択肢を1つ押して、ボタンが太字になること、畳んだカードの答え・タブの帯・見取り図の状況の表が崩れないことを画像で見た（画像は手元の作業層に置き、コミットしない）。
 
 昇格の印: 本文のフォントには 400 と 700 しか無いので、500 などほかの太さを書いても黙って 400 か 700 で描かれる。この制約をスキルの CSS かテストに残すかは、この単位の範囲外として報告に書く
 
@@ -67,4 +67,4 @@ tags: [skill, html-one-pager, font]
 - テスト: 変更後も Python 3.13.5 と `/usr/bin/python3`（3.9.6）の両方で 526 件が通った。変更前と同じ件数である。
 - master とブランチの描画の比べ: 見本の JSON 12 件を、断片と `--standalone` の両方で、同じ `--tmux off --now 2026-12-04T12:00:00+09:00` で作って比べた。24 件のどれも、`diff` の差分の行は 18 行（変わった行が9行で、前と後で1回ずつ数える）で、中身はフォントの読み込みの行1・`--font-body` の行1・太さの行7だけだった。タブの CSS はタブの無いページにも埋め込まれるので、タブの2か所の太さはすべてのページの差分に出る。
 - 残った `font-weight: 500` は、等幅のフォントの `.hp-tag` の1か所だけである。
-- 見本: 判断ボード（`board.json`・`board-tabs.json`）と、状況の部品のある見取り図（`map-status.json` と `map-status-body.html`）を `build.py check` に通し（3件とも「誤りは無い」）、ブランチのスキルで `--standalone --tmux off` で作って、統括のワークスペースの根の作業層 `.oe/samples-686/` に置いた。artifact には公開していない。
+- 見本: 判断ボード（`board.json`・`board-tabs.json`）と、状況の部品のある見取り図（`map-status.json` と `map-status-body.html`）を `build.py check` に通し（3件とも「誤りは無い」）、ブランチのスキルで `--standalone --tmux off` で作って、統括のワークスペースの作業層（gitignored）に置いた。artifact には公開していない。
