@@ -61,8 +61,10 @@ check 'type == "object"' "top level must be an object"
 for field in format lease_id kind label workspace parent_lease_id state created_at closed_at epoch current_generation generations; do
   jq -e --arg f "$field" 'has($f)' "$TARGET" >/dev/null 2>&1 || fail "missing required field: $field"
 done
-check '(keys - ["format","lease_id","kind","label","workspace","parent_lease_id","state","created_at","closed_at","epoch","current_generation","generations","agent"]) | length == 0' "unknown top-level field"
+check '(keys - ["format","lease_id","kind","label","workspace","parent_lease_id","state","created_at","closed_at","epoch","current_generation","generations","agent","supervisor_name"]) | length == 0' "unknown top-level field"
 check '(has("agent") | not) or (.agent | IN("claude","codex"))' "agent must be claude|codex when present"
+# #671: 統括の名前は統括の lease にだけ付き、形は lib/supervisor-dir.sh の決まり（英小文字で始まり英小文字・数字・- の24文字まで）
+check '(has("supervisor_name") | not) or (.kind == "supervisor" and (.supervisor_name | type == "string" and test("^[a-z][a-z0-9-]{0,23}$")))' "supervisor_name must be a valid name on a supervisor lease when present"
 check '.format == 1' "format must be 1"
 check '.lease_id | type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$")' "lease_id must match ULID pattern"
 check '.kind | IN("supervisor","delegation")' "kind must be supervisor|delegation"

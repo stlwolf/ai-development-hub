@@ -21,6 +21,8 @@
 #   rebinds は、同じ generation の中で binding を別のプロセスに張り替えたときに、張り替える前の binding を
 #   張り替えと同じ1回の書き込みで足していく並びである（#355・復帰の verb が、張り替えたあとに止まっても
 #   前の binding を引けるようにするため）。張り替えが無ければ項目ごと無い。
+#   supervisor_name（任意・#671）は、統括の lease に付けた統括の名前である。名前の無い統括の lease は項目ごと無い。
+#   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
@@ -40,8 +42,11 @@
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
 #   4 ロックが取れない / 5 張り替えを断った（前の binding が生きている・分からない・本人でない）
 #   6 コマンドが許す名前（claude・codex）でない / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
+#   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
 
 _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=supervisor-dir.sh
+. "$_OE_LEASE_LIB_DIR/supervisor-dir.sh"
 # shellcheck source=session.sh
 . "$_OE_LEASE_LIB_DIR/session.sh"
 # shellcheck source=tmux-pane-identity.sh
@@ -119,27 +124,34 @@ _oe_lease_write() {
 }
 
 # --- 作る ---
-# oe_lease_create <kind> <label> <workspace> <parent_lease_id> [<generation>] [<agent>]
+# oe_lease_create <kind> <label> <workspace> <parent_lease_id> [<generation>] [<agent>] [<supervisor_name>]
 #   新しい lease を作って lease_id を出す。generation は既定 1（統括の lease は、いまの代の番号から始めてよい）。
 #   agent（#562）は claude か codex。無ければ項目ごと書かない（読む側は無い記録を claude と読む）。
+#   supervisor_name（#671）は統括の lease にだけ付けられる。無ければ項目ごと書かない（名前の無い統括）。
+#   名前が重ならないかはこの関数では見ない（oe_lease_name_check と oe_lease_names_lock を呼ぶ側が使う）。
 oe_lease_create() {
-  local kind="${1:-}" label="${2:-}" ws="${3:-}" parent="${4:-}" gen="${5:-1}" agent="${6:-}" id file now
+  local kind="${1:-}" label="${2:-}" ws="${3:-}" parent="${4:-}" gen="${5:-1}" agent="${6:-}" sname="${7:-}" id file now
   case "$kind" in supervisor|delegation) ;; *) echo "oe_lease_create: kind must be supervisor|delegation" >&2; return 2 ;; esac
   case "$gen" in ''|*[!0-9]*|0) echo "oe_lease_create: generation must be a positive integer" >&2; return 2 ;; esac
   if [ -n "$parent" ] && ! _oe_lease_valid_id "$parent"; then echo "oe_lease_create: bad parent_lease_id" >&2; return 2; fi
   case "$agent" in ''|claude|codex) ;; *) echo "oe_lease_create: agent must be claude|codex" >&2; return 2 ;; esac
+  if [ -n "$sname" ]; then
+    [ "$kind" = "supervisor" ] || { echo "oe_lease_create: supervisor_name は統括の lease にだけ付けられます" >&2; return 2; }
+    oe_supervisor_name_valid "$sname" || return 2
+  fi
   _oe_lease_ready || return 2
   id="$(oe_generate_session_id)"
   file="$(_oe_lease_file "$id")"
   [ ! -e "$file" ] || return 2
   now="$(_oe_lease_now_iso)"
   _oe_lease_write "$file" "$(jq -cn --arg id "$id" --arg kind "$kind" --arg label "$label" --arg ws "$ws" \
-      --arg parent "$parent" --arg now "$now" --argjson gen "$gen" --arg agent "$agent" '
+      --arg parent "$parent" --arg now "$now" --argjson gen "$gen" --arg agent "$agent" --arg sname "$sname" '
     { format: 1, lease_id: $id, kind: $kind, label: $label, workspace: $ws, parent_lease_id: $parent,
       state: "open", created_at: $now, closed_at: "", epoch: 0, current_generation: $gen,
       generations: [ { generation: $gen, state: "active", started_at: $now, retired_at: "", successor: null,
                        session_ids: [], binding: null } ] }
-    + (if $agent != "" then {agent: $agent} else {} end)')" || return 2
+    + (if $agent != "" then {agent: $agent} else {} end)
+    + (if $sname != "" then {supervisor_name: $sname} else {} end)')" || return 2
   printf '%s\n' "$id"
 }
 
@@ -424,6 +436,63 @@ oe_lease_find_by_label() {
   printf '%s\n' "$out"
 }
 
+# --- 統括の名前（#671・plan の DJ-3・DJ-4）---
+# 実のパスに直す（無いディレクトリは文字のまま比べる）。
+_oe_lease_realdir() { (cd "${1:-}" 2>/dev/null && pwd -P) || printf '%s' "${1%/}"; }
+
+# oe_lease_names_lock / oe_lease_names_unlock — 統括の名前を確かめてから lease を作るまでを囲む、全 lease に共通のロック。
+#   2つのペインが同時に同じ名前で席を取っても、確かめと作成のあいだに割り込ませない（設計SO の指摘11）。
+oe_lease_names_lock()   { _oe_lease_ready || return 2; _oe_lease_lock "${OE_LEASE_DIR}/.names.lock"; }
+oe_lease_names_unlock() { [ -n "$OE_LEASE_DIR" ] || return 0; _oe_lease_unlock "${OE_LEASE_DIR}/.names.lock"; }
+
+# oe_lease_name_check <workspace> <supervisor_name>
+#   その名前で新しく統括の lease を作ってよいかを見る（読むだけ・ロックは呼ぶ側が持つ）。
+#   rc: 0 使える / 11 使えない（理由を stderr に1行）/ 2 呼び方の誤り・名前の形が違う
+#   - 同じワークスペース（実のパスで比べる）の開いた統括の lease が同じ名前を持てば 11。
+#   - <workspace>/.oe/supervisors/<名前>/ がすでにあれば 11（前にその名前を使った統括の問いの key と台帳が残っているので、
+#     名前を使い直すと保存先の古い答えが新しい問いに付きうる。フォルダを名前の予約として扱う）。
+oe_lease_name_check() {
+  local ws="${1:-}" n="${2:-}" wsr f row lid lws
+  [ -n "$ws" ] && [ -n "$n" ] || return 2
+  oe_supervisor_name_valid "$n" || return 2
+  wsr="$(_oe_lease_realdir "$ws")"
+  if [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ]; then
+    for f in "$OE_LEASE_DIR"/*.json; do
+      [ -f "$f" ] || continue
+      row="$(jq -r --arg n "$n" 'select(.state=="open" and .kind=="supervisor" and (.supervisor_name // "")==$n)
+        | [.lease_id, .workspace] | @tsv' "$f" 2>/dev/null)" || continue
+      [ -n "$row" ] || continue
+      IFS="$_OE_TPI_TAB" read -r lid lws <<< "$row"
+      [ "$(_oe_lease_realdir "$lws")" = "$wsr" ] || continue
+      echo "統括の名前「${n}」は、同じワークスペースの開いた統括の lease（${lid}）が使っています" >&2
+      return 11
+    done
+  fi
+  if [ -d "$(oe_supervisor_dir "$wsr" "$n")" ]; then
+    echo "統括の名前「${n}」のフォルダ（$(oe_supervisor_dir "$wsr" "$n")）がもうあります。前にこの名前を使った統括の記録が残っているので、別の名前にするか、owner がフォルダを片づけてから使ってください" >&2
+    return 11
+  fi
+  return 0
+}
+
+# oe_lease_named_in_workspace <workspace> — そのワークスペースに名前のある統括がいれば 0（開いた統括の lease に
+#   supervisor_name を持つものがあるか、<workspace>/.oe/supervisors/ がある）。いなければ 1。
+#   引き継ぎ文書の既定を決めるとき、名前が取れなかったことを「名前が無い」と取り違えないために使う（plan の DJ-6）。
+oe_lease_named_in_workspace() {
+  local ws="${1:-}" wsr f row
+  [ -n "$ws" ] || return 1
+  wsr="$(_oe_lease_realdir "$ws")"
+  [ ! -d "${wsr}/.oe/${OE_SUPERVISOR_DIRNAME}" ] || return 0
+  [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ] || return 1
+  for f in "$OE_LEASE_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    row="$(jq -r 'select(.state=="open" and .kind=="supervisor" and (.supervisor_name // "") != "") | .workspace' "$f" 2>/dev/null)" || continue
+    [ -n "$row" ] || continue
+    [ "$(_oe_lease_realdir "$row")" != "$wsr" ] || return 0
+  done
+  return 1
+}
+
 # oe_lease_find_by_binding <pid> <started> — 開いた lease のうち、いまの generation の binding がそのプロセスのものを出す
 #   （adopt が同じプロセスを2回取り込まないため・oe-register link が相手の lease を見つけるため）
 oe_lease_find_by_binding() {
@@ -497,7 +566,7 @@ oe_lease_whoami() {
   cur="$(oe_lease_get "$id")" || return 1
   [ -n "$gen" ] || gen="$(printf '%s' "$cur" | jq -r '.current_generation')"
   printf '%s' "$cur" | jq -c --argjson g "$gen" --arg src "$src" '
-    { lease_id, kind, label, workspace, parent_lease_id, lease_state: .state, generation: $g,
+    { lease_id, kind, label, supervisor_name: (.supervisor_name // ""), workspace, parent_lease_id, lease_state: .state, generation: $g,
       state: ((.generations[] | select(.generation==$g) | .state) // "unknown"),
       current_generation, source: $src }'
 }
