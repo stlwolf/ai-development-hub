@@ -265,6 +265,9 @@ if ! CUR="$(oe_lease_get "$LID" 2>/dev/null)"; then
   finish 1
 fi
 KIND="$(printf '%s' "$CUR" | jq -r '.kind')"; LABEL="$(printf '%s' "$CUR" | jq -r '.label')"
+# 登記に書く label は、名前のある統括なら `<label> <統括の名前>`（#671 DJ-8・実装SO の指摘。lease の label は変えない）。
+REGLABEL="$LABEL"; SNAME="$(printf '%s' "$CUR" | jq -r '.supervisor_name // ""')"
+[ -z "$SNAME" ] || REGLABEL="${LABEL} ${SNAME}"
 LWS="$(printf '%s' "$CUR" | jq -r '.workspace')"; CURGEN="$(printf '%s' "$CUR" | jq -r '.current_generation')"
 if [ "$(printf '%s' "$CUR" | jq -r '.state')" != "open" ]; then
   sit "lease ${LID}（${LABEL}）は閉じています。"
@@ -495,8 +498,8 @@ else
   fi
   if [ "$self_ok" -eq 1 ]; then
     still_mine || lost_binding
-    if oe_reg_record "$SELF" "$LABEL" "$LWS" "$self_parent" >/dev/null 2>&1; then
-      wrote "registry に自分（${SELF}・${LABEL}）の行を書いた（親 ${self_parent:-なし}）。"
+    if oe_reg_record "$SELF" "$REGLABEL" "$LWS" "$self_parent" >/dev/null 2>&1; then
+      wrote "registry に自分（${SELF}・${REGLABEL}）の行を書いた（親 ${self_parent:-なし}）。"
     else
       notw "registry の自分の行（書けない）。"; undone "registry-self"
       next_ "統括が registry の置き場（${OE_DELEGATE_STATE_DIR}）の権限を確かめます。"

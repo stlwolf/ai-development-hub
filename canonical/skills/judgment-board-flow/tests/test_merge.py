@@ -192,6 +192,18 @@ class TestMerge(unittest.TestCase):
         with open(p, encoding="utf-8") as f, open(os.path.join(self.w.ws, ".oe", "board-merged.json"), encoding="utf-8") as g:
             self.assertEqual(f.read(), g.read())
 
+    def test_reserved_folder_names_are_ignored(self):
+        p = self.w.put("", example())
+        for bad in ("cockpit", "i900"):
+            d = os.path.join(self.w.ws, ".oe", "supervisors", bad)
+            os.makedirs(d)
+            with open(os.path.join(d, "board.json"), "w", encoding="utf-8") as f:
+                json.dump(shifted(example(), "sup_x_", 500), f)
+        rc, _, err = run("merge", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        with open(p, encoding="utf-8") as f, open(os.path.join(self.w.ws, ".oe", "board-merged.json"), encoding="utf-8") as g:
+            self.assertEqual(f.read(), g.read())
+
     def test_tabs_in_input_stop(self):
         a = example()
         a["tabs"] = [{"key": "a", "label": "a"}, {"key": "b", "label": "b"}]
@@ -250,6 +262,35 @@ class TestNextNumber(unittest.TestCase):
         rc, out, _ = run("next-number", self.w.ws)
         self.assertTrue(int(out.strip()[1:]) > 200, out)
 
+    def test_counts_closed_unnamed_supervisor(self):
+        """名前の無い統括をやめたあと（.oe/board.closed.json）も、その番号を使い直さない（実装SO の指摘）。"""
+        self.w.put("", shifted(example(), "", 300), filename="board.closed.json")
+        self.w.put("beta", shifted(example(), "sup_beta_", 0))
+        rc, out, _ = run("next-number", self.w.ws)
+        self.assertTrue(int(out.strip()[1:]) > 300, out)
+
+    def test_stale_lock_is_reclaimed(self):
+        self.w.put("", example())
+        lk = os.path.join(self.w.ws, ".oe", "board-numbers.lock")
+        os.mkdir(lk)
+        with open(os.path.join(lk, "pid"), "w") as f:
+            f.write("999999")   # 生きていない pid
+        rc, out, err = run("next-number", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertFalse(os.path.exists(lk))
+
+    def test_live_lock_of_another_is_not_removed(self):
+        self.w.put("", example())
+        lk = os.path.join(self.w.ws, ".oe", "board-numbers.lock")
+        os.mkdir(lk)
+        with open(os.path.join(lk, "pid"), "w") as f:
+            f.write(str(os.getpid()))   # 生きている別のプロセス（この試験のプロセス）が持っている
+        r = subprocess.run([sys.executable, MERGE_PY, "next-number", self.w.ws], capture_output=True, text=True,
+                           env=dict(os.environ))
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue(os.path.exists(os.path.join(lk, "pid")))
+        os.unlink(os.path.join(lk, "pid")); os.rmdir(lk)
+
     def test_concurrent_numbers_do_not_overlap(self):
         self.w.put("", example())
         with ThreadPoolExecutor(max_workers=6) as ex:
@@ -278,6 +319,14 @@ class TestLatestUrl(unittest.TestCase):
         rc, out, _ = run("latest-url", self.w.ws)
         self.assertEqual(rc, 0)
         self.assertEqual(out.split("\t")[0], "https://claude.ai/artifact/new")
+
+    def test_same_second_in_one_ledger_takes_last_line(self):
+        """1つの台帳の中は行の順が正本（同じ秒に2回出しても最後の行を採る・実装SO の指摘）。"""
+        self.w.ledger("", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/a"),
+                           self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/b")])
+        rc, out, err = run("latest-url", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.split("\t")[0], "https://claude.ai/artifact/b")
 
     def test_newest_across_supervisors(self):
         self.w.ledger("", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1")])

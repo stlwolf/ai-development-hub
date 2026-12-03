@@ -218,3 +218,24 @@ owner に聞くもの（brief が名指した5つと、P1 で出た1つ）:
   4. `ledger.py check` は写しの台帳を通した。
   5. lease の無い一時の置き場で `oe handoff prepare -w <写し>` を打つと、`<写し>/.oe/handoff.md` の機械の節だけが書き換わり、人が書く節は1バイトも変わらなかった。`.oe/supervisors/` は作られなかった。
 - 付記: 合わせたデータ（`board-merged.json`）は一時ファイルから作るので、権限が 600 になる（元の `board.json` は 644）。手元で読むだけのファイルなので、そのままにした。
+
+## GATE 4: 実装SO（2026-12-04）
+
+- 形: 弱 SO・1レーン。`so-compare --codex-only -w <worktree>`（`SO_TIMEOUT=600`）。依頼文は変更の要点と検証の問い5つ（統括が1人の経路の不変・bash 3.2 と `set -u`・ロック・`merge.py` の合わせ方・名前の検査）。`.oe/` の中身とほかのリポジトリの情報は入れていない。
+- 結果: Codex（gpt-6.1-sol・設定から解決）が1回目で返った（192 秒・`tool_status=not_observed`）。確定した指摘6件と、推測の指摘1件。出力は worktree の `tmp/so-671-impl/codex-stdout.txt`（git の対象外）。
+- 根拠を自分で確かめたもの: 指摘5 の「jq の `$` と Python の `match` は末尾の改行を通す」は、jq と Python で `"beta\n"` を照らして確かめた。指摘3 は `bin/oe-recover` が lease の `label` をそのまま登記に書く行を読んで確かめた。
+
+### 採否
+
+| 指摘 | 重さ | 採否 | 直し |
+|---|---|---|---|
+| 1. 席の宣言のパスを正規化しないので、`..` や `.` で名前の判定をすり抜ける | 高 | 採る | `lib/supervisor-dir.sh` がパスの `.` と `..` を畳み、親のディレクトリがあれば実のパスに直してから判定する。テスト5件 |
+| 2. 名前の無い統括の `board.closed.json` を番号の数え上げで読まない | 中 | 採る | `merge.py` の数え上げに足した。テスト1件 |
+| 3. 復帰で登記の label から統括の名前が落ちる | 中 | 採る | `oe-recover` は登記に `<label> <名前>` を書く（lease の label は変えない）。テスト1件 |
+| 4. 名前つきの lease を作ったあと自分を binding に書けないと、作りかけの lease が名前を塞ぐ | 中 | 採る | `oe-lease` は、名前つきの作成で binding に失敗したら作った lease を閉じてから止まる。テスト3件 |
+| 5. 名前の検査が Bash・jq・Python で食い違う（末尾の改行・予約された名前） | 低 | 採る | 検査（`validate-lease.sh`）は文字列全体のアンカーにし、予約された名前を落とす。`merge.py` は `fullmatch` と予約された名前の除外。テスト5件 |
+| 6. 1つの台帳に同じ秒の `published` が2つあると、最新の URL を決めない | 低 | 採る | 台帳ごとに行の順で最後を取り、台帳どうしだけを時刻で比べる。テスト1件 |
+| 7. 番号のロックの引き取りで、取ったばかりの他人のロックを消しうる（推測） | 中 | 採る | 引き取りのロックの中で置き去りかを確かめ直してから消し、外すときは自分が持っているかを見る（`lib/lease.sh` と同じ形）。テスト2件 |
+
+- 直したあと、`test_supervisor_dir.sh`（43件）・`test_lease.sh`（192件）・`test_oe_recover.sh`（136件）・`test_lease_handoff.sh`（104件）・`test_multi_supervisor.sh`（53件）・`test_lease_writers.sh`（70件）が bash 5 と bash 3.2 の両方で通り、`test_merge.py`（25件）と `test_ledger.py` が通った。`shellcheck` は変えたファイルに新しい警告を出さなかった。
+- 失敗と直し（テストを書く途中）: テストの説明文の二重引用の中に、バッククォートで囲んだ `..` を書いてしまい、コマンド置換になった。言葉に置き換えた。

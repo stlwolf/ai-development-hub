@@ -34,7 +34,8 @@ import tempfile
 import time
 
 SUPERVISORS_DIR = "supervisors"
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
+NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
+RESERVED_RE = re.compile(r"cockpit|i[0-9]+")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 Q_RE = re.compile(r"^Q([1-9][0-9]*)$")
 ROW_RE = re.compile(r"^候補([1-9][0-9]*)$")
@@ -43,6 +44,11 @@ ROW_RECORD = "記録"
 MAX_TABS_PER_ROW = 6
 LOCK_RETRY = 50
 LOCK_STALE_SEC = 600
+
+
+def valid_name(name):
+    """統括の名前の形（engine の lib/supervisor-dir.sh と同じ決まり）。文字列全体で照らし、予約された名前を落とす。"""
+    return bool(NAME_RE.fullmatch(name)) and not RESERVED_RE.fullmatch(name)
 
 
 class Fail(Exception):
@@ -66,7 +72,7 @@ def supervisors(ws):
     sdir = os.path.join(base, SUPERVISORS_DIR)
     if os.path.isdir(sdir):
         for name in sorted(os.listdir(sdir)):
-            if not NAME_RE.match(name):
+            if not valid_name(name):
                 continue
             d = os.path.join(sdir, name)
             if os.path.isfile(os.path.join(d, "board.json")):
@@ -85,19 +91,22 @@ def all_ledgers(ws):
     if os.path.isdir(sdir):
         for name in sorted(os.listdir(sdir)):
             q = os.path.join(sdir, name, "board-ledger.jsonl")
-            if NAME_RE.match(name) and os.path.isfile(q):
+            if valid_name(name) and os.path.isfile(q):
                 out.append(q)
     return out
 
 
 def all_data_files(ws):
-    """番号を数えるときに読むデータ（やめた統括の board.closed.json も含む）。"""
+    """番号を数えるときに読むデータ（やめた統括の board.closed.json も含む。名前の無い統括のものも）。"""
     out = [p for _, p, _ in supervisors(ws)]
+    closed = os.path.join(oe_dir(ws), "board.closed.json")
+    if os.path.isfile(closed):
+        out.append(closed)
     sdir = os.path.join(oe_dir(ws), SUPERVISORS_DIR)
     if os.path.isdir(sdir):
         for name in sorted(os.listdir(sdir)):
             q = os.path.join(sdir, name, "board.closed.json")
-            if NAME_RE.match(name) and os.path.isfile(q):
+            if valid_name(name) and os.path.isfile(q):
                 out.append(q)
     return out
 
@@ -301,7 +310,41 @@ def used_numbers(ws):
     return mq, mr
 
 
+def _lock_owner(path):
+    try:
+        with open(os.path.join(path, "pid")) as f:
+            return int(f.read().strip() or "0")
+    except (OSError, ValueError):
+        return 0
+
+
+def _lock_is_stale(path):
+    """持ち主が生きていない（pid を書く前に落ちたなら、古さで判定する）ロックか。"""
+    owner = _lock_owner(path)
+    if owner:
+        try:
+            os.kill(owner, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+    try:
+        return time.time() - os.path.getmtime(path) > LOCK_STALE_SEC
+    except OSError:
+        return False
+
+
+def _remove_dir(path):
+    for n in os.listdir(path):
+        os.unlink(os.path.join(path, n))
+    os.rmdir(path)
+
+
 def lock(path):
+    """mkdir で取る。置き去りのロックの引き取りは、引き取りのロック（<path>.reclaim）を持つ1人だけが、
+    その中で置き去りであることを確かめ直してから行う（取ったばかりの他人のロックを消さないため・実装SO の指摘）。"""
+    reclaim = path + ".reclaim"
     for _ in range(LOCK_RETRY):
         try:
             os.mkdir(path)
@@ -309,25 +352,37 @@ def lock(path):
                 f.write(str(os.getpid()))
             return
         except FileExistsError:
-            try:
-                if time.time() - os.path.getmtime(path) > LOCK_STALE_SEC:
-                    stale = "%s.stale.%d" % (path, os.getpid())
-                    os.rename(path, stale)
-                    for n in os.listdir(stale):
-                        os.unlink(os.path.join(stale, n))
-                    os.rmdir(stale)
+            if _lock_is_stale(path):
+                try:
+                    os.mkdir(reclaim)
+                except FileExistsError:
+                    try:
+                        if time.time() - os.path.getmtime(reclaim) > LOCK_STALE_SEC:
+                            os.rmdir(reclaim)
+                    except OSError:
+                        pass
+                else:
+                    try:
+                        if _lock_is_stale(path):
+                            _remove_dir(path)
+                    except OSError:
+                        pass
+                    finally:
+                        try:
+                            os.rmdir(reclaim)
+                        except OSError:
+                            pass
                     continue
-            except OSError:
-                pass
             time.sleep(0.1)
     raise Fail("番号のロックを取れない: %s" % path)
 
 
 def unlock(path):
+    """自分が持っているロックだけを外す。"""
+    if _lock_owner(path) != os.getpid():
+        return
     try:
-        for n in os.listdir(path):
-            os.unlink(os.path.join(path, n))
-        os.rmdir(path)
+        _remove_dir(path)
     except OSError:
         pass
 
@@ -366,11 +421,16 @@ def cmd_next_number(args):
 
 def cmd_latest_url(args):
     ws = os.path.abspath(args.workspace)
+    # 台帳ごとに最後の published（行の順）を取り、台帳どうしを時刻で比べる。1つの台帳の中は行の順が正本である
+    # （時刻は秒までなので、同じ秒に2回出すと時刻では決まらない・実装SO の指摘）。
     best = []
     for p in all_ledgers(ws):
+        last = None
         for ev in read_events(p):
             if ev.get("type") == "published" and isinstance(ev.get("url"), str) and isinstance(ev.get("at"), str):
-                best.append((ev["at"], ev["url"], ev.get("version", ""), p))
+                last = (ev["at"], ev["url"], ev.get("version", ""), p)
+        if last:
+            best.append(last)
     if not best:
         print("merge.py: どの台帳にも published が無い", file=sys.stderr)
         return 1

@@ -124,6 +124,8 @@ case "$cmd" in
     if [ "$rc" -ne 0 ]; then [ "$locked" -eq 0 ] || oe_lease_names_unlock; exit "$rc"; fi
     if [ "$root" -eq 1 ]; then
       rc=0; oe_lease_claim "$id" 0 "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$CLAUDE_CODE_SESSION_ID" || rc=$?
+      # 名前のある lease は、自分を binding に書けなければ閉じてから止まる（作りかけの lease が名前を塞がないように・実装SO の指摘）。
+      if [ "$rc" -ne 0 ] && [ "$locked" -eq 1 ]; then oe_lease_close "$id" >/dev/null 2>&1 || true; fi
       [ "$locked" -eq 0 ] || oe_lease_names_unlock
       [ "$rc" -eq 0 ] || { err "作った lease ${id} に自分を binding できませんでした（rc=${rc}）"; exit "$rc"; }
       if declare -F oe_event_lease_bound >/dev/null 2>&1; then oe_event_lease_bound "${TMUX_PANE:-}" "$id" "$gen" root "$label" || true; fi

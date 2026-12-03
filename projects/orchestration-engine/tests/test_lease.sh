@@ -359,6 +359,9 @@ bad2() { jq "$1" "$G2" > "$_TMP_DIR/bad2.json"; rc_of "$VALIDATE" "$_TMP_DIR/bad
 ck "検査: 名前の形が違えば落ちる" "1" "$(bad2 '.supervisor_name="a_b"')"
 ck "検査: 委譲の lease に名前があれば落ちる" "1" "$(bad2 '.kind="delegation"')"
 ck "検査: 名前が文字列でなければ落ちる" "1" "$(bad2 '.supervisor_name=1')"
+ck "検査: 末尾に改行のある名前は落ちる（実装SO の指摘）" "1" "$(bad2 '.supervisor_name="beta\n"')"
+ck "検査: 予約された名前 cockpit は落ちる" "1" "$(bad2 '.supervisor_name="cockpit"')"
+ck "検査: 予約された名前 i<数字> は落ちる" "1" "$(bad2 '.supervisor_name="i900"')"
 oe_lease_bind "$LN1" 0 501 "$S5" claude >/dev/null 2>&1 || true
 oe_lease_register_session "$LN1" sid-alpha 501 "$S5" >/dev/null 2>&1 || true
 ck "whoami は統括の名前を出す" "alpha" "$(CLAUDE_CODE_SESSION_ID=sid-alpha oe_lease_whoami | jq -r '.supervisor_name')"
@@ -388,6 +391,10 @@ ck "付け替えを断ったあとも名前は元のまま" "beta" "$(oe_lease_g
 ck "--name は --root が無ければ exit 2" "2" "$(rc_of "$OE_LEASE_BIN" create --label '#9' --name beta)"
 ck "--name の形が違えば exit 2" "2" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name i900)"
 ck "予約されたフォルダの名前は exit 11" "11" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSB" --name delta)"
+# 自分を binding に書けなかったら、作った名前つきの lease を閉じる（作りかけの lease が名前を塞がない・実装SO の指摘）
+ck "claude でないプロセスの名前つきの作成は失敗する" "6" "$(CLAUDE_PID=401 CLAUDE_CODE_SESSION_ID=sid-eps rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)"
+ck "失敗したときは名前つきの開いた lease を残さない" "0" "$(nlease eps)"
+ck "同じ名前でやり直せる" "eps" "$(oe_lease_get "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-eps2 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)" | jq -r '.supervisor_name')"
 # 2つのプロセスが同時に同じ名前で作っても、通るのは1つだけ（名前の確かめと作成を共通のロックで囲む）
 WSD="$_TMP_DIR/ws-d"; mkdir -p "$WSD"
 ( CLAUDE_PID=504 CLAUDE_CODE_SESSION_ID=sid-g1 OE_LEASE_LOCK_RETRY=100 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSD" --name gamma >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g1.rc" ) &

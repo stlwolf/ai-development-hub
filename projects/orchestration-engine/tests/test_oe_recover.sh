@@ -441,6 +441,7 @@ BB="$WS/.oe/supervisors/beta/START-HERE.md"; mkdir -p "$(dirname "$BB")"
 printf '%s\n' "# board" "- 現統括: \`%1\`（統括5代目・鮮度: 2026-11-07）" "本文" > "$BB"
 run as_sup "$VERB" -w "$WS" --board "$BB"
 ckc "名前のある統括の席の宣言なら張り替える" "$(cat "$BB")" "現統括: \`%2\`"
+ck "復帰の登記の label は cockpit <名前>（名前を落とさない・実装SO の指摘）" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/900__2.json" 2>/dev/null)"
 run "$VERB" hint -w "$WS"
 ckc "hint は統括の名前を見出しに出す" "$OUT" "cockpit beta（supervisor"
 

@@ -57,12 +57,34 @@ oe_supervisor_dir() {
   printf '%s/.oe/%s/%s' "${ws%/}" "$OE_SUPERVISOR_DIRNAME" "$n"
 }
 
-# 相対のパスは cwd を前に付けて絶対にする（ファイルが無くても文字の上で決める。読めない席の宣言でも名前を決められるように）。
+# パスを正規化する（実装SO の指摘・`..` や `.` で名前の判定をすり抜けないように）。相対のパスは cwd を前に付ける。
+# 親のディレクトリがあれば実のパス（cd -P）に直し、無ければ文字の上で `.` と `..` を畳む（読めない席の宣言でも名前を決められるように）。
+_oe_supervisor_lexnorm() {
+  local rest="${1#/}" seg out=""
+  while :; do
+    case "$rest" in
+      */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
+      *)   seg="$rest"; rest="" ;;
+    esac
+    case "$seg" in
+      ''|.) ;;
+      ..)   out="${out%/*}" ;;
+      *)    out="${out}/${seg}" ;;
+    esac
+    [ -n "$rest" ] || break
+  done
+  printf '%s' "${out:-/}"
+}
 _oe_supervisor_abs() {
-  case "${1:-}" in
-    /*) printf '%s' "$1" ;;
-    *)  printf '%s/%s' "$PWD" "$1" ;;
-  esac
+  local p="${1:-}" d b r
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  p="$(_oe_supervisor_lexnorm "$p")"
+  d="$(dirname "$p")"; b="$(basename "$p")"
+  if r="$(cd "$d" 2>/dev/null && pwd -P)"; then
+    printf '%s/%s' "${r%/}" "$b"
+  else
+    printf '%s' "$p"
+  fi
 }
 
 oe_supervisor_name_of_board() {
