@@ -19,7 +19,7 @@
   --c-plain-bg: #e6eaf6;
   --ok: #1f7a4d;
   --bad: #9a3b3b;
-  --font-body: "IBM Plex Sans JP", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --font-body: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   --shadow: 0 1px 2px rgba(20, 30, 25, .06);
 }
@@ -213,7 +213,7 @@ code {
 }
 .hp-card-title { font-size: 16px; font-weight: 700; margin: 0; text-wrap: balance; min-width: 0; }
 .hp-rec { margin: 0; font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.hp-rec-choice { font-weight: 500; }
+.hp-rec-choice { font-weight: 400; }
 .hp-reason { margin: 0; font-size: 13.5px; max-width: 68ch; }
 .hp-reason .hp-lbl { display: inline; margin-right: 6px; }
 .hp-points { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
@@ -221,7 +221,7 @@ code {
 /* 答えたカードを畳む開閉の要素。頭（札・題）は外に置き、開閉の行には畳んだときだけ答えと「開く」、開いたときは「畳む」が見える */
 .hp-fold { min-width: 0; }
 .hp-fold-toggle { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; max-width: 100%; }
-.hp-fold-ans { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; margin-right: 8px; }
+.hp-fold-ans { color: var(--ink); font-weight: 400; overflow-wrap: anywhere; margin-right: 8px; }
 .hp-fold-open, .hp-fold-close { color: var(--accent); }
 .hp-fold[open] .hp-fold-ans, .hp-fold[open] .hp-fold-open { display: none; }
 .hp-fold:not([open]) .hp-fold-close { display: none; }
@@ -268,7 +268,7 @@ code {
 }
 .hp-opt:hover:not(:disabled) { border-color: var(--accent); }
 .hp-opt .hp-chip { margin-left: 6px; }
-.hp-opt[aria-pressed="true"] { font-weight: 500; }
+.hp-opt[aria-pressed="true"] { font-weight: 700; }
 .hp-opt[aria-pressed="true"].k-go { background: var(--c-go-bg); color: var(--c-go); border-color: var(--c-go); }
 .hp-opt[aria-pressed="true"].k-fix { background: var(--c-fix-bg); color: var(--c-fix); border-color: var(--c-fix); }
 .hp-opt[aria-pressed="true"].k-no { background: var(--c-no-bg); color: var(--c-no); border-color: var(--c-no); }
@@ -313,7 +313,7 @@ code {
   text-align: left;
   vertical-align: top;
 }
-.hp-table th { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.hp-table th { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .hp-table td .hp-chip { margin-left: 0; }
 /* 番号の列の値（候補4・ID:2・Q3）は折り返さない */
 .hp-table td.hp-no { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -357,7 +357,7 @@ code {
   text-align: left;
   vertical-align: top;
 }
-:where(.hp-main table:not([class]) th:not([class])) { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+:where(.hp-main table:not([class]) th:not([class])) { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
 /* 長い URL や識別子が1つの欄で幅を取り、ほかの列を1文字の幅まで潰さないよう、欄の中では語の途中でも折り返す */
 :where(.hp-main table:not([class]) td:not([class])) { overflow-wrap: anywhere; }
 :where(.hp-main pre:not([class])) {
@@ -464,7 +464,7 @@ code {
   padding: 7px 12px;
   border-bottom: 3px solid transparent;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 400;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -474,7 +474,7 @@ code {
 /* タブの名前の横の未回答の件数（回答待ち N 件） */
 .hp-tab-n {
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.5;
   padding: 0 6px;
   border-radius: 999px;
