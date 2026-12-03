@@ -3,7 +3,7 @@ id: "01M8PAZHVC78WS68K8VZGPQB7S"
 title: "#671 同じリポジトリに統括が複数いても、統括の文書と席が混ざらない作りにする"
 date: 2026-11-30
 type: plan
-status: draft   # ゲート3（plan の承認）待ち
+status: in-development   # ゲート3 は 1262647 の版で通過（2026-12-04・owner が Q150〜Q156 をすべて推奨どおり。補足は episode の「ゲート3」）
 so:
   design: weak
   impl: weak
@@ -382,11 +382,11 @@ owner が DJ-9 で「実行時に読む形」を選ぶか、DJ-11 で「見取�
 
 ### P2: 設計SO（弱・Codex 1レーン）を plan の案に当て、採否を episode に書く（完了・`VERDICT: refuted`・指摘16件のうち14件を採り、2件を一部または採らず・結果は episode の P2）
 
-### P3: plan を書き、draft PR に載せ、GATE 3 の問いを送って止まる
+### P3: plan を書き、draft PR に載せ、GATE 3 の問いを送って止まる（完了・PR #700）
 
-### GATE 3: owner の plan 承認
+### GATE 3: owner の plan 承認（通過・2026-12-04・1262647 の版・Q150〜Q156 すべて推奨どおり）
 
-### I1-1: 試していない点を確かめる（コードは変えない）
+### I1-1: 試していない点を確かめる（コードは変えない）（完了・結果は episode の I1-1）
 
 - (a) 統括が2人いても別々の root の lease になるか: 検証用の tmux のウィンドウで、ワークスペースを一時ディレクトリの git リポジトリにし、state の置き場（`OE_LEASE_DIR`・`OE_DELEGATE_STATE_DIR`・`OE_EVENT_DIR`・`OE_SESSION_TITLE_DIR`）を一時ディレクトリにして `exec claude` で2つ起こし、それぞれで今のコードの `oe register root` を打つ。lease の置き場に開いた統括の lease が2本でき、それぞれの binding が別のプロセスであることを見る。子が行う。
 - (b) Artifact の道具の動き（試し用の private の artifact で行う）: 会話 X が出したページを、会話 Y が先に読んでから出し直せること。そのあと X が読み直さずに出し直すと、新しい版があるとして断られること（巻き戻りの防ぎ）。実行時に読む形を選んだときだけ、渡さなかった補助のファイルが前の版のまま残ることも見る。子は owner が答えるページを出さない決まりなので、統括に頼む確かめとして報告に書き、統括が行う。子のセッションで Artifact の道具が使えて統括が子に任せたときは、子が2つ目の会話を検証用のペインに起こして行う（試し用の artifact の削除は owner の確認を経る）。
@@ -395,7 +395,7 @@ owner が DJ-9 で「実行時に読む形」を選ぶか、DJ-11 で「見取�
   - (b) で別の会話から同じ URL に出し直せなかったら、1枚にまとめる形が成り立たないので、統括ごとに1枚の判断ボード（いまの決まり）にし、owner が見る入口として各ページへのリンクを並べた短いページを置く案に替える。owner の再承認を経る（plan の変更になる）。
   - (b) で、読み直さずに出し直したのに断られなかったら、DJ-9 の最後のとおり、出し直しをロックで囲む形に替える（承認した結果を守る検査を強める直しなので、plan の補正として申告する）。
 
-### GATE I1-1: (a) と (b) の結果が episode にあり、どちらも設計のとおりだった（違えば上の分かれ方のとおり止まるか、補正を申告する）
+### GATE I1-1: (a) と (b) の結果が episode にあり、どちらも設計のとおりだった（違えば上の分かれ方のとおり止まるか、補正を申告する）（通過・どちらも設計のとおり）
 
 ### I1-2: `lib/supervisor-dir.sh`（`oe_supervisor_dir`・`oe_supervisor_name_valid`・`oe_supervisor_name_of_board`）と、lease の `supervisor_name`（型・`validate-lease.sh`・`oe_lease_create`・`oe_lease_whoami`・`oe-lease create --root --name`・`.names.lock` の中の名前の確保）。テストを `test_lease.sh` と新しい `test_supervisor_dir.sh` に足す（1コミット）
 
