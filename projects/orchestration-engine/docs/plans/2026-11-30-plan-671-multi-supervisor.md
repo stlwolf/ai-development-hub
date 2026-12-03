@@ -397,25 +397,25 @@ owner が DJ-9 で「実行時に読む形」を選ぶか、DJ-11 で「見取�
 
 ### GATE I1-1: (a) と (b) の結果が episode にあり、どちらも設計のとおりだった（違えば上の分かれ方のとおり止まるか、補正を申告する）（通過・どちらも設計のとおり）
 
-### I1-2: `lib/supervisor-dir.sh`（`oe_supervisor_dir`・`oe_supervisor_name_valid`・`oe_supervisor_name_of_board`）と、lease の `supervisor_name`（型・`validate-lease.sh`・`oe_lease_create`・`oe_lease_whoami`・`oe-lease create --root --name`・`.names.lock` の中の名前の確保）。テストを `test_lease.sh` と新しい `test_supervisor_dir.sh` に足す（1コミット）
+### I1-2: `lib/supervisor-dir.sh`（`oe_supervisor_dir`・`oe_supervisor_name_valid`・`oe_supervisor_name_of_board`）と、lease の `supervisor_name`（型・`validate-lease.sh`・`oe_lease_create`・`oe_lease_whoami`・`oe-lease create --root --name`・`.names.lock` の中の名前の確保）。テストを `test_lease.sh` と新しい `test_supervisor_dir.sh` に足す（1コミット）（完了・`23ecb88`）
 
-### I1-3: `oe-register root --name`（DJ-3・DJ-4・DJ-8 の登記の label）と、セッション名の名前（DJ-7）。テストを `test_oe_register.sh`・`test_lease_writers.sh` に足す（1コミット）
+### I1-3: `oe-register root --name`（DJ-3・DJ-4・DJ-8 の登記の label）と、セッション名の名前（DJ-7）。テストを `test_oe_register.sh`・`test_lease_writers.sh` に足す（1コミット）（完了・`4a4ea0c`）
 
-### I1-4: `oe-handoff` の既定の引き継ぎ文書を1つの関数にする（DJ-6）・席の宣言と lease の対応の検査（DJ-16 の take と retire）・自己登記と交代のイベントの label（DJ-8）・take のセッション名の名前（DJ-7）・GATE 3 で入れると決まったら `担当外`（DJ-14）。テストを `test_handoff_*.sh`・`test_lease_handoff.sh` に足す（1〜2コミット）
+### I1-4: `oe-handoff` の既定の引き継ぎ文書を1つの関数にする（DJ-6）・席の宣言と lease の対応の検査（DJ-16 の take と retire）・自己登記と交代のイベントの label（DJ-8）・take のセッション名の名前（DJ-7）・GATE 3 で入れると決まったら `担当外`（DJ-14）。テストを `test_handoff_*.sh`・`test_lease_handoff.sh` に足す（1〜2コミット）（完了・`4b68403`）
 
-### I1-5: `oe-vitals` の workspace と名前での lease の選び方（DJ-12）・`oe recover` の対応の検査（DJ-16）と hint の名前・`oe tree --lease` の名前の表示（DJ-8・DJ-13）。テストを `test_oe_vitals.sh`・`test_oe_tree.sh`・`test_oe_recover.sh` に足す（1コミット）
+### I1-5: `oe-vitals` の workspace と名前での lease の選び方（DJ-12）・`oe recover` の対応の検査（DJ-16）と hint の名前・`oe tree --lease` の名前の表示（DJ-8・DJ-13）。テストを `test_oe_vitals.sh`・`test_oe_tree.sh`・`test_oe_recover.sh` に足す（1コミット）（完了・`5f0cf1f`）
 
-### I1-6: `bin/README.md` と `canonical/hooks/README.md`（セッション名の形）を直す（1コミット）
+### I1-6: `bin/README.md` と `canonical/hooks/README.md`（セッション名の形）を直す（1コミット）（完了・`4b5af38`）
 
-### GATE I1: engine のテストがすべて、変更の前後で bash 5 と bash 3.2 の両方で同じ件数で通り（新しい場合を除く）、`shellcheck` が新しい警告を出さない。テストを足すときは、HOME を一時ディレクトリにしていないテストが新しい記録の置き場（`.names.lock` を含む）に書かないかを grep で確かめる（knowledge item `01M6XKTEME9VEC44CMD0NP9N7D` の教訓）
+### GATE I1: engine のテストがすべて、変更の前後で bash 5 と bash 3.2 の両方で同じ件数で通り（新しい場合を除く）、`shellcheck` が新しい警告を出さない。テストを足すときは、HOME を一時ディレクトリにしていないテストが新しい記録の置き場（`.names.lock` を含む）に書かないかを grep で確かめる（knowledge item `01M6XKTEME9VEC44CMD0NP9N7D` の教訓）（通過・episode の「I1-5・I1-6・GATE I1」）
 
-### I3-1: `canonical/skills/judgment-board-flow/merge.py`（`merge`・`next-number`・`latest-url`。I1-1 の (b) で道具が断らなかったときは `lock`・`unlock` も）と `tests/test_merge.py`（データが1つなら元と同じ・2段のタブ・位置から作るタブの key・表の key の付け直し・key と番号の重なりで止まる・カウンタの確保・最新の URL・`board.closed.json` を読まない）（1コミット）
+### I3-1: `canonical/skills/judgment-board-flow/merge.py`（`merge`・`next-number`・`latest-url`。I1-1 の (b) で道具が断らなかったときは `lock`・`unlock` も）と `tests/test_merge.py`（データが1つなら元と同じ・2段のタブ・位置から作るタブの key・表の key の付け直し・key と番号の重なりで止まる・カウンタの確保・最新の URL・`board.closed.json` を読まない）（1コミット）（完了・`f2b74be`）
 
-### I3-2: `judgment-board-flow/SKILL.md`（統括が複数いるときの節・データと台帳と問いのファイルの置き場・番号の振り方・回収・最新の URL・作り直し・交代・やめるとき・見取り図の `who`）と `doc-flow-guardrail/SKILL.md`（③の2人目の統括・④の置き場・DJ-14 を入れるなら④の2の `担当外`）（1コミット）
+### I3-2: `judgment-board-flow/SKILL.md`（統括が複数いるときの節・データと台帳と問いのファイルの置き場・番号の振り方・回収・最新の URL・作り直し・交代・やめるとき・見取り図の `who`）と `doc-flow-guardrail/SKILL.md`（③の2人目の統括・④の置き場・DJ-14 を入れるなら④の2の `担当外`）（1コミット）（完了・`b6f5f5e`）
 
-### I3-3: 通しの試験 `tests/test_multi_supervisor.sh`（M1〜M8・bash 5 と bash 3.2）（1コミット）
+### I3-3: 通しの試験 `tests/test_multi_supervisor.sh`（M1〜M8・bash 5 と bash 3.2）（1コミット）（完了・`4c6da29`・take の補正は「ゲート3 のあとの変更」の H1）
 
-### I3-4: 実物の確かめ（「確かめ方」の「実物の確かめ」）と、いまの統括の文書の写しでの確かめ（「統括が1人のときの使い方が変わらないこと」）。Artifact に出す部分は、統括に頼むか、I1-1 の (b) と同じ形で行う。結果を episode に写す（1コミット）
+### I3-4: 実物の確かめ（「確かめ方」の「実物の確かめ」）と、いまの統括の文書の写しでの確かめ（「統括が1人のときの使い方が変わらないこと」）。Artifact に出す部分は、統括に頼むか、I1-1 の (b) と同じ形で行う。結果を episode に写す（1コミット）（完了・episode の I3-4）
 
 ### GATE I3: A1〜A8 がすべて満たされている
 

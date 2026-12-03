@@ -198,3 +198,23 @@ owner に聞くもの（brief が名指した5つと、P1 で出た1つ）:
 - 残ること: B の後継が A の席の宣言だけを渡し、A の引き継ぎ文書を既定として読む形は止まらない。take が前任の退任の申告を確かめないこと（範囲の外の別の件）と同じ根で、その件で塞ぐ。follow-up として報告に書く。
 
 昇格の印: 「席を取る verb は、席の宣言だけでなく引き継ぎ文書の置き場でも引き継ぐ相手を確かめる。それでも、前任が退任を申告したかを確かめない限り、生きた統括の席を取りうる」は、範囲の外の件（take が前任の退任の申告を確かめない）の前提になるので、その件への申し送りの候補である。
+
+## I3-4: 実物の確かめと、いまの統括の文書の写しでの確かめ（2026-12-04）
+
+### 実物の確かめ（検証用のペインで claude を2つ）
+
+- 形: I1-1 の (a) と同じく、一時ディレクトリの空の git リポジトリをワークスペースにし、`exec env … claude` で2つ起こした。lease と登記と event の置き場は一時ディレクトリにし、セッション名の要求の置き場だけは hook が読む本来の置き場のままにした（会話ごとのファイルなので、ほかの会話に触れない）。worktree の新しいコードの入口（`projects/orchestration-engine/bin/oe`）を直接指して打った。
+- 結果: 1つ目は `oe register root --label cockpit`、2つ目は `oe register root --name beta` で、どちらも rc 0。次のプロンプトで、会話の記録にセッション名 `cockpit ws` と `cockpit ws beta` が入った（`custom-title` の行）。`oe tree` の root は `cockpit` と `cockpit beta`、`oe tree --lease` は `cockpit  supervisor gen 1` と `cockpit beta  supervisor gen 1` と出た。本物の lease と登記の置き場に、試験の開始より新しいファイルは0件だった。
+- 付記: 最初に1つ目を `--label` なしで打ったら、セッション名の要求は書かれなかった。いまの決まり（label が `cockpit` のときだけ書く）どおりで、変えていない。
+- 検証用のペイン2つは閉じた。
+
+### いまの統括の文書の写しでの確かめ（統括が1人のときの形）
+
+- 形: いま hub で動いている統括の `.oe/handoff.md`・`.oe/START-HERE-cockpit-succession.md`・`.oe/board.json`・`.oe/board-ledger.jsonl` を scratchpad の一時のワークスペースに写した（commit しない・中身は記録に書かない）。
+- 結果:
+  1. `oe_supervisor_dir <写し> ""` は `<写し>/.oe` を返した。
+  2. `merge.py merge` は、写しの `board.json` と1バイトも違わないデータを出し、`build.py check` を通った。
+  3. `merge.py latest-url` は、写しの台帳の最後の `published` と同じ URL を返した。
+  4. `ledger.py check` は写しの台帳を通した。
+  5. lease の無い一時の置き場で `oe handoff prepare -w <写し>` を打つと、`<写し>/.oe/handoff.md` の機械の節だけが書き換わり、人が書く節は1バイトも変わらなかった。`.oe/supervisors/` は作られなかった。
+- 付記: 合わせたデータ（`board-merged.json`）は一時ファイルから作るので、権限が 600 になる（元の `board.json` は 644）。手元で読むだけのファイルなので、そのままにした。
