@@ -21,6 +21,10 @@ observations:
     ref: "#562"
     state: followed
     note: "Codex の子を起こす1行も exec を書かない Claude と同じ形にし、前面のプロセスが codex になることを I1 の C6 に入れて実機で確かめた（pid と tpgid が一致する行が codex）。lease の binding の comm を codex に広げる判断はこの確かめの上に置いた"
+  - date: 2026-12-04
+    ref: "#671"
+    state: followed
+    note: "試していなかった点の確かめ（I1-1）と実物の確かめ（I3-4）で、検証用のペインの claude を exec env … claude の形で起こし、bash モードの oe register root で lease の本人確認が通った"
 exclusions:
   - "人が対話のシェルで claude を打つ場合（シェルがジョブ制御で claude を別のプロセスグループに置くので、前面のプロセスは claude になる）"
   - "claude を exec で起こす場合（ペインの最初のプロセスも前面のプロセスも claude になる）"

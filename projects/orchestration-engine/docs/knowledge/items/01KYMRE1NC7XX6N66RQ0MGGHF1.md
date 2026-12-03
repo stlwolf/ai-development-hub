@@ -102,6 +102,10 @@ observations:
     ref: "#694"
     state: externally_verified
     note: "issue の型・既定・0 の扱いは公式の settings reference に当てて写し、容量は「#694 の時点の見積もり」と出どころを付けた。それでも予測どおり、Desktop と Cowork の例外を読んだのに note の「30 日たつと消える」を絞り忘れ、実装SO が対象と起算点が広すぎると指摘した"
+  - date: 2026-12-04
+    ref: "#671"
+    state: followed
+    note: "11-25 の下調べの主張を plan に写すとき、行を開いて確かめた度合い（verified・unverified-summary・speculation）を表に付け、集める形だと追加を消すという推測は speculation のまま当たらないと読み直した（plan の上流の主張の確かめ）"
 exclusions:
   - "上流の断定を一次資料で裏付けられたケース（この場合は断定のまま書いてよい）"
   - "上流が明示的に「未確認の推測である」と断って渡しているケース（強さの調整が既に済んでいる）"
