@@ -149,6 +149,18 @@ _board_matches_lease() { # <席の宣言> <lease の記録の JSON>
   lname="$(printf '%s' "${2:-}" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
   oe_supervisor_board_matches "${1:-}" "$lname"
 }
+# 引き継ぎ文書が統括ごとのフォルダの中にあるなら、その名前が lease の統括の名前と同じであることを確かめる
+# （#671 DJ-16 の補正）。名前のある統括の引き継ぎ文書を渡したのに、別の統括（名前の無い統括を含む）の席の宣言を渡すと、
+# 席の宣言と lease は互いに合っていても、引き継ぐ相手を取り違えている。フォルダの外の文書は、いまと同じく見ない。
+_handoff_matches_lease() { # <引き継ぎ文書> <lease の記録の JSON>
+  local hname lname
+  hname="$(oe_supervisor_name_of_board "${1:-}")"
+  [ -n "$hname" ] || return 0
+  lname="$(printf '%s' "${2:-}" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
+  [ "$hname" = "$lname" ] && return 0
+  echo "引き継ぎ文書（${1}）は統括「${hname}」のものですが、引き継ぐ lease の統括の名前は「${lname:-なし}」です" >&2
+  return 1
+}
 # 登記と交代のイベントの label（DJ-8）。名前の無い統括は cockpit、名前のある統括は cockpit <名前>。
 _cockpit_label() { if [ -n "${1:-}" ]; then printf 'cockpit %s' "$1"; else printf 'cockpit'; fi; }
 
@@ -791,6 +803,10 @@ cmd_take() {
       note_undone "渡された席の宣言（${board}）が、lease ${lid} の統括のものではないので席を動かしていない"
       report_and_exit 1
     fi
+    if ! _handoff_matches_lease "$handoff" "$(oe_lease_get "$lid")"; then
+      note_undone "渡された引き継ぎ文書（${handoff}）が、lease ${lid} の統括のものではないので席を動かしていない"
+      report_and_exit 1
+    fi
     # 自分が座っている lease が、今回引き継ぐ前任の lease かを確かめる（実装SO の指摘）。後継が take の前に
     # oe-register root などで自分の lease を作っていると、前任の lease は在任のまま残る。前の generation が
     # 退任していて、その binding が前任のペインのいまのフォアグラウンドのプロセスであることを見る。
@@ -871,6 +887,10 @@ cmd_take() {
     # その統括の lease を進めて席を取ってしまうので、lease を進める前に止める。
     if ! _board_matches_lease "$board" "$snap"; then
       note_undone "渡された席の宣言（${board}）が、前任の lease ${lid} の統括のものではないので、lease の記録も席も動かしていない"
+      report_and_exit 1
+    fi
+    if ! _handoff_matches_lease "$handoff" "$snap"; then
+      note_undone "渡された引き継ぎ文書（${handoff}）が、前任の lease ${lid} の統括のものではないので、lease の記録も席も動かしていない"
       report_and_exit 1
     fi
     if [ "$(printf '%s' "$snap" | jq -r --argjson p "$pfg_pid" --arg st "$(_oe_tpi_norm "$pfg_st")" '.current_generation as $g

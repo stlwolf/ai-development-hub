@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# test_multi_supervisor.sh — 同じワークスペースに統括を2人立てる通しの試験（#671 の plan の I3-3）
+#
+# 名前の無い統括 A（ペイン %10・pid 910）と、名前 beta の統括 B（ペイン %20・pid 920）を同じワークスペースに立て、
+# 席を取る・引き継ぎ文書を書く・判断ボードのデータと台帳を書いて1枚に合わせる・B が交代する（後継はペイン %21・
+# pid 921）・見張り・負の場合・B をやめる（1人に戻る）を通す。達成を見る数は plan の M1〜M8 である。
+#
+#   M1 互いの文書（引き継ぎ文書・席の宣言・判断ボードのデータと台帳）を書き換えた数が 0
+#   M2 B の操作の前後で A の lease の epoch・generation・席の宣言の現統括が変わらない
+#   M3 セッション名の要求が A と B で別の値で、B の交代のあとは代つき
+#   M4 合わせたページが build.py check を通り、各タブに自分のカードだけがある。key を重ねると E-C1 で止まる
+#   M5 oe-vitals が統括ごとの席の宣言から自分の統括の lease を選び、A が死んでも B へ乗り換えない
+#   M6 負の場合がすべて止まり、lease・登記・席の宣言が増えも変わりもしない。同時の同じ名前は1つだけ通る
+#   M7 ほかの統括の key を自分の台帳に回収しようとすると断られる（誤回収 0）
+#   M8 next-number が返した番号に重なりが無い
+#
+# ps・tmux・kill・gh は偽物。HOME と state の置き場はすべて一時ディレクトリ。判断ボードを Artifact に出す部分は
+# この試験に入らない（I1-1 の (b) と I3-4 で確かめる）。
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_DIR="$(cd "$PROJECT_DIR/../.." && pwd)"
+BIN="$PROJECT_DIR/bin"
+MERGE_PY="$REPO_DIR/canonical/skills/judgment-board-flow/merge.py"
+LEDGER_PY="$REPO_DIR/canonical/skills/judgment-board-flow/ledger.py"
+EXAMPLE="$REPO_DIR/canonical/skills/html-one-pager/examples/board.json"
+
+command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
+command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 required"; exit 0; }
+
+_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$_TMP_DIR"' EXIT
+REAL_HOME="${HOME:-}"
+export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
+START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION PARENT_TMUX_PANE OE_VITALS_LEASE_ID OE_BOARD_FILE OE_HANDOFF_FILE 2>/dev/null || true
+
+export OE_LEASE_DIR="$_TMP_DIR/lease" OE_DELEGATE_STATE_DIR="$_TMP_DIR/registry" OE_HEARTBEAT_DIR="$_TMP_DIR/heartbeat"
+export OE_EVENT_DIR="$_TMP_DIR/events" OE_TRANSCRIPT_DIR="$_TMP_DIR/transcripts" OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
+export OE_HS_SERVER_PID=4242 TMUX="/tmp/fake-tmux,4242,0" OE_LEASE_LOCK_RETRY=100
+mkdir -p "$OE_DELEGATE_STATE_DIR" "$OE_HEARTBEAT_DIR" "$OE_EVENT_DIR" "$OE_TRANSCRIPT_DIR" "$OE_PANE_ISSUE_DIR" "$OE_LEASE_DIR"
+WS="$_TMP_DIR/ws"; mkdir -p "$WS/.oe"
+git -C "$WS" init -q
+git -C "$WS" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'chore: init'
+git -C "$WS" worktree add -q "$_TMP_DIR/ws.feature-a" -b feature-a   # A が持つ worktree
+
+# shellcheck source=fixtures/fake-proc.sh
+. "$SCRIPT_DIR/fixtures/fake-proc.sh"
+fake_proc_setup "$_TMP_DIR/fakeproc"
+ST='Fri Dec  4 09:00:00 2026'
+for p in 910 920 921 930 931 932; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+fake_pane_add %10 /dev/ttys910; fake_pane_add %20 /dev/ttys920; fake_pane_add %21 /dev/ttys921
+fake_pane_add %30 /dev/ttys930; fake_pane_add %31 /dev/ttys931; fake_pane_add %32 /dev/ttys932
+
+STUB="$_TMP_DIR/stub"; mkdir -p "$STUB"
+cat > "$STUB/tmux" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+  list-panes)
+    if [[ "\$*" == *'#{pane_tty}'* ]]; then cat "$FAKE_PROC_DIR/panes"
+    elif [[ "\$*" == *'#{pid}'* ]]; then awk '{print \$1" 4242"}' "$FAKE_PROC_DIR/panes"
+    else awk '{print \$1}' "$FAKE_PROC_DIR/panes"; fi
+    exit 0 ;;
+  display-message) printf '4242\n'; exit 0 ;;
+esac
+exit 0
+EOF
+# shellcheck disable=SC2016  # 偽の gh の中身。${GH_PRS} は偽の gh が動くときに展開する
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${GH_PRS:-}" | grep -v "^$" || true\nexit 0\n' > "$STUB/gh"
+printf '#!/usr/bin/env bash\nprintf %s\\\\n %s\nexit 1\n' "'%s'" "'[{\"check\":\"watchdog-freshness\",\"verdict\":\"ok\",\"detail\":\"x\"}]'" > "$STUB/selfcheck"
+chmod +x "$STUB/tmux" "$STUB/gh" "$STUB/selfcheck"
+export PATH="$STUB:$PATH" OE_HANDOFF_SELFCHECK="$STUB/selfcheck" OE_HANDOFF_TMUX="$STUB/tmux"
+export GH_PRS='501 draft=false A の PR'   # open PR は A のもの（作者で絞られない）
+
+PASS=0; FAIL=0
+ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+nck() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+
+as_a()  { CLAUDE_PID=910 CLAUDE_CODE_SESSION_ID=sid-a  TMUX_PANE=%10 "$@"; }
+as_b()  { CLAUDE_PID=920 CLAUDE_CODE_SESSION_ID=sid-b  TMUX_PANE=%20 "$@"; }
+as_b2() { CLAUDE_PID=921 CLAUDE_CODE_SESSION_ID=sid-b2 TMUX_PANE=%21 "$@"; }
+lib() { ( set +e
+  # shellcheck source=../lib/lease.sh
+  . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
+lease_of() { lib oe_lease_find_by_session "$1" | cut -f1; }
+n_leases() { find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c . || true; }
+BD="$WS/.oe/supervisors/beta"
+A_DOCS=("$WS/.oe/handoff.md" "$WS/.oe/START-HERE.md" "$WS/.oe/board.json" "$WS/.oe/board-ledger.jsonl")
+B_DOCS=("$BD/handoff.md" "$BD/START-HERE.md" "$BD/board.json" "$BD/board-ledger.jsonl")
+hashes() { local f; for f in "$@"; do if [ -f "$f" ]; then shasum -a 256 "$f" | cut -d' ' -f1; else echo "missing"; fi; done; }
+n_changed() { # <前の hash の並び（改行区切り）> <ファイル...>
+  local before="$1"; shift
+  diff <(printf '%s\n' "$before") <(hashes "$@") | grep -c '^>' || true; }
+board_data() { # <ファイル> <key の前置き> <Q の番号> — 見本の判断ボードから、問い1枚と作業の表1つのデータを作る
+  jq --arg p "$2" --arg q "$3" '
+    .sections = [ (.sections[0] | .cards = [ .cards[0] | .key = ($p + .key) | .tag = $q ]),
+                  { type: "table", title: "動いている作業",
+                    columns: [ {key: "what", label: "作業"}, {key: "state", label: "状態"} ],
+                    rows: [ {what: ($p + " の作業"), state: "実行中"} ] } ]' "$EXAMPLE" > "$1.tmp" && mv "$1.tmp" "$1"; }
+ledger_asked() { python3 "$LEDGER_PY" add "$1" asked --data "{\"keys\":[\"$2\"],\"from\":\"test\",\"file\":\"q.json\",\"stops\":false,\"route\":\"board\"}" >/dev/null; }
+
+echo "=== (1) 2人が席を取る ==="
+rc=0; as_a bash "$BIN/oe-register" root --label cockpit -w "$WS" >/dev/null 2>"$_TMP_DIR/ra.err" || rc=$?
+ck  "A（名前なし）が席を取る" "0" "$rc"
+rc=0; as_b bash "$BIN/oe-register" root --name beta -w "$WS" >/dev/null 2>"$_TMP_DIR/rb.err" || rc=$?
+ck  "B（beta）が席を取る" "0" "$rc"
+nck "名前のある2人目には警告を出さない" "$(cat "$_TMP_DIR/rb.err")" "名前の無い統括"
+LA="$(lease_of sid-a)"; LB="$(lease_of sid-b)"
+ck  "A と B は別々の root の lease" "yes" "$([ -n "$LA" ] && [ -n "$LB" ] && [ "$LA" != "$LB" ] && echo yes || echo no)"
+ck  "B の lease の名前" "beta" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LB.json")"
+ck  "M3: A のセッション名" "cockpit ws" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_a.json" 2>/dev/null)"
+ck  "M3: B のセッション名" "cockpit ws beta" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_b.json" 2>/dev/null)"
+ck  "登記の label（A）" "cockpit" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/4242__10.json")"
+ck  "登記の label（B）" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/4242__20.json")"
+mkdir -p "$BD"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%10`（統括1代目・2026-12-04 着任）\n' > "$WS/.oe/START-HERE.md"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%20`（統括1代目・2026-12-04 着任）\n' > "$BD/START-HERE.md"
+
+echo "=== (2) 2人が引き継ぎ文書を書く（既定の置き場） ==="
+as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+ckc "A の引き継ぎ文書は .oe/handoff.md" "$(cat "$WS/.oe/handoff.md" 2>/dev/null)" "前任の lease: \`${LA}\`"
+ckc "B の引き継ぎ文書は .oe/supervisors/beta/handoff.md" "$(cat "$BD/handoff.md" 2>/dev/null)" "前任の lease: \`${LB}\`"
+
+echo "=== (3) 2人が判断ボードのデータと台帳を書き、1枚に合わせる ==="
+QA="$(python3 "$MERGE_PY" next-number "$WS")"
+board_data "$WS/.oe/board.json" "i901_" "$QA"; ledger_asked "$WS/.oe/board-ledger.jsonl" "i901_rollback_window"
+QB="$(python3 "$MERGE_PY" next-number "$WS")"
+board_data "$BD/board.json" "sup_beta_" "$QB"; ledger_asked "$BD/board-ledger.jsonl" "sup_beta_rollback_window"
+ck  "M8: 2人の番号は重ならない" "yes" "$([ "$QA" != "$QB" ] && echo yes || echo no)"
+rc=0; python3 "$MERGE_PY" merge "$WS" --header "" >"$_TMP_DIR/m1.out" 2>"$_TMP_DIR/m1.err" || rc=$?; [ -z "${DEBUG_671:-}" ] || cat "$_TMP_DIR/m1.out" "$_TMP_DIR/m1.err" >&2
+ck  "M4: 合わせたページは build.py check を通る" "0" "$rc"
+MG="$WS/.oe/board-merged.json"
+ck  "M4: タブは2段・統括ごと" "d1,d2,r1,r2" "$(jq -r '[.tabs[].key] | join(",")' "$MG")"
+ck  "M4: A のタブには A のカードだけ" "i901_rollback_window" "$(jq -r '[.sections[] | select(.tab=="d1") | .cards[]?.key] | join(",")' "$MG")"
+ck  "M4: B のタブには B のカードだけ" "sup_beta_rollback_window" "$(jq -r '[.sections[] | select(.tab=="d2") | .cards[]?.key] | join(",")' "$MG")"
+B0="$(hashes "${B_DOCS[@]}")"
+LA_EPOCH0="$(jq -r '.epoch' "$OE_LEASE_DIR/$LA.json")"; LA_GEN0="$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
+
+echo "=== (4) A だけが動いても、B の文書は変わらない ==="
+as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+QA2="$(python3 "$MERGE_PY" next-number "$WS")"
+jq --arg q "$QA2" '.sections[0].cards += [ .sections[0].cards[0] | .key = "i901_notify" | .tag = $q ]' "$WS/.oe/board.json" > "$WS/.oe/board.json.tmp" && mv "$WS/.oe/board.json.tmp" "$WS/.oe/board.json"
+ledger_asked "$WS/.oe/board-ledger.jsonl" "i901_notify"
+python3 "$MERGE_PY" merge "$WS" >/dev/null 2>&1 || true
+ck  "M1: A の操作のあと、B の文書が変わった数" "0" "$(n_changed "$B0" "${B_DOCS[@]}")"
+ck  "M8: 3つ目の番号も重ならない" "3" "$(printf '%s\n' "$QA" "$QB" "$QA2" | sort -u | grep -c .)"
+A1="$(hashes "${A_DOCS[@]}")"
+
+echo "=== (5) 負の場合: 何も増えず、何も変わらない ==="
+nl0="$(n_leases)"; reg0="$(find "$OE_DELEGATE_STATE_DIR" -name '*.json' | grep -c .)"
+rc=0; CLAUDE_PID=930 CLAUDE_CODE_SESSION_ID=sid-x TMUX_PANE=%30 bash "$BIN/oe-register" root --name beta -w "$WS" >/dev/null 2>&1 || rc=$?
+ck  "M6: 同じ名前の root は止まる" "1" "$rc"
+mkdir -p "$WS/.oe/supervisors/delta"
+rc=0; CLAUDE_PID=930 CLAUDE_CODE_SESSION_ID=sid-x TMUX_PANE=%30 bash "$BIN/oe-register" root --name delta -w "$WS" >/dev/null 2>&1 || rc=$?
+ck  "M6: フォルダが残る名前の root は止まる" "1" "$rc"
+rmdir "$WS/.oe/supervisors/delta"
+ck  "M6: 断った root は lease を増やさない" "$nl0" "$(n_leases)"
+ck  "M6: 断った root は登記を増やさない" "$reg0" "$(find "$OE_DELEGATE_STATE_DIR" -name '*.json' | grep -c .)"
+rc=0; as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$BD/handoff.md" >/dev/null 2>&1 || rc=$?
+ck  "M6: B の後継が B の引き継ぎ文書と A の席の宣言で take すると止まる" "1" "$rc"
+rc=0; as_b bash "$BIN/oe-recover" -w "$WS" --board "$WS/.oe/START-HERE.md" >"$_TMP_DIR/rec.out" 2>&1 || rc=$?
+ckc "M6: B が A の席の宣言で recover すると、席の宣言を書き換えないと言う" "$(cat "$_TMP_DIR/rec.out")" "統括の席の宣言ではありません"
+# 2つのペインが同時に同じ名前で席を取っても、通るのは1つだけ
+( CLAUDE_PID=931 CLAUDE_CODE_SESSION_ID=sid-g1 TMUX_PANE=%31 bash "$BIN/oe-register" root --name gamma -w "$WS" >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g1.rc" ) &
+( CLAUDE_PID=932 CLAUDE_CODE_SESSION_ID=sid-g2 TMUX_PANE=%32 bash "$BIN/oe-register" root --name gamma -w "$WS" >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g2.rc" ) &
+wait
+ck  "M6: 同時の同じ名前は1つだけ通る" "1" "$(cat "$_TMP_DIR/g1.rc" "$_TMP_DIR/g2.rc" | grep -c '^0$' | tr -d ' ')"
+ck  "M6: gamma の開いた lease は1本" "1" "$(for f in "$OE_LEASE_DIR"/*.json; do jq -r 'select(.state=="open" and (.supervisor_name // "")=="gamma") | .lease_id' "$f"; done | grep -c .)"
+for f in "$OE_LEASE_DIR"/*.json; do jq -e '(.supervisor_name // "")=="gamma"' "$f" >/dev/null 2>&1 && lib oe_lease_close "$(jq -r '.lease_id' "$f")" "$(jq -r '.epoch' "$f")" >/dev/null 2>&1; done
+rm -f "$OE_DELEGATE_STATE_DIR/4242__31.json" "$OE_DELEGATE_STATE_DIR/4242__32.json"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+ck  "M2: 負の場合のあとも A の席の宣言は A" "1" "$(grep -c '現統括: pane `%10`' "$WS/.oe/START-HERE.md")"
+
+echo "=== (6) B が交代する（A の PR と worktree は担当外） ==="
+as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+python3 - "$BD/handoff.md" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+rows = "| PR #501 | 担当外 | 統括（名前なし）の担当 |\n| ws.feature-a | 担当外 | 統括（名前なし）の担当 |\n"
+s = s.replace("|  |  |  |\n", rows, 1)
+open(p, "w", encoding="utf-8").write(s)
+PY
+outd="$(as_b bash "$BIN/oe-handoff" start -w "$WS" --dry-run 2>&1)" || true
+ckc "start は B の引き継ぎ文書を送る" "$outd" "${BD}/handoff.md を読んで進めて。"
+rc=0; outt="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$BD/START-HERE.md" 2>&1)" || rc=$?
+ck  "B の後継の take は 0 で終わる" "0" "$rc"
+ck  "B の lease を進めた" "2" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LB.json")"
+ck  "M3: 交代のあとの B のセッション名" "cockpit ws beta gen2" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_b2.json" 2>/dev/null)"
+ckc "B の後継は cockpit beta として登記した" "$outt" "自分を root として登記した（label cockpit beta）"
+rc=0; outr="$(as_b2 bash "$BIN/oe-handoff" retire -w "$WS" --board "$BD/START-HERE.md" 2>&1)" || rc=$?
+ck  "B の retire の下見は 0 で終わる（担当外で通る）" "0" "$rc"
+ckc "担当外も処分の付いた行に数える" "$outr" "申告の全項目に処分が付いている（2 件）"
+nck "A の PR を未処分にしない" "$outr" "PR #501 に処分が付いていない"
+nck "A の worktree を未処分にしない" "$outr" "worktree に処分が付いていない"
+
+echo "=== (7) B の操作のあとも、A の文書と lease は変わらない ==="
+ck  "M1: B の操作のあと、A の文書が変わった数" "0" "$(n_changed "$A1" "${A_DOCS[@]}")"
+ck  "M2: A の lease の epoch" "$LA_EPOCH0" "$(jq -r '.epoch' "$OE_LEASE_DIR/$LA.json")"
+ck  "M2: A の lease の generation" "$LA_GEN0" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
+
+echo "=== (8) 見張りは統括ごとの席の宣言から自分の統括を選ぶ ==="
+NOW=2000000000
+beat() { jq -cn --arg p "$2" --argjson t "$3" --argjson c "$4" '{ts:$t, context_pct:$c, pane:$p, server_pid:"4242"}' > "$OE_HEARTBEAT_DIR/$1.json"; }
+beat sid-a %10 $((NOW - 60)) 41; beat sid-b2 %21 $((NOW - 60)) 22
+vit() { OE_BOARD_FILE="$1" OE_VITALS_NOW_EPOCH="$NOW" OE_VITALS_NOTIFY=0 bash "$BIN/oe-vitals" 2>&1; }
+outa="$(vit "$WS/.oe/START-HERE.md")"; outb="$(vit "$BD/START-HERE.md")"
+ckc "M5: A の見張りは A（ctx 41）" "$outa" "ctx=41%"
+ckc "M5: B の見張りは B の後継（ctx 22）" "$outb" "ctx=22%"
+fake_proc_del 910
+outa="$(vit "$WS/.oe/START-HERE.md")"
+ckc "M5: A が死んだら、A の見張りは A の death を出す" "$outa" "lease ${LA}"
+nck "M5: A の見張りは B へ乗り換えない" "$outa" "lease ${LB}"
+fake_proc_add 910 "$ST" claude ttys910 910
+
+echo "=== (9) 誤回収をしない ==="
+python3 "$LEDGER_PY" add "$WS/.oe/board-ledger.jsonl" answered --data '{"where":"conversation","words":"","keys":[]}' >/dev/null
+RID="$(tail -1 "$WS/.oe/board-ledger.jsonl" | jq -r '.id')"
+rc=0; python3 "$LEDGER_PY" collect "$WS/.oe/board-ledger.jsonl" --board "$WS/.oe/board.json" --key sup_beta_rollback_window --choice week --via conversation --round "$RID" >/dev/null 2>&1 || rc=$?
+ck  "M7: B の key を A の台帳に回収しようとすると断られる" "1" "$rc"
+ck  "M7: 断ったときは A の台帳に collected が増えない" "0" "$(grep -c '"type": *"collected"' "$WS/.oe/board-ledger.jsonl" || true)"
+
+echo "=== (10) key を重ねると合わせたページの検査で止まる ==="
+cp "$BD/board.json" "$_TMP_DIR/b.keep"
+jq '.sections[0].cards[0].key = "i901_rollback_window"' "$_TMP_DIR/b.keep" > "$BD/board.json"
+rc=0; outm="$(python3 "$MERGE_PY" merge "$WS" 2>&1)" || rc=$?
+ck  "M4: A と同じ key を B に書くと止まる" "1" "$rc"
+ckc "M4: E-C1 で止まる" "$outm" "E-C1"
+cp "$_TMP_DIR/b.keep" "$BD/board.json"
+
+echo "=== (11) B をやめる（1人に戻る） ==="
+A3="$(hashes "${A_DOCS[@]}")"
+mv "$BD/board.json" "$BD/board.closed.json"
+lib oe_lease_close "$LB" "$(jq -r '.epoch' "$OE_LEASE_DIR/$LB.json")" >/dev/null 2>&1 || true
+python3 "$MERGE_PY" merge "$WS" >/dev/null 2>&1 || true
+ck  "1人に戻ると、合わせたページは A のデータと同じ" "$(shasum -a 256 "$WS/.oe/board.json" | cut -d' ' -f1)" "$(shasum -a 256 "$MG" | cut -d' ' -f1)"
+QN="$(python3 "$MERGE_PY" next-number "$WS")"
+ck  "M8: やめた統括の番号も使い直さない" "4" "$(printf '%s\n' "$QA" "$QB" "$QA2" "$QN" | sort -u | grep -c .)"
+rc=0; CLAUDE_PID=930 CLAUDE_CODE_SESSION_ID=sid-x TMUX_PANE=%30 bash "$BIN/oe-register" root --name beta -w "$WS" >/dev/null 2>&1 || rc=$?
+ck  "やめた統括の名前は、フォルダが残るので使い直せない" "1" "$rc"
+ck  "M1: B をやめても A の文書は変わらない" "0" "$(n_changed "$A3" "${A_DOCS[@]}")"
+
+echo "=== 本物に届く経路が無い ==="
+if [ -n "$REAL_HOME" ]; then
+  ck "本物の lease の置き場は、この試験で書き換わっていない" "0" "$(find "$REAL_HOME/.claude/state/oe-lease" -newer "$START_MARK" 2>/dev/null | grep -c . || true)"
+  ck "本物の登記の置き場は、この試験で書き換わっていない" "0" "$(find "$REAL_HOME/.claude/state/oe-delegate" -newer "$START_MARK" 2>/dev/null | grep -c . || true)"
+fi
+
+echo ""
+echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+[ "$FAIL" -eq 0 ] || exit 1
