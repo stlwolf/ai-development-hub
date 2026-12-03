@@ -18,7 +18,7 @@ Concretizes `behavioral-rule.md` §3 "Safe Operations." Requires Confirmation pa
 
 ## 1. Blocked (hook-enforced)
 
-Hooks mechanically block a fixed set of destructive commands. The families: recursive force-deletes aimed at root, home, `.`, `..`, or any absolute path outside the safe directories listed under Exceptions; recursive permission and owner changes under root; filesystem creation; direct device writes; bare force-push; hard reset; `git clean -fdx`; and SQL `DROP` / `TRUNCATE`. The command is denied. The hook inspects every simple command written on the line, including parts joined by `&&`, `||`, `;`, `|`, newlines, subshells, `$( )`, and the string passed to `bash -c` / `sh -c` / `eval`, whatever prefix (`sudo`, `env`, `timeout`, ...) precedes it.
+Hooks mechanically block a fixed set of destructive commands. The families: recursive force-deletes aimed at root, home, `.`, `..`, or any absolute path, even one ending in a safe directory name such as `node_modules` (a path written from home, such as `~/…`, `~user/…`, or `$HOME/…`, is blocked the same way); recursive permission and owner changes under root; filesystem creation; direct device writes; bare force-push; hard reset; `git clean -fdx`; and SQL `DROP` / `TRUNCATE`. The command is denied. The hook inspects every simple command written on the line, including parts joined by `&&`, `||`, `;`, `|`, newlines, subshells, `$( )`, and the string passed to `bash -c` / `sh -c` / `eval`, whatever prefix (`sudo`, `env`, `timeout`, ...) precedes it.
 
 **The exact patterns live with the hook scripts** — `block-destructive.sh` and `block-force-push.sh`, described for maintainers in `canonical/hooks/README.md`. That README is not distributed with these rules, so do not send an agent to read it: the families above are what an agent acts on, and the scripts are authoritative for the exact matching.
 
@@ -70,7 +70,7 @@ Context-dependent — hooks cannot decide these. Stop before executing. Present 
 
 ### Safe directories for rm -rf
 
-Build artifacts and caches are allowed as `rm -rf` targets: `node_modules`, `dist`, `.next`, `build`, `coverage`, `__pycache__`, `.cache`, `tmp`, `.turbo`, `.parcel-cache`. This list is named here because an agent needs it where hooks do not run and would otherwise refuse a safe delete. `SAFE_DIRS_RE` in `block-destructive.sh` is authoritative if the two ever disagree.
+Build artifacts and caches are allowed as `rm -rf` targets: `node_modules`, `dist`, `.next`, `build`, `coverage`, `__pycache__`, `.cache`, `tmp`, `.turbo`, `.parcel-cache`. The exception applies only when the directory is named by a relative path, such as `node_modules` or `./dist`. A path that starts at root or home (`/…`, `~/…`, `$HOME/…`) stays blocked even when its last name is on this list: `rm -rf /Users/someone/proj/node_modules` and `rm -rf ~/proj/node_modules` are denied. This list is named here because an agent needs it where hooks do not run and would otherwise refuse a safe delete. `SAFE_DIRS_RE` in `block-destructive.sh` is authoritative if the two ever disagree.
 
 ### Safe Git alternatives
 
