@@ -8,6 +8,9 @@ related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/686"
     reason: "本 episode の作業対象（owner が方針を承認した計画と、2026-12-02 の補足）"
+  - type: reference
+    ref: "https://github.com/stlwolf/ai-development-hub/pull/707"
+    reason: "この単位の PR"
 tags: [skill, html-one-pager, font]
 ---
 
@@ -74,3 +77,8 @@ tags: [skill, html-one-pager, font]
 - 弱 SO・Codex 1レーン（`so-compare --codex-only`）。答えたモデルは `gpt-6.1-sol`（`~/.codex/config.toml` の既定）、codex-cli 0.172.0、90 秒、`exit_code=0`・`timeout_status=success`・`tool_status=not_observed`。依頼文には差分の読み方・確かめた事実・未検証の仮定（7か所を 400 にしても色・札・枠で区別が付く）・検証してほしい5点を書き、作業層の中身とほかのリポジトリの名前は入れなかった。
 - 答えは5点とも「指摘無し」（must・should・nit とも0件）だった。根拠として、`font` の短縮形と継承元を含めて検索したこと、7か所それぞれの区別の手がかり（推奨の札・「答え:」と「開く」・選んだタブの下線・件数の枠と背景）、Google Fonts の公式のメタデータとの一致、12 件の見本をメモリの上で描いて差分が3種類に限られることを挙げた。
 - 採否: 採る指摘は無い。SO は「ブラウザでの実際の表示は確かめていない」と書いており、`tool_status=not_observed` は道具の障害が見つからなかったことしか表さない（読んだファイルの証明ではない）。表示は Step 1 で Playwright を使って確かめたので、SO の静的な確認とこちらの描画の確認は別の経路で同じ結論になった。
+
+### Step 5: PR と Copilot のレビューの依頼（2026-12-04 03:00）
+
+- 差分とコミットの本文を見て、ほかのリポジトリの名前・社名・作業層のパスが入っていないことを確かめてから push し、draft の PR #707 を作った（本文は `Refs #686`）。
+- `gh pr edit 707 --add-reviewer @copilot` で依頼した。`requested_reviewers` は空のままだが、過去の実測ではこの状態でもレビューは届くので、1分おきに見るループ（上限15分）で待つ。
