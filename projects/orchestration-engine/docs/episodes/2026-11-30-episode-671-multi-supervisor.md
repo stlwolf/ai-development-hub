@@ -147,3 +147,12 @@ owner に聞くもの（brief が名指した5つと、P1 で出た1つ）:
 - 付記: Y の会話では、Artifact の道具の形がこの会話と違っていた（Y は本文を読む道具と、前の版を指して直しを当てる道具で出し直した）。どちらの形でも、前の版を指して出すので、読み直さない出し直しは通らない、と読む [speculation]。Y の形で「読み直さない出し直し」を試してはいない。
 - 試し用のページは消していない（削除は owner の確認を経る）。
 - 実行時に読む形（補助のファイルが残るか）は、owner が DJ-9 で集める形を選んだので試していない（plan の I1-1 の (b) の決まりのとおり）。
+
+## I1-2・I1-3: 名前と置き場、`oe register root --name`（2026-12-04）
+
+- 変更の前のテストを、`git archive` で `7ff686f` を一時ディレクトリに出して、bash 5 と bash 3.2 で回した。3本（`test_oe_entry.sh`・`test_oe_refute.sh`・`test_prompt_receipt.sh`）は変更の前から落ちる。2つの bash で結果は同じだった。比べるのは GATE I1 で行う。
+- I1-2（`23ecb88`）: `lib/supervisor-dir.sh` を足し、lease に `supervisor_name` を足した。テストは `test_lease.sh` が 154 件から 186 件、`test_supervisor_dir.sh` が 38 件で、2つの bash で全部通った。
+  - テストを書く途中の失敗: 「同じプロセスが同じ名前で打ち直すと同じ lease」を、同じ session_id で打つ形で書いたら、いまの `oe-lease create --root` が名前を見る前に「session_id がもう登録されている（exit 8）」で止まった。いまの動きを変えずに、テストを「同じプロセスが別の session_id で打つ（自分のプロセスを binding に持つ lease を使う経路）」に直した。exit 8 の動きは、そのままテストに残した。
+- I1-3（`4a4ea0c`）: `oe register root --name` を足した。テストは `test_lease_writers.sh` が 52 件から 70 件で、2つの bash で全部通った。
+  - 失敗と直し: 名前つきの lease を作るとき、`--label` を省いた呼び方だと lease の label が空になり、`oe-lease` が「--label is required」で止まった。名前のある統括の lease の label は常に `cockpit` なので、そう渡すように直した。テストに標準エラーを残す形を足して見つけた。
+  - `oe register root` の label を2つに分けた。lease の label（いまと同じ判定に使う）と、登記の label（`oe tree` に出す）である。名前の無い root では2つは同じ値で、いまの動きのままである。
