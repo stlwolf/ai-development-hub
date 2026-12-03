@@ -95,7 +95,7 @@ issue は「絶対パスの再帰削除は、最後の名前が安全なディ�
 
 検査（直したあと・bash 5.2.37 と `/bin/bash` 3.2.57 で同じ）: `./scripts/check-codex-guardrails.sh` は終了コード 0 で `Guardrails check passed (12 rule(s): 9 checked, 3 excluded)`、`tests/scripts/test_check_codex_guardrails.sh` は終了コード 0 で `=== RESULT: pass=24 fail=0 ===`。直す前と件数は変わらない。決まりの本文を読むテストは無い（`tests/` を `careful-operations` で grep すると、当たるのは検査のテストだけで、そのテストはファイルの有無と除外の表しか見ない）。PR #699 が検査に入れる変更も、除外の行を消すだけで、決まりの本文は読まない。シェルスクリプトは触っていないので `shellcheck` は回していない。
 
-### Step 3: 実装SO（弱・Codex 1レーン）の採否（2026-12-04 03:00）
+### Step 3: 実装SO（弱・Codex 1レーン）の採否（2026-12-04 02:55）
 
 - 呼び方: `so-compare --codex-only`（`SO_TIMEOUT=480`）。依頼文は、変更の位置・hook の判定の要点・PR #699 の要約の文・境界を書き、確かめる点を3つ（直した文と hook の判定が全形で一致するか・ほかの節と矛盾して読めないか・英語として1回で誤解しないか）に絞った。
 - 結果: `exit_code=0`・`timeout_status=success`・`tool_status=not_observed`・99秒・`model_resolved=gpt-6.1-sol`（出所は `config` で、観測値ではない）・`codex-cli 0.172.0`。出力は worktree の作業層（gitignored の `tmp/704-so/r1/`）にあり、要点は下に写した。
@@ -109,3 +109,12 @@ issue は「絶対パスの再帰削除は、最後の名前が安全なディ�
 - 確かめられた点: Precedence の3番目（例外が当たれば Blocked でも allow）は、例外を相対パスに限ったので、絶対パスを許す根拠として読めなくなった。Codex も同じ読みだった。
 
 直したあとの検査（bash 5.2.37 と `/bin/bash` 3.2.57 で同じ）: 検査は `Guardrails check passed (12 rule(s): 9 checked, 3 excluded)`、検査のテストは `=== RESULT: pass=24 fail=0 ===`。
+
+### 失敗: Step 3 の節の時刻を、時計を見ずに書いていた（2026-12-04 03:01）
+
+Step 3 の見出しに「03:00」と書いていたが、実際に書いたのは SO の出力（`codex-meta.txt` の更新 02:54:59）と commit（02:56:25）のあいだだった。時計を見ずに見込みで書いた。PR #699 の episode に同じ失敗の記録がある（「節の時刻を、実際の時刻でなく見込みで書いていた」）。closure を書く前に `date` を見て気づき、見出しを 02:55 に直した。以後の節は、書く直前に `date` を見る。
+
+### Step 4: Copilot のレビュー（2026-12-04 03:01）
+
+- 依頼: `gh pr edit 705 --add-reviewer @copilot`（draft PR #705 を 02:57 に作った直後）。1分おきに見るループで、4回目に付いた（03:00:01）。
+- 結果: 「Approval recommended」「No open issues」。インラインのコメントは0件で、未返信のスレッドは0件である。Copilot が見たのは `c60a937` の時点である。そのあとに足したのは、この節・上の失敗の節・Step 3 の見出しの時刻の直し・注入された knowledge item への観測の1レコードで、決まりの文は変えていない。
