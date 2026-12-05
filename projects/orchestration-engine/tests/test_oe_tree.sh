@@ -733,6 +733,23 @@ ck "pick-list の候補行にも出る（末尾までアンカー）" \
    "$(printf '%%60\t-     %%60    alive  solo  Opus 5.5 xhigh 37%% ~one')" "$("$TREE" --pick-list)"
 reset_beats
 
+echo "[43] #671: oe tree --lease は、名前のある統括の lease を cockpit <名前> と出す"
+# lease を読む場面なので、ps・tmux を偽物にする（fixtures/fake-proc.sh）。lease の置き場は冒頭で一時ディレクトリにしてある
+# shellcheck source=fixtures/fake-proc.sh
+. "$SCRIPT_DIR/fixtures/fake-proc.sh"
+fake_proc_setup "$_TMP_DIR/fakeproc"
+lib43() { ( set +e
+  # shellcheck source=../lib/lease.sh
+  . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
+WS43="$_TMP_DIR/ws43"
+# shellcheck disable=SC2031  # lib を読む subshell は、export 済みの OE_LEASE_DIR の値を変えない
+mkdir -p "$WS43" "$OE_LEASE_DIR"
+L43U="$(TMUX="/tmp/fake-tmux,4242,0" lib43 oe_lease_create supervisor cockpit "$WS43" "" 1)"
+L43N="$(TMUX="/tmp/fake-tmux,4242,0" lib43 oe_lease_create supervisor cockpit "$WS43" "" 1 "" beta)"
+OUT="$(TMUX="/tmp/fake-tmux,4242,0" "$TREE" --lease 2>&1)"
+ckc "名前のある統括は cockpit <名前> と出る" "$(printf '%s\n' "$OUT" | grep -F "$L43N")" "cockpit beta  supervisor gen 1"
+ckc "名前の無い統括は cockpit のまま"       "$(printf '%s\n' "$OUT" | grep -F "$L43U")" "cockpit  supervisor gen 1"
+
 echo
 echo "PASS=${PASS} FAIL=${FAIL}"
 [[ "$FAIL" -eq 0 ]] || exit 1

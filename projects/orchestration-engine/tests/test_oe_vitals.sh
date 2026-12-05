@@ -19,8 +19,8 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 _TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$_TMP_DIR"' EXIT
 # #577 PR-4: oe-vitals は統括の lease の記録を先に読む。本物の置き場を読まないよう一時ディレクトリへ向ける
-# （この中に lease が無いので、ここのテストはいままでどおり board のペインで判定する。lease の場面は
-# tests/test_lease_handoff.sh が見る）。
+# （[25] まではこの中に lease が無いので、board のペインで判定する。lease の場面は tests/test_lease_handoff.sh が見る。
+# 統括が複数いるときに board から統括の lease を選ぶ場面は [26] が見る・#671）。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset OE_VITALS_LEASE_ID OE_LEASE_ID OE_GENERATION 2>/dev/null || true
 
@@ -288,6 +288,44 @@ mkfix f25; board_frontmatter "%158" "完了"; write_sidecar sup "$FRESH" 40 "%15
 rc=0; OUT="$(env -u HOME -u OE_EVENT_DIR PATH="$STUB_BIN:$PATH" OE_HEARTBEAT_DIR="$SIDEDIR" OE_BOARD_FILE="$BOARD" OE_VITALS_NOW_EPOCH="$NOW" bash "$OE_VITALS" 2>&1)" || rc=$?
 ck  "HOME/OE_EVENT_DIR 未設定でも exit 0" "0" "$rc"
 ckc "健全（正常に判定まで到達）" "$OUT" "は健全"
+
+echo "[26] #671: 統括ごとの board から、その統括の lease を選ぶ（名前のある統括・名前の無い統括）"
+# lease を読む場面なので、ps・tmux を偽物にし（fixtures/fake-proc.sh）、lease・拍動・event の置き場を一時ディレクトリにする
+# shellcheck source=fixtures/fake-proc.sh
+. "$SCRIPT_DIR/fixtures/fake-proc.sh"
+fake_proc_setup "$_TMP_DIR/fakeproc"
+S26A='Sat Nov  7 10:00:00 2026'; S26B='Sat Nov  7 09:30:00 2026'
+fake_proc_add 911 "$S26A" claude ttys011 911; fake_proc_add 912 "$S26B" claude ttys012 912
+fake_pane_add %11 /dev/ttys011; fake_pane_add %12 /dev/ttys012
+lib26() { ( set +e
+  # shellcheck source=../lib/lease.sh
+  . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
+WS26="$_TMP_DIR/ws26"; HB26="$_TMP_DIR/hb26"; EV26="$_TMP_DIR/ev26"
+# shellcheck disable=SC2031  # lib を読む subshell は、export 済みの OE_LEASE_DIR の値を変えない
+mkdir -p "$WS26/.oe/supervisors/beta" "$HB26" "$EV26" "$OE_LEASE_DIR"
+SUP26="$(TMUX="/tmp/fake-tmux,4242,0" lib26 oe_lease_create supervisor cockpit "$WS26" "" 1)"
+TMUX="/tmp/fake-tmux,4242,0" lib26 oe_lease_claim "$SUP26" 0 911 "$S26A" claude sid-v
+SUP26N="$(TMUX="/tmp/fake-tmux,4242,0" lib26 oe_lease_create supervisor cockpit "$WS26" "" 1 "" beta)"
+TMUX="/tmp/fake-tmux,4242,0" lib26 oe_lease_claim "$SUP26N" 0 912 "$S26B" claude sid-n
+jq -cn --argjson t "$FRESH" '{ts:$t, context_pct:40, pane:"%11", server_pid:"4242"}' > "$HB26/sid-v.json"
+jq -cn --argjson t "$FRESH" '{ts:$t, context_pct:30, pane:"%12", server_pid:"4242"}' > "$HB26/sid-n.json"
+B26U="$WS26/.oe/START-HERE-board.md"; B26N="$WS26/.oe/supervisors/beta/START-HERE.md"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-11-01 / 現統括: pane `%%11`（統括1代目・2026-11-01 着任）\n' > "$B26U"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-11-01 / 現統括: pane `%%12`（統括1代目・2026-11-01 着任）\n' > "$B26N"
+run26() { env PATH="$STUB_BIN:$PATH" TMUX="/tmp/fake-tmux,4242,0" OE_HEARTBEAT_DIR="$HB26" OE_BOARD_FILE="$1" OE_EVENT_DIR="$EV26" OE_VITALS_NOW_EPOCH="$NOW" bash "$OE_VITALS" 2>&1; }
+OUT="$(run26 "$B26N")"
+ckc "名前のある統括の board から、その名前の統括（%12）を判定する" "$OUT" "現統括 %12は健全"
+ckc "その統括の拍動を使う（ctx 30）" "$OUT" "ctx=30%"
+OUT="$(run26 "$B26U")"
+ckc "名前の無い統括の board（.oe 直下）からは、名前の無い統括（%11）を判定する" "$OUT" "現統括 %11は健全"
+ckc "名前の無い統括の拍動を使う（ctx 40）" "$OUT" "ctx=40%"
+fake_proc_del 912
+OUT="$(run26 "$B26N")"
+ckc "見張る統括が死んだら、その統括の death を出す" "$OUT" "binding のプロセスが無い"
+ckc "生きている別の統括へ乗り換えない" "$OUT" "lease ${SUP26N} generation 1"
+ncc "名前の無い統括を選ばない" "$OUT" "lease ${SUP26} generation 1"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

@@ -162,39 +162,24 @@ printf '{"pane":"%%9","label":"#9","workspace":"%s","parent_pane":"","role":"chi
 CLAUDE_CODE_SESSION_ID=sid-root bash "$BIN/oe-register" link %9 --force >/dev/null 2>"$_TMP_DIR/link.err" || true
 ck "link は相手の lease の親を自分の lease にする" "$rid" "$(jq -r '.parent_lease_id' "$OE_LEASE_DIR/$lid.json")"
 
-echo "=== (4b) #671: 名前のある root ==="
+echo "=== (4b) #671: 名前のある root の lease とセッション名 ==="
+# 登記の側（label・断ったときに登記を書かない・付け替え・形の検査・名前の無い2人目の警告）は test_oe_register.sh の [17] が見る
 S7='Sat Nov  7 11:00:00 2026'
-printf '%s\n' "707|$S7|claude|ttys007|707" "808|$S7|claude|ttys008|808" "810|$S7|claude|ttys010|810" >> "$PS_TABLE"
-printf '%s\n' "%7 /dev/ttys007" "%8 /dev/ttys008" "%10 /dev/ttys010" >> "$PANES"
-mkdir -p "$_TMP_DIR/ws2" "$_TMP_DIR/ws3"
+printf '%s\n' "707|$S7|claude|ttys007|707" "808|$S7|claude|ttys008|808" >> "$PS_TABLE"
+printf '%s\n' "%7 /dev/ttys007" "%8 /dev/ttys008" >> "$PANES"
+mkdir -p "$_TMP_DIR/ws2"
 nopen() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do jq -e '.state=="open"' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
 rc7=0; CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-beta TMUX_PANE=%7 bash "$BIN/oe-register" root --name beta -w "$_TMP_DIR/ws2" >/dev/null 2>"$_TMP_DIR/r7.err" || rc7=$?; [ -z "${DEBUG_671:-}" ] || cat "$_TMP_DIR/r7.err" >&2
 ck "名前のある root は通る" "0" "$rc7"
-ck "名前のある root の登記の label は cockpit <名前>" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/4242__7.json" 2>/dev/null)"
 bme="$(CLAUDE_CODE_SESSION_ID=sid-beta bash "$BIN/oe-lease" whoami 2>/dev/null)"
 ck "名前のある root の lease の label は cockpit のまま" "cockpit" "$(printf '%s' "$bme" | jq -r '.label')"
 ck "名前のある root の lease に名前が入る" "beta" "$(printf '%s' "$bme" | jq -r '.supervisor_name')"
 ck "名前のある root のセッション名は cockpit <リポジトリ名> <名前>" "cockpit ws2 beta" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_beta.json" 2>/dev/null)"
 n_open="$(nopen)"
-rc8=0; CLAUDE_PID=808 CLAUDE_CODE_SESSION_ID=sid-beta2 TMUX_PANE=%8 bash "$BIN/oe-register" root --name beta -w "$_TMP_DIR/ws2" >/dev/null 2>"$_TMP_DIR/r8.err" || rc8=$?
-ck "同じワークスペースの同じ名前の root は exit 1" "1" "$rc8"
-ck "断った root は登記を書かない" "no" "$([ -f "$OE_DELEGATE_STATE_DIR/4242__8.json" ] && echo yes || echo no)"
-ck "断った root は lease を作らない" "$n_open" "$(nopen)"
-ck "断った理由を出す" "yes" "$(grep -q '使っています' "$_TMP_DIR/r8.err" && echo yes || echo no)"
+CLAUDE_PID=808 CLAUDE_CODE_SESSION_ID=sid-beta2 TMUX_PANE=%8 bash "$BIN/oe-register" root --name beta -w "$_TMP_DIR/ws2" >/dev/null 2>&1 || true
+ck "同じ名前で断った root は lease を作らない" "$n_open" "$(nopen)"
 CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-beta TMUX_PANE=%7 bash "$BIN/oe-register" root -w "$_TMP_DIR/ws2" >/dev/null 2>&1 || true
-ck "--name を省いた再登記は名前を引き継ぐ（登記の label）" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/4242__7.json" 2>/dev/null)"
 ck "--name を省いた再登記で名前は消えない（lease）" "beta" "$(CLAUDE_CODE_SESSION_ID=sid-beta bash "$BIN/oe-lease" whoami 2>/dev/null | jq -r '.supervisor_name')"
-rc7b=0; CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-beta TMUX_PANE=%7 bash "$BIN/oe-register" root --name other -w "$_TMP_DIR/ws2" >/dev/null 2>&1 || rc7b=$?
-ck "違う名前での再登記は exit 1（付け替えない）" "1" "$rc7b"
-ck "付け替えを断ったあとも登記の label は元のまま" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/4242__7.json" 2>/dev/null)"
-ck "--name の形が違えば exit 2" "2" "$(CLAUDE_PID=808 CLAUDE_CODE_SESSION_ID=sid-x TMUX_PANE=%8 rc_of bash "$BIN/oe-register" root --name Beta -w "$_TMP_DIR/ws2")"
-ck "--name は link に付けられない（exit 2）" "2" "$(TMUX_PANE=%7 rc_of bash "$BIN/oe-register" link %8 --name beta)"
-# 名前の無い統括が同じワークスペースに2人目として席を取ると、止めずに警告だけ出す（DJ-4）
-CLAUDE_PID=808 CLAUDE_CODE_SESSION_ID=sid-u1 TMUX_PANE=%8 bash "$BIN/oe-register" root --label cockpit -w "$_TMP_DIR/ws3" >/dev/null 2>"$_TMP_DIR/u1.err" || true
-ck "1人目の名前の無い root には警告が出ない" "no" "$(grep -q '名前の無い統括' "$_TMP_DIR/u1.err" && echo yes || echo no)"
-rc10=0; CLAUDE_PID=810 CLAUDE_CODE_SESSION_ID=sid-u2 TMUX_PANE=%10 bash "$BIN/oe-register" root --label cockpit -w "$_TMP_DIR/ws3" >/dev/null 2>"$_TMP_DIR/u2.err" || rc10=$?
-ck "2人目の名前の無い root も止めない" "0" "$rc10"
-ck "2人目の名前の無い root には警告が出る" "yes" "$(grep -q '名前の無い統括' "$_TMP_DIR/u2.err" && echo yes || echo no)"
 
 echo "=== (5) oe-lease adopt ==="
 rm -rf "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR"; mkdir -p "$OE_DELEGATE_STATE_DIR"

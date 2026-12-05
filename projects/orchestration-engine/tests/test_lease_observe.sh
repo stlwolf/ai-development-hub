@@ -92,12 +92,7 @@ OUT="$(env -u TMUX bash "$BIN/oe-tree" --lease 2>&1)"; RC=$?
 ck  "\$TMUX が無くても描く" "0" "$RC"
 ck  "\$TMUX が無くても3行" "3" "$(printf '%s\n' "$OUT" | grep -c ' lease ')"
 
-echo "=== (B2) #671: 名前のある統括の lease は、label に名前を足して出す ==="
-NB="$(lib oe_lease_create supervisor cockpit "$WS" "" 1 "" beta)"
-OUT="$(bash "$BIN/oe-tree" --lease 2>&1)"
-ckc "名前のある統括は cockpit <名前> と出る" "$(line_of "$OUT" "$NB")" "cockpit beta  supervisor gen 1"
-ckc "名前の無い統括は cockpit のまま" "$(line_of "$OUT" "$SUP")" "cockpit  supervisor gen 1"
-lib oe_lease_close "$NB" "$(lib oe_lease_epoch "$NB")" >/dev/null || true
+# #671 の「名前のある統括の lease を cockpit <名前> と出す」場面は tests/test_oe_tree.sh の [43] が見る
 
 echo "=== (C) 親の lease が閉じた子は根として出す ==="
 lib oe_lease_close "$C" "$(lib oe_lease_epoch "$C")" >/dev/null || true

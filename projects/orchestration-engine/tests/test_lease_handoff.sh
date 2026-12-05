@@ -267,30 +267,7 @@ ckc "board のペイン（%10）の拍動で判定する" "$out" "sid-old"
 out="$(OE_VITALS_LEASE_ID="$SUP" vit)"
 ckc "OE_VITALS_LEASE_ID で指せる" "$out" "現統括 %11は健全"
 
-echo "=== (G2) #671: oe-vitals は、統括ごとの board から自分の統括の lease を選ぶ ==="
-rm -rf "$OE_LEASE_DIR" "$OE_HEARTBEAT_DIR"; mkdir -p "$OE_LEASE_DIR" "$OE_HEARTBEAT_DIR"; reset_proc
-SUP="$(lib oe_lease_create supervisor cockpit "$WS" "" 1)"; lib oe_lease_claim "$SUP" 0 911 "$S911" claude sid-v
-SUPN="$(lib oe_lease_create supervisor cockpit "$WS" "" 1 "" beta)"; lib oe_lease_claim "$SUPN" 0 912 "$S912" claude sid-n
-beat sid-v %11 $((NOW - 60)) 40
-beat sid-n %12 $((NOW - 60)) 30
-mkdir -p "$WS/.oe/supervisors/beta"; BOARD_VB="$WS/.oe/supervisors/beta/START-HERE.md"
-# shellcheck disable=SC2016  # backtick は board の Markdown 記法
-printf '# START HERE\n\n鮮度: 2026-11-01 / 現統括: pane `%%12`（統括1代目・2026-11-01 着任）\n' > "$BOARD_VB"
-mk_board
-vitb() { OE_BOARD_FILE="$BOARD_VB" OE_VITALS_NOW_EPOCH="$NOW" bash "$BIN/oe-vitals" 2>&1; }
-out="$(vitb)"
-ckc "名前のある統括の board から、その名前の統括（%12）を判定する" "$out" "現統括 %12は健全"
-ckc "その統括の拍動を使う（ctx 30）" "$out" "ctx=30%"
-out="$(vit)"
-ckc "名前の無い統括の board（.oe 直下）からは、名前の無い統括（%11）を判定する" "$out" "現統括 %11は健全"
-ckc "名前の無い統括の拍動を使う（ctx 40）" "$out" "ctx=40%"
-fake_proc_del 912
-out="$(vitb)"
-ckc "見張る統括が死んだら、その統括の death を出す" "$out" "binding のプロセスが無い"
-ckc "生きている別の統括へ乗り換えない" "$out" "lease ${SUPN} generation 1"
-nck "名前の無い統括を選ばない" "$out" "lease ${SUP} generation 1"
-reset_proc
-rm -rf "$WS/.oe/supervisors"
+# #671 の「統括ごとの board から自分の統括の lease を選ぶ」場面は tests/test_oe_vitals.sh の [26] が見る
 
 echo "=== (H) oe-vitals: death の重複抑止のキーは lease と binding の組（#355 T-10）==="
 WEZ_LOG="$_TMP_DIR/wez.log"; : > "$WEZ_LOG"
