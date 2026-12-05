@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lib() が lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない
 set -euo pipefail
 
 # test_multi_supervisor.sh — 同じワークスペースに統括を2人立てる通しの試験（#671 の plan の I3-3）
