@@ -59,6 +59,11 @@ ck "既定の決め方のルール（exhaustion-before-conclusion-rule）を抜�
 ck "欠けたルールの名前が出る" "yes" "$(has "exhaustion-before-conclusion-rule")"
 fresh; drop_lines "Reframe on Stall"; run
 ck "見出しの語の大文字と小文字が違っても載っていると読む（Reframe on Stall）。抜くと rc=1" "1" "$RC"
+# careful-operations-rule は #698 で除外の表から外し、見出しの語（Careful Operations）で載せた。
+# 除外の表に戻ると、抜いても rc=0 のまま通るので、ここで落ちる。
+fresh; drop_lines "Careful Operations"; run
+ck "除外から外したルール（careful-operations-rule）を抜くと rc=1" "1" "$RC"
+ck "欠けたルールの名前が出る" "yes" "$(has "careful-operations-rule (pattern:")"
 
 echo "[3] ルールを1本足すと、検査を直さなくても追随する"
 fresh; printf '# New Sample\n' > "$RULES/new-sample-rule.md"; run
@@ -73,7 +78,8 @@ ck "ルールの名前（new-sample-rule）で載せても rc=0" "0" "$RC"
 
 echo "[4] 載せていないルールは、黙って通さず WARN で知らせる"
 fresh; run
-ck "除外は WARN に出る" "yes" "$(has "Excluded: careful-operations-rule")"
+ck "除外は WARN に出る" "yes" "$(has "Excluded: evidence-verification-rule")"
+ck "除外から外したルール（careful-operations-rule）は WARN に出ない" "no" "$(has "Excluded: careful-operations-rule")"
 ck "除外の本数が結果の行に出る" "yes" "$(has "excluded)")"
 _ex="$(printf '%s\n' "$OUT" | grep -c 'Excluded: ')"
 ck "結果の行の除外の本数が WARN の数と同じ" "yes" "$(has "${_ex} excluded)")"
@@ -82,12 +88,14 @@ echo "[5] 表に残った古い名前と、空の置き場を通さない"
 fresh; rm "$RULES/input-style-rule.md"; run
 ck "表にあるルールが置き場に無いと rc=1" "1" "$RC"
 ck "表から外すよう知らせる" "yes" "$(has "input-style-rule（表 RULE_TABLE にあるが")"
-fresh; rm "$RULES/careful-operations-rule.md"; run
+fresh; rm "$RULES/evidence-verification-rule.md"; run
 ck "除外の表にあるルールが置き場に無くても rc=1" "1" "$RC"
 # 表に名前があるルールは、どれを置き場から消しても落ちる。名前は検査の表から読むので、表に行を足しても
 # この検査は追随する（名前の一覧を別に持つ形に戻ると、ここで落ちる）。
 _names="$(sed -n "/^RULE_TABLE='/,/'\$/p" "$TARGET" | sed "s/^RULE_TABLE='//" | awk -F'|' 'NF >= 3 && !seen[$1]++ { print $1 }')"
-ck "検査の表から名前を読めた" "yes" "$( [[ "$(printf '%s\n' "$_names" | grep -c .)" -ge 8 ]] && echo yes || echo no )"
+# 下限は表にある名前の本数である（#698 で careful-operations-rule の行を外して 8 から 7 になった）。
+# 表から名前を外したときは、ここも合わせて下げる。
+ck "検査の表から名前を読めた" "yes" "$( [[ "$(printf '%s\n' "$_names" | grep -c .)" -ge 7 ]] && echo yes || echo no )"
 _bad=""
 for _r in $_names; do
   fresh; rm -f "$RULES/${_r}.md"; run

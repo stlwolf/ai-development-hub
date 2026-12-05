@@ -21,6 +21,10 @@ observations:
     ref: "#385"
     state: externally_verified
     note: "論点5 では Codex と Cursor の文書まで当てたが、論点4 では Claude Code で確かめた hook の ask の性質を「hub は3ツールへ配っている」と並べて3ツールに広げていた。設計SO が突き、Codex の公式の hooks の文書を取り直すと ask は止まらずに続行すると書かれていた"
+  - date: 2026-11-30
+    ref: "#698"
+    state: followed
+    note: "issue は「hook が止める操作は機械が止める」として Blocked の族を要約に入れない範囲だった。Codex の公式の hooks の文書を取り、hook は trust の後でないと走らず、定義を変えると飛ばされることを確かめた。手元の config.toml で登録済みなのは1環境の事実として一般化せず、Blocked の族の列挙と「hook を当てにせず自分で断る」を AGENTS.md に残した"
 exclusions:
   - "配布先が1つしかない場合（一般化する余地がない）"
   - "消す対象が配布先ごとに分岐して書かれている場合（配布先ごとの判定が既に強制されている）"

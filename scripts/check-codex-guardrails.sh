@@ -55,7 +55,6 @@ execution-policy-rule|pattern|Execution Discipline
 output-format-rule|pattern|Output Contract
 input-style-rule|pattern|Input Handling
 implementation-gate-rule|pattern|planning phase
-careful-operations-rule|excluded|AGENTS.md にまだ載せていない（載せるかは未決。#332 では検査だけを直した）
 evidence-verification-rule|excluded|AGENTS.md にまだ載せていない（載せるかは未決。#332 では検査だけを直した）
 workflow-awareness-rule|excluded|AGENTS.md にまだ載せていない（載せるかは未決。#332 では検査だけを直した）'
 
