@@ -213,11 +213,12 @@ oe-list
 手動起動した pane（spawn を経ないため registry に出ない）を登記し `oe-tree` / cockpit に現す。`root` で自分を root として、`link %N` で相手 %N を自分の下の子として登記する。
 
 ```bash
-oe-register root [--label <#N|name>] [-w WORKSPACE] [--force]
+oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
 oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
 ```
 
 - `root` … 自ペイン（`$TMUX_PANE`）を `parent_pane=""` の root entry として登記（手動起動の統括を可視化）
+- `--name`（#671）… 統括の名前（`supervisor_name`）。同じリポジトリに統括が複数いるとき、2人目以降に付ける。登記を書く前に名前つきの lease を確保し、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば、登記も lease も書かずに exit 1 で止まる。登記の label は `cockpit <名前>`、セッション名は `cockpit <リポジトリ名> <名前>` になり、lease の label は `cockpit` のまま。`--name` を省いた再登記は自分の lease の名前を引き継ぎ、名前の付け替えはしない。名前の無い統括が同じワークスペースに2人目として席を取ると、止めずに警告だけ出す（文書の置き場が重なる）
 - `link <%N>` … 相手 %N を自分の下の子として登記（spawn を経ない委譲関係の登記）
 - guard（verb 側・横取り/事故防止）: `link` は target 非生存 / `%self`（self-cycle）/ 生存する別親の子 → 拒否（`--force` で reparent）・orphan は引き取り可・既に自分の子は冪等。`root` は生きた親を持つ委譲子の自己 root 化を拒否（`--force` で明示 re-root）
 - `--label` は LF/CR を fail-fast 拒否。tmux 内必須（`TMUX_PANE`）・jq 必須
@@ -283,6 +284,8 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
   - **「塞いだ」とは書かない。** `#{pane_pid}` は tmux の定義では**そのペインの最初のプロセス**である。ペインのコマンドとして `claude` を起こした形（`oe-handoff start` と engine の spawn はこれ）なら claude 自身だが、**既存のシェルの中で手で起動した形ではシェルの pid**になり、**前任の claude が終わってシェルだけ残っていても pid は変わらない**（`canonical/skills/delegate-task/SKILL.md` に同じ性質が書いてある）。だから **pid のコマンド名が `claude` でなければ「確かめられない」として閉じない**。この形のペインでは、停止は人の判断に残る。
   - **残る窓**: ペインのコマンドが `claude` である形でも、claude が終われば通常そのペインは閉じるので窓は狭い。**逆引き（拍動からの session_id）自体の穴は残る**が、閉じる判断は pid とコマンド名の突合を通るので、その穴だけで閉じることはない
 
+**統括が複数いるとき（#671）**: 名前のある統括（`oe-register root --name`）の引き継ぎ文書の既定は `<workspace>/.oe/supervisors/<名前>/handoff.md` で、名前の無い統括はいまの `<workspace>/.oe/handoff.md` のまま。名前は verb が扱う lease から取る（prepare・start・retire は自分の lease、take は前任のペインのプロセスを binding に持つ lease）。名前のある統括がいるワークスペースで lease を確かめられないときは、旧い既定に落とさずに止まる（`--handoff` で渡す）。take・retire は、席の宣言（board）の置き場と lease の統括の名前が合わなければ何も書かずに止まる（名前のある統括の席の宣言は `.oe/supervisors/<名前>/` に置く）。名前のある統括の自己登記と交代のイベントの label は `cockpit <名前>`。自己申告の処分の語に `担当外`（同じリポジトリのほかの統括の PR と worktree）がある。lib: `supervisor-dir.sh`。
+
 関連 lib: `seat.sh`（席の解決・張替・検算）/ `handoff-state.sh`（機械で取れる状態の収集・read-only）/ `delegate-registry.sh`（登記）/ `event-bus.sh`（交代イベント）。テンプレート: `../templates/handoff.md.template`。
 
 ---
@@ -293,7 +296,7 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
 
 ```bash
 oe-lease create --label <label> [--kind supervisor|delegation] [-w <workspace>] [--parent <lease_id>] [--generation <N>]
-oe-lease create --root --label <label> [-w <workspace>] [--generation <N>]
+oe-lease create --root --label <label> [-w <workspace>] [--generation <N>] [--name <supervisor_name>]
 oe-lease bind <lease_id> [-w <workspace>] [--owner-confirmed]
 oe-lease whoami
 oe-lease resolve <lease_id|label>
@@ -305,12 +308,13 @@ oe-lease adopt [--dry-run]
 
 - 言葉: **lease** は人が入れ替わっても続く持ち場（統括の lease・委譲1件の lease）。**generation** はその lease に座った1つの会話で、交代でだけ進む（resume では進まない）。**binding** は generation と、いまその会話を動かしているプロセス（pid・開始時刻・コマンド名）の結び付き
 - `create --root` … 手で立てた統括が自分の Bash から打つ。lease を作り、自分（`CLAUDE_PID`）を binding に書き、自分の `CLAUDE_CODE_SESSION_ID` を登録する
+- `--name`（#671・`create --root` だけ）… 統括の名前（`supervisor_name`）を lease に付ける。名前の確かめから作成までを全 lease に共通のロック（`.names.lock`）で囲み、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば作らずに exit 11 で止まる。自分の lease がもうあって名前が違えば付け替えずに exit 11。名前の形は `lib/supervisor-dir.sh`（英小文字で始まり英小文字・数字・`-` の24文字まで・`cockpit` と `i<数字>` は断る）
 - `bind` … 本人が自分の Bash から打つ。いまの generation の binding を自分に張り替え（前の binding が生きていないと確かめられたときか、もう自分のときだけ）、session_id を登録する。統括の lease を会話の記録の lease_id で名乗るときは `--owner-confirmed` を求める
 - `whoami` … `OE_LEASE_ID`・`OE_GENERATION` か、自分の `CLAUDE_CODE_SESSION_ID` で自分の lease を出す
 - `resolve` … いまの generation の binding と照らしたペインを出す（照らせなければ出さない）
 - `gc` … 閉じた lease と古い heartbeat の sidecar を消す（`.hb.*` は触らない・既定 30 日）
 - `adopt` … 一度だけの取り込み。いまの tmux server の registry の記録ごとに lease を作り、registry の親子から親を書く。2回走らせても増えない
-- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ）
+- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う）
 - 記録の検証は `scripts/validate-lease.sh`（`schemas/oe-lease.schema.json`）
 
 関連 lib: `lease.sh`（記録の読み書き）・`target-resolve.sh`（送る・飛ぶ・選ぶの宛先を lease から引いて本人を確かめる）・`tmux-pane-identity.sh`・`heartbeat-resolve.sh`
@@ -892,6 +896,7 @@ oe-vitals -h | --help
 - **統括スコープ化（board 突合）**: sidecar dir には statusLine を持つ全 session の beat が入るため、board（declared 層・PR-C）の `現統括` pane（`現統括:` 宣言行の最初の `%NNN`・見出し併記は除外）と sidecar の `pane` を突合し、現統括の sidecar だけを判定する。board path は `OE_BOARD_FILE` で与える（machine-local・既定なし）。**未設定 / 未解決 / 現統括 pane の sidecar 不在 → no-op**（未設定を「死」に化かさない）。orderly handoff 後は board の `現統括` が後任へ進み前任は scope 外＝想定内 handoff は ping しない（`gone × declared` のみ crash 疑い）。
 - **出力**: stdout に FLAG（cron ログ / 手動確認の durable signal）。owner ping は `wez notify`（best-effort）。**二重通知抑止**: verb 固有 seen cache（`${OE_EVENT_DIR}/oe-vitals/seen`・キー `<kind>|<session_id>`。統括の lease で判定した death は `death|<lease_id>|<generation>|<binding の pid>|<開始時刻>` で、復帰のあとに同じ会話がもう一度落ちても知らせる・#355。通知成功時のみ追記。`OE_VITALS_NOTIFY=0` なら通知しない。producer の sidecar dir `oe-heartbeat/` とは別 namespace）。
 - **read-only / 非検出**: 触れるのは sidecar dir / board / tmux ペイン存在（mux query）のみ。producer の sidecar は **GC しない**（削除しない＝read-only 観測姿勢）。exit は常に 0（observer）・usage エラーのみ 2。
+- **統括が複数いるとき（#671）**: 統括ごとに job を1本ずつにし、それぞれの `OE_BOARD_FILE` にその統括の席の宣言を渡す。workspace は席の宣言のパスを上にたどって最初に出会う `.oe` の親にする。席の宣言が `.oe/supervisors/<名前>/` の中にあればその名前の lease だけを、`.oe/` 直下にあれば名前の無い lease だけを候補にし、名前のある統括がいるワークスペースでは「生きているのが1つならそれ」に落とさない（見張る統括が死んだとき、生きている別の統括を選ばない）。
 - **cron 配線**（登録は owner 環境依存・自動化しない）: verb 単体では回らない。周期実行の crontab / launchd エントリ設置は deployment 手順で、段階0 `oe-undelivered` と同じ out-of-session cron に相乗りする。`OE_BOARD_FILE` を必ず設定すること（board 突合の前提）。例:
 
   ```

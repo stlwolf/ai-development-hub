@@ -11,6 +11,7 @@
     "lease_id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$", "description": "lease の ID（lib/session.sh の oe_generate_session_id と同じ形）" },
     "kind": { "enum": ["supervisor", "delegation"], "description": "supervisor は統括の持ち場（交代で generation が進む）、delegation は委譲1件の持ち場" },
     "label": { "type": "string", "description": "人が呼ぶ名前（cockpit・#577 など）。宛先の label の引き方に使う" },
+    "supervisor_name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$", "description": "#671: 統括の名前（任意）。統括の lease にだけ付く。無ければ名前の無い統括。同じワークスペースの開いた統括の lease のあいだで重ねない。名前の決まりは lib/supervisor-dir.sh" },
     "workspace": { "type": "string" },
     "parent_lease_id": { "type": "string", "pattern": "^([0-9A-HJKMNP-TV-Z]{26})?$", "description": "親の lease。空なら root。書き換えると epoch が増える" },
     "state": { "enum": ["open", "closed"] },

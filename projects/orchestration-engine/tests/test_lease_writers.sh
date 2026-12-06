@@ -162,6 +162,25 @@ printf '{"pane":"%%9","label":"#9","workspace":"%s","parent_pane":"","role":"chi
 CLAUDE_CODE_SESSION_ID=sid-root bash "$BIN/oe-register" link %9 --force >/dev/null 2>"$_TMP_DIR/link.err" || true
 ck "link は相手の lease の親を自分の lease にする" "$rid" "$(jq -r '.parent_lease_id' "$OE_LEASE_DIR/$lid.json")"
 
+echo "=== (4b) #671: 名前のある root の lease とセッション名 ==="
+# 登記の側（label・断ったときに登記を書かない・付け替え・形の検査・名前の無い2人目の警告）は test_oe_register.sh の [17] が見る
+S7='Sat Nov  7 11:00:00 2026'
+printf '%s\n' "707|$S7|claude|ttys007|707" "808|$S7|claude|ttys008|808" >> "$PS_TABLE"
+printf '%s\n' "%7 /dev/ttys007" "%8 /dev/ttys008" >> "$PANES"
+mkdir -p "$_TMP_DIR/ws2"
+nopen() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do jq -e '.state=="open"' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
+rc7=0; CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-beta TMUX_PANE=%7 bash "$BIN/oe-register" root --name beta -w "$_TMP_DIR/ws2" >/dev/null 2>"$_TMP_DIR/r7.err" || rc7=$?; [ -z "${DEBUG_671:-}" ] || cat "$_TMP_DIR/r7.err" >&2
+ck "名前のある root は通る" "0" "$rc7"
+bme="$(CLAUDE_CODE_SESSION_ID=sid-beta bash "$BIN/oe-lease" whoami 2>/dev/null)"
+ck "名前のある root の lease の label は cockpit のまま" "cockpit" "$(printf '%s' "$bme" | jq -r '.label')"
+ck "名前のある root の lease に名前が入る" "beta" "$(printf '%s' "$bme" | jq -r '.supervisor_name')"
+ck "名前のある root のセッション名は cockpit <リポジトリ名> <名前>" "cockpit ws2 beta" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_beta.json" 2>/dev/null)"
+n_open="$(nopen)"
+CLAUDE_PID=808 CLAUDE_CODE_SESSION_ID=sid-beta2 TMUX_PANE=%8 bash "$BIN/oe-register" root --name beta -w "$_TMP_DIR/ws2" >/dev/null 2>&1 || true
+ck "同じ名前で断った root は lease を作らない" "$n_open" "$(nopen)"
+CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-beta TMUX_PANE=%7 bash "$BIN/oe-register" root -w "$_TMP_DIR/ws2" >/dev/null 2>&1 || true
+ck "--name を省いた再登記で名前は消えない（lease）" "beta" "$(CLAUDE_CODE_SESSION_ID=sid-beta bash "$BIN/oe-lease" whoami 2>/dev/null | jq -r '.supervisor_name')"
+
 echo "=== (5) oe-lease adopt ==="
 rm -rf "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR"; mkdir -p "$OE_DELEGATE_STATE_DIR"
 printf '{"pane":"%%5","label":"cockpit","workspace":"%s","parent_pane":"","role":"child"}\n' "$_TMP_DIR/ws" > "$OE_DELEGATE_STATE_DIR/4242__5.json"

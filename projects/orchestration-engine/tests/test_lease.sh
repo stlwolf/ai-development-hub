@@ -341,6 +341,69 @@ ck "開いた lease の床は古くても残す" "1" "$([ -f "$OE_HEARTBEAT_DIR/
 ck "どの lease にも当たらない古い sidecar は消える" "0" "$([ -f "$OE_HEARTBEAT_DIR/stale-floor.json" ] && echo 1 || echo 0)"
 ck "ファイルが無ければ exit 2" "2" "$(rc_of "$VALIDATE" "$_TMP_DIR/none.json")"
 
+echo "=== (9c) #671: 統括の名前（supervisor_name） ==="
+S5='Fri Dec  4 05:00:00 2026'
+printf '%s\n' "501|$S5|claude|ttys011|501" "502|$S5|claude|ttys012|502" "503|$S5|claude|ttys013|503" \
+  "504|$S5|claude|ttys014|504" "505|$S5|claude|ttys015|505" >> "$PS_TABLE"
+WSA="$_TMP_DIR/ws-a"; WSB="$_TMP_DIR/ws-b"; mkdir -p "$WSA" "$WSB"
+LN1="$(oe_lease_create supervisor cockpit "$WSA" "" 1 "" alpha)"
+ck "create に名前を渡すと記録に入る" "alpha" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LN1.json")"
+ck "名前のある lease の label は cockpit のまま" "cockpit" "$(jq -r '.label' "$OE_LEASE_DIR/$LN1.json")"
+ck "名前のある lease の記録は検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$LN1.json")"
+LN0="$(oe_lease_create supervisor cockpit "$WSA" "" 1)"
+ck "名前を渡さなければ項目ごと無い（名前の無い統括）" "null" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LN0.json")"
+ck "create は名前の形を検査する（大文字）" "2" "$(rc_of oe_lease_create supervisor cockpit "$WSA" "" 1 "" Alpha)"
+ck "create は委譲の lease に名前を付けない" "2" "$(rc_of oe_lease_create delegation '#9' "$WSA" "" 1 "" alpha)"
+G2="$OE_LEASE_DIR/$LN1.json"
+bad2() { jq "$1" "$G2" > "$_TMP_DIR/bad2.json"; rc_of "$VALIDATE" "$_TMP_DIR/bad2.json"; }
+ck "検査: 名前の形が違えば落ちる" "1" "$(bad2 '.supervisor_name="a_b"')"
+ck "検査: 委譲の lease に名前があれば落ちる" "1" "$(bad2 '.kind="delegation"')"
+ck "検査: 名前が文字列でなければ落ちる" "1" "$(bad2 '.supervisor_name=1')"
+ck "検査: 末尾に改行のある名前は落ちる（実装SO の指摘）" "1" "$(bad2 '.supervisor_name="beta\n"')"
+ck "検査: 予約された名前 cockpit は落ちる" "1" "$(bad2 '.supervisor_name="cockpit"')"
+ck "検査: 予約された名前 i<数字> は落ちる" "1" "$(bad2 '.supervisor_name="i900"')"
+oe_lease_bind "$LN1" 0 501 "$S5" claude >/dev/null 2>&1 || true
+oe_lease_register_session "$LN1" sid-alpha 501 "$S5" >/dev/null 2>&1 || true
+ck "whoami は統括の名前を出す" "alpha" "$(CLAUDE_CODE_SESSION_ID=sid-alpha oe_lease_whoami | jq -r '.supervisor_name')"
+ck "whoami: 名前の無い lease は空の文字列" "" "$(CLAUDE_CODE_SESSION_ID=sid-root oe_lease_whoami | jq -r '.supervisor_name')"
+ck "名前の確かめ: 同じワークスペースの開いた lease と重なれば rc 11" "11" "$(rc_of oe_lease_name_check "$WSA" alpha)"
+ck "名前の確かめ: 別のワークスペースなら使える" "0" "$(rc_of oe_lease_name_check "$WSB" alpha)"
+ck "名前の確かめ: 名前の形が違えば rc 2" "2" "$(rc_of oe_lease_name_check "$WSA" cockpit)"
+mkdir -p "$WSB/.oe/supervisors/delta"
+ck "名前の確かめ: フォルダが残っている名前は予約として rc 11" "11" "$(rc_of oe_lease_name_check "$WSB" delta)"
+ck "名前のある統括がいるワークスペース（lease）" "0" "$(rc_of oe_lease_named_in_workspace "$WSA")"
+ck "名前のある統括がいるワークスペース（フォルダ）" "0" "$(rc_of oe_lease_named_in_workspace "$WSB")"
+WSC="$_TMP_DIR/ws-c"; mkdir -p "$WSC"
+ck "名前のある統括がいないワークスペース" "1" "$(rc_of oe_lease_named_in_workspace "$WSC")"
+oe_lease_close "$LN0" >/dev/null 2>&1 || true
+
+nlease() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do jq -e --arg n "$1" '.state=="open" and (.supervisor_name // "")==$n' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
+outb="$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+ck "create --root --name は名前つきの lease を作る" "beta" "$(oe_lease_get "$outb" | jq -r '.supervisor_name')"
+ck "create --root --name は自分を binding に書く" "502" "$(oe_lease_get "$outb" | jq -r '.generations[0].binding.pid')"
+ck "同じワークスペースの同じ名前は exit 11" "11" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-beta2 rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+ck "断ったときは lease を作らない" "1" "$(nlease beta)"
+ck "同じ session_id で打ち直すと、いまと同じく exit 8（名前を見る前に止まる）" "8" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+# 同じプロセスが別の session_id で打つ（自分のプロセスを binding に持つ lease を使う経路）
+ck "同じプロセスが違う名前で打つと exit 11（付け替えない）" "11" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name other)"
+ck "同じプロセスが同じ名前で打つと同じ lease（冪等）" "$outb" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+ck "付け替えを断ったあとも名前は元のまま" "beta" "$(oe_lease_get "$outb" | jq -r '.supervisor_name')"
+ck "--name は --root が無ければ exit 2" "2" "$(rc_of "$OE_LEASE_BIN" create --label '#9' --name beta)"
+ck "--name の形が違えば exit 2" "2" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name i900)"
+ck "予約されたフォルダの名前は exit 11" "11" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSB" --name delta)"
+# 自分を binding に書けなかったら、作った名前つきの lease を閉じる（作りかけの lease が名前を塞がない・実装SO の指摘）
+ck "claude でないプロセスの名前つきの作成は失敗する" "6" "$(CLAUDE_PID=401 CLAUDE_CODE_SESSION_ID=sid-eps rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)"
+ck "失敗したときは名前つきの開いた lease を残さない" "0" "$(nlease eps)"
+ck "同じ名前でやり直せる" "eps" "$(oe_lease_get "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-eps2 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)" | jq -r '.supervisor_name')"
+# 2つのプロセスが同時に同じ名前で作っても、通るのは1つだけ（名前の確かめと作成を共通のロックで囲む）
+WSD="$_TMP_DIR/ws-d"; mkdir -p "$WSD"
+( CLAUDE_PID=504 CLAUDE_CODE_SESSION_ID=sid-g1 OE_LEASE_LOCK_RETRY=100 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSD" --name gamma >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g1.rc" ) &
+( CLAUDE_PID=505 CLAUDE_CODE_SESSION_ID=sid-g2 OE_LEASE_LOCK_RETRY=100 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSD" --name gamma >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g2.rc" ) &
+wait
+ck "同時に同じ名前を作っても、開いた lease は1本" "1" "$(nlease gamma)"
+ck "同時の2つのうち、成功は1つ" "1" "$(cat "$_TMP_DIR/g1.rc" "$_TMP_DIR/g2.rc" | grep -c '^0$' | tr -d ' ')"
+ck "名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
+
 echo "=== (10) 本物に届く経路が無い ==="
 ck "ps と tmux は偽物だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
 in_tmp=0; [ "${OE_LEASE_DIR#"$_TMP_DIR"/}" != "$OE_LEASE_DIR" ] && in_tmp=1

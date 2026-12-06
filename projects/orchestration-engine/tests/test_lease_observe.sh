@@ -92,6 +92,8 @@ OUT="$(env -u TMUX bash "$BIN/oe-tree" --lease 2>&1)"; RC=$?
 ck  "\$TMUX が無くても描く" "0" "$RC"
 ck  "\$TMUX が無くても3行" "3" "$(printf '%s\n' "$OUT" | grep -c ' lease ')"
 
+# #671 の「名前のある統括の lease を cockpit <名前> と出す」場面は tests/test_oe_tree.sh の [43] が見る
+
 echo "=== (C) 親の lease が閉じた子は根として出す ==="
 lib oe_lease_close "$C" "$(lib oe_lease_epoch "$C")" >/dev/null || true
 OUT="$(bash "$BIN/oe-tree" --lease 2>&1)"

@@ -8,7 +8,11 @@ prediction: "新しい記録の置き場の env（テスト用の差し替えの
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-11-08-episode-576-supervisor-session-name.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-04
+    ref: "#671"
+    state: followed
+    note: "lease に supervisor_name と名前の確保のロック（.names.lock）を足したとき、HOME を一時ディレクトリにしていない既存のテスト5本を grep で拾い、--name を使わないので新しい記録を書かないことと、テストのあとに本物の state に新しいファイルが0件であることを確かめた（episode の GATE I1）"
 exclusions:
   - "既存のテストがすべて HOME を一時ディレクトリにしている場合"
   - "新しい記録を書く条件に、テストが外している環境変数（CLAUDE_CODE_SESSION_ID など）が必要で、どのテストもそれを設定しない場合"

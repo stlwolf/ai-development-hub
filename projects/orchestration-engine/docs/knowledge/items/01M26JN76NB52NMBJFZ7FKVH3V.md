@@ -8,7 +8,11 @@ prediction: "開示は読み手を守らない。既存の consumer は意味が
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-09-11-episode-336-delivery-receipt.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-04
+    ref: "#671"
+    state: followed
+    note: "統括の名前を lease の label に入れず新しい項目 supervisor_name にし、名前の無い統括の置き場・登記の label・セッション名・判断ボードのページをいまのまま残した（plan の DJ-1・DJ-5）"
 ---
 
 **既存契約の意味が変わる変更を「開示」で済ませようとしたら、まず「契約を変えずに済む置き方」を探す。** 開示は、意味の変化を知らない consumer には届かない。

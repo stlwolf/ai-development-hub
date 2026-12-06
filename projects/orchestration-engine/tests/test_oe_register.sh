@@ -213,5 +213,55 @@ put_entry %1 "" "#sup"
 run_reg "%1" root
 ck "re-root preserves label" "#sup" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/$(keyfor %1).json")"
 
+echo "[17] #671: root --name（名前の確保・同じ名前を断る・登記の label・名前の無い登記は今のまま）"
+# 名前のある root は lease を作るので、ps・tmux を偽物にし（fixtures/fake-proc.sh）、HOME・セッション名の要求・
+# event の置き場を一時ディレクトリにする（本物の置き場に書かない）。
+# shellcheck source=fixtures/fake-proc.sh
+. "$SCRIPT_DIR/fixtures/fake-proc.sh"
+fake_proc_setup "$_TMP_DIR/fakeproc"
+export HOME="$_TMP_DIR/home" OE_SESSION_TITLE_DIR="$_TMP_DIR/session-title" OE_EVENT_DIR="$_TMP_DIR/events" OE_HEARTBEAT_DIR="$_TMP_DIR/heartbeat"
+mkdir -p "$HOME" "$OE_SESSION_TITLE_DIR" "$OE_EVENT_DIR" "$OE_HEARTBEAT_DIR" "$OE_LEASE_DIR"
+S17='Sat Nov  7 11:00:00 2026'
+fake_proc_add 707 "$S17" claude ttys007 707; fake_proc_add 808 "$S17" claude ttys008 808; fake_proc_add 1010 "$S17" claude ttys010 1010
+fake_pane_add %7 /dev/ttys007; fake_pane_add %8 /dev/ttys008; fake_pane_add %10 /dev/ttys010
+reset_state; export MOCK_LIVE_PANES="%7 %8 %10"
+WS17="$_TMP_DIR/ws17"; WS17U="$_TMP_DIR/ws17u"; mkdir -p "$WS17" "$WS17U"
+reg17() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r17.err
+  local pid="$1" sid="$2" pane="$3"; shift 3
+  RC=0; CLAUDE_PID="$pid" CLAUDE_CODE_SESSION_ID="$sid" TMUX_PANE="$pane" bash "$OE_REGISTER" "$@" >/dev/null 2>"$_TMP_DIR/r17.err" || RC=$?
+}
+label_of() { jq -r '.label' "$OE_DELEGATE_STATE_DIR/$(keyfor "$1").json" 2>/dev/null || echo MISSING; }
+name_of_sid() { CLAUDE_CODE_SESSION_ID="$1" bash "$PROJECT_DIR/bin/oe-lease" whoami 2>/dev/null | jq -r '.supervisor_name // ""'; }
+nopen17() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do [ -f "$f" ] && jq -e '.state=="open"' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
+reg17 707 sid-b %7 root --name beta -w "$WS17"
+ck "名前のある root は exit 0"               "0"            "$RC"
+ck "登記の label は cockpit <名前>"          "cockpit beta" "$(label_of %7)"
+ck "名前を lease に確保する"                 "beta"         "$(name_of_sid sid-b)"
+n17="$(nopen17)"
+reg17 808 sid-c %8 root --name beta -w "$WS17"
+ck "同じワークスペースの同じ名前は exit 1"   "1"            "$RC"
+ck "断った root は登記を書かない"            "no"           "$(ent_exists %8)"
+ck "断った root は lease を作らない"         "$n17"         "$(nopen17)"
+ck "断った理由を出す"                        "yes"          "$(grep -q '使っています' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+reg17 707 sid-b %7 root -w "$WS17"
+ck "--name を省いた再登記は名前を引き継ぐ"   "cockpit beta" "$(label_of %7)"
+reg17 707 sid-b %7 root --name other -w "$WS17"
+ck "違う名前での再登記は exit 1（付け替えない）" "1"        "$RC"
+ck "付け替えを断ったあとも登記の label は元のまま" "cockpit beta" "$(label_of %7)"
+reg17 808 sid-x %8 root --name Beta -w "$WS17"
+ck "--name の形が違えば exit 2"              "2"            "$RC"
+run_reg "%7" link %8 --name beta
+ck "--name は link に付けられない（exit 2）" "2"            "$RC"
+# 名前の無い登記は今のまま（label は渡したとおり・lease に名前は無い・統括ごとのフォルダは作らない）
+reg17 808 sid-u1 %8 root --label cockpit -w "$WS17U"
+ck "名前の無い root は exit 0"               "0"            "$RC"
+ck "名前の無い root の登記の label は今のまま" "cockpit"     "$(label_of %8)"
+ck "名前の無い root の lease に名前は無い"   ""             "$(name_of_sid sid-u1)"
+ck "名前の無い root は統括ごとのフォルダを作らない" "no"     "$([ -d "$WS17U/.oe/supervisors" ] && echo yes || echo no)"
+ck "1人目の名前の無い root に警告は出ない"   "no"           "$(grep -q '名前の無い統括' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+reg17 1010 sid-u2 %10 root --label cockpit -w "$WS17U"
+ck "2人目の名前の無い root も止めない"       "0"            "$RC"
+ck "2人目の名前の無い root には警告が出る"   "yes"          "$(grep -q '名前の無い統括' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

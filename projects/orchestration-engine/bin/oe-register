@@ -2,11 +2,16 @@
 # oe-register — 自分を root 登録 / 相手を自分の下に link する（親子委譲レジストリの登記 verb）
 #
 # usage:
-#   oe-register root [--label <#N|name>] [-w WORKSPACE] [--force]
+#   oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
 #   oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
 #
 # root: 自ペイン（$TMUX_PANE）を parent_pane="" の root entry として登記する。手動起動した
 #       統括 pane を oe-tree / cockpit に現す（spawn を経ないため今まで registry に出なかった）。
+#       --name は統括の名前（supervisor_name・#671）。同じワークスペースに統括が複数いるとき、統括の文書を
+#       .oe/supervisors/<名前>/ に分けるために付ける。名前のある root は、登記を書く前に名前つきの lease を
+#       作り（名前が重なる・予約されていれば登記も lease も書かずに exit 1）、登記の label を `cockpit <名前>`、
+#       セッション名を `cockpit <リポジトリ名> <名前>` にする。lease の label は cockpit のまま。--name を
+#       省いた再登記は、自分の lease の名前を引き継ぐ（名前を消さない）。名前の付け替えはしない。
 # link: 既存の相手ペイン %N を自分（$TMUX_PANE）の下に子として登記する。手動起動 pane 間の
 #       委譲関係を登記する（spawn を経ない委譲の受け皿）。
 #
@@ -53,7 +58,7 @@ lease_root_best_effort() {
   local id me spid line
   if me="$(oe_lease_whoami 2>/dev/null)"; then
     id="$(printf '%s' "$me" | jq -r '.lease_id' 2>/dev/null)" || return 0
-  elif id="$("${BIN_DIR}/oe-lease" create --root --label "${LABEL:-cockpit}" -w "${WORKSPACE:-$(pwd)}" 2>/dev/null)"; then
+  elif id="$("${BIN_DIR}/oe-lease" create --root --label "${LEASE_LABEL:-cockpit}" -w "${WORKSPACE:-$(pwd)}" 2>/dev/null)"; then
     echo "oe-register: lease ${id} を自分の lease にしました（root）" >&2
   else
     echo "oe-register: lease を作れませんでした（registry だけで続けます）" >&2
@@ -74,7 +79,7 @@ lease_root_best_effort() {
 # （root は代を知らない）。要求の ID は自分の lease の `<lease_id>:<generation>`。同じ ID の要求がすでに
 # あれば書かない（oe-handoff take が代つきの名前を書いたあとに、この verb を中で呼ぶため）。best-effort。
 session_title_root_best_effort() {
-  [[ "${LABEL:-}" == "cockpit" ]] || return 0
+  [[ "${LEASE_LABEL:-}" == "cockpit" ]] || return 0
   declare -F oe_session_title_request >/dev/null 2>&1 || return 0
   declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
   if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
@@ -89,12 +94,65 @@ session_title_root_best_effort() {
   [[ -n "$id" && -n "$gen" ]] || return 0
   rid="${id}:${gen}"
   if oe_session_title_has_request "$CLAUDE_CODE_SESSION_ID" "$rid"; then return 0; fi
-  if name="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "")" \
+  if name="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "" "${SNAME:-}")" \
      && oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "$rid" "$name"; then
     echo "oe-register: セッション名の要求を書きました（${name}。次のプロンプトで付きます）" >&2
   else
     echo "oe-register: セッション名の要求を書けませんでした" >&2
   fi
+}
+
+# root で名前（--name）があるとき、登記を書く前に名前つきの lease を確保する（#671 DJ-3）。
+# 自分の lease がもうあれば、その名前が同じであることだけを確かめる（付け替えない）。無ければ oe-lease create --root --name で
+# 作る。名前の重なりと予約は oe-lease が共通のロックの中で確かめる。確保できなければ exit 1 で、登記も lease も書かない。
+# 名前を省いた再登記では、自分の lease の名前を SNAME に引き継ぐ（名前を消さない）。
+supervisor_name_prepare() {
+  declare -F oe_lease_whoami >/dev/null 2>&1 || {
+    [[ -z "$SNAME" ]] || { echo "oe-register: lease の lib を読めないので、名前のある登記はできません" >&2; exit 1; }
+    return 0; }
+  local me hname id rc
+  if me="$(oe_lease_whoami 2>/dev/null)"; then
+    hname="$(printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null)" || hname=""
+    if [[ -z "$SNAME" ]]; then SNAME="$hname"; return 0; fi
+    if [[ "$SNAME" != "$hname" ]]; then
+      echo "oe-register: 自分の lease の統括の名前は「${hname:-なし}」で、渡された名前「${SNAME}」と違います（名前の付け替えはしません）" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  [[ -n "$SNAME" ]] || return 0
+  if [[ -z "${OE_LEASE_DIR:-}" || -z "${CLAUDE_PID:-}" || -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
+    echo "oe-register: 名前のある登記には自分の lease が要ります（claude の Bash から打ってください。CLAUDE_PID と CLAUDE_CODE_SESSION_ID が要る）" >&2
+    exit 1
+  fi
+  rc=0; id="$("${BIN_DIR}/oe-lease" create --root --label cockpit -w "${WORKSPACE:-$(pwd)}" --name "$SNAME")" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "oe-register: 統括の名前「${SNAME}」の lease を作れませんでした（rc=${rc}）。登記もしていません" >&2
+    exit 1
+  fi
+  echo "oe-register: lease ${id} を自分の lease にしました（root・統括の名前 ${SNAME}）" >&2
+}
+
+# root で名前の無い統括が、同じワークスペースのほかの名前の無い開いた統括の lease と並んだら、警告だけ出す（#671 DJ-4）。
+# 止めないのは、手動の並列の交代で前任と後継の名前の無い lease が一時的に2本になる経路があるため。
+warn_unnamed_peer() {
+  [[ -z "$SNAME" ]] || return 0
+  declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
+  [[ -n "${OE_LEASE_DIR:-}" && -d "${OE_LEASE_DIR:-/nonexistent}" ]] || return 0
+  local me mine wsr f row lid lws
+  me="$(oe_lease_whoami 2>/dev/null)" || return 0
+  mine="$(printf '%s' "$me" | jq -r '.lease_id // ""' 2>/dev/null)" || return 0
+  wsr="$(_oe_lease_realdir "${WORKSPACE:-$(pwd)}")"
+  for f in "$OE_LEASE_DIR"/*.json; do
+    [[ -f "$f" ]] || continue
+    row="$(jq -r 'select(.state=="open" and .kind=="supervisor" and (.supervisor_name // "")=="") | [.lease_id, .workspace] | @tsv' "$f" 2>/dev/null)" || continue
+    [[ -n "$row" ]] || continue
+    IFS=$'\t' read -r lid lws <<< "$row"
+    [[ "$lid" != "$mine" ]] || continue
+    [[ "$(_oe_lease_realdir "$lws")" == "$wsr" ]] || continue
+    echo "oe-register: 同じワークスペースに名前の無い統括（lease ${lid}）がもういます。文書の置き場（.oe/ 直下）が重なるので、2人目は --name を付けて席を取ってください" >&2
+    return 0
+  done
 }
 
 # link: 相手のペインのフォアグラウンドのプロセスから相手の lease を見つけ、親を自分の lease にする。
@@ -118,12 +176,13 @@ lease_link_best_effort() {
 usage() {
   cat >&2 <<'EOF'
 usage:
-  oe-register root [--label <#N|name>] [-w WORKSPACE] [--force]
+  oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
   oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
 
   root                自ペイン（$TMUX_PANE）を root として登記（parent_pane="" で record）
   link <%N>           相手ペイン %N を自分の下に子として登記（parent_pane=$TMUX_PANE で record）
   --label <#N|name>   registry 登録ラベル（省略可。表示は pane-issue > registry.label > pane_title）
+  --name <name>       root: 統括の名前（同じリポジトリに統括が複数いるとき。英小文字で始まり英小文字・数字・- の24文字まで）
   -w, --workspace DIR entry の workspace（root 既定=カレント / link 既定=対象 pane の cwd）
   --force             guard を上書き（link: 生存別親の reparent / root: 生きた親からの re-root）
   -h, --help          このヘルプを表示
@@ -145,6 +204,7 @@ esac
 # --- フラグ + 位置引数 ---
 LABEL=""
 LABEL_EXPLICIT=0
+SNAME=""
 WORKSPACE=""
 WS_EXPLICIT=0
 FORCE=0
@@ -162,6 +222,9 @@ while [[ $# -gt 0 ]]; do
     -w|--workspace)
       [[ $# -ge 2 ]] || { echo "oe-register: --workspace requires a value" >&2; exit 2; }
       WORKSPACE="$2"; WS_EXPLICIT=1; shift 2 ;;
+    --name)
+      [[ $# -ge 2 ]] || { echo "oe-register: --name requires a value" >&2; exit 2; }
+      SNAME="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
@@ -174,6 +237,12 @@ done
 # `--` の後ろに残った link target を拾う
 if [[ "$MODE" == link && -z "$TARGET" && $# -ge 1 ]]; then TARGET="$1"; shift; fi
 [[ $# -eq 0 ]] || { echo "oe-register: unexpected extra arguments: $*" >&2; usage; exit 2; }
+if [[ -n "$SNAME" ]]; then
+  [[ "$MODE" == root ]] || { echo "oe-register: --name は root にだけ付けられます（統括の名前・#671）" >&2; exit 2; }
+  if declare -F oe_supervisor_name_valid >/dev/null 2>&1; then
+    oe_supervisor_name_valid "$SNAME" || exit 2
+  fi
+fi
 
 # --- tmux / jq 前提 ---
 # 引数の解析のあとで確かめる。ヘルプ（-h|--help）は tmux の外でも、tmux や jq が無くても読めるようにするため（#670）。
@@ -242,6 +311,14 @@ if [[ "$MODE" == root ]]; then
     [[ "$WS_EXPLICIT" -eq 1 ]] || WORKSPACE="$(jq -r '.workspace // empty' "$(entry_file "$SELF")" 2>/dev/null || true)"
   fi
   [[ "$WS_EXPLICIT" -eq 1 || -n "$WORKSPACE" ]] || WORKSPACE="$(pwd)"
+  # lease の label と登記の label を分ける（#671 DJ-8）。名前の無い root は、どちらもいまと同じ LABEL。
+  # 名前のある root は、lease の label を cockpit のまま、登記の label を `cockpit <名前>` にする。
+  LEASE_LABEL="$LABEL"
+  supervisor_name_prepare
+  if [[ -n "$SNAME" ]]; then
+    LEASE_LABEL="cockpit"
+    case "$LABEL" in ""|cockpit|"cockpit ${SNAME}") LABEL="cockpit ${SNAME}" ;; esac
+  fi
   record_or_die "$SELF" "$LABEL" "$WORKSPACE" ""
   # post-check（link と対称）: entry が残り かつ parent 空（＝root のまま）を確認。並行上書きを
   # honest 検知（自ペイン実行ゆえ die-after-check は稀だが header 記述と非対称にしない・実装SO cursor 指摘）。
@@ -257,6 +334,7 @@ if [[ "$MODE" == root ]]; then
   echo "oe-register: registered ${SELF} as root${LABEL:+ (label: ${LABEL})}" >&2
   lease_root_best_effort || true
   session_title_root_best_effort || true
+  warn_unnamed_peer || true
   exit 0
 fi
 

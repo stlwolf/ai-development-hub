@@ -267,6 +267,8 @@ ckc "board のペイン（%10）の拍動で判定する" "$out" "sid-old"
 out="$(OE_VITALS_LEASE_ID="$SUP" vit)"
 ckc "OE_VITALS_LEASE_ID で指せる" "$out" "現統括 %11は健全"
 
+# #671 の「統括ごとの board から自分の統括の lease を選ぶ」場面は tests/test_oe_vitals.sh の [26] が見る
+
 echo "=== (H) oe-vitals: death の重複抑止のキーは lease と binding の組（#355 T-10）==="
 WEZ_LOG="$_TMP_DIR/wez.log"; : > "$WEZ_LOG"
 printf '#!/usr/bin/env bash\necho "wez $*" >> "%s"\nexit 0\n' "$WEZ_LOG" > "$STUB/wez"; chmod +x "$STUB/wez"
@@ -294,6 +296,56 @@ out="$(OE_VITALS_NOTIFY=0 vit)"
 ck  "OE_VITALS_NOTIFY=0 なら知らせない" "2" "$(wez_n)"
 ckc "OE_VITALS_NOTIFY=0 でも判定の行は出す" "$out" "death"
 rm -f "$STUB/wez"
+
+echo "=== (I) #671: 名前のある統括の交代（引き継ぎ文書の既定・席の宣言と lease の対応・label・セッション名） ==="
+rm -rf "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR" "$HOME/.claude/state/session-title"; mkdir -p "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR"
+reset_proc
+BDIR="$WS/.oe/supervisors/beta"; mkdir -p "$BDIR"
+BOARD_B="$BDIR/START-HERE.md"; HANDOFF_B="$BDIR/handoff.md"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-11-01 / 現統括: pane `%%10`（統括3代目・2026-11-01 着任）\n' > "$BOARD_B"
+printf '%s\n' '<!-- oe-handoff:machine:begin -->' '## 観測できる状態' '<!-- oe-handoff:machine:end -->' '人の節（beta）' > "$HANDOFF_B"
+rm -f "$HANDOFF"   # 名前の無い統括の引き継ぎ文書は置かない（既定がそちらを指せば take は止まる）
+SUPB="$(lib oe_lease_create supervisor cockpit "$WS" "" 3 "" beta)"; lib oe_lease_bind "$SUPB" 0 910 "$S910" claude
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$_TMP_DIR/register.log" > "$STUB/register-log"; chmod +x "$STUB/register-log"
+# 名前の無い統括の席の宣言を渡すと、名前のある前任の lease を進めない（DJ-16）
+mk_board; e_before="$(jq -r '.epoch' "$OE_LEASE_DIR/$SUPB.json")"
+set +e; outm="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF_B" 2>&1)"; rcm=$?; set -e
+ck  "別の統括の席の宣言では 1 で止まる" "1" "$rcm"
+ckc "合わないと言う" "$outm" "の統括のものではない"
+ck  "前任の lease を進めない" "$e_before" "$(jq -r '.epoch' "$OE_LEASE_DIR/$SUPB.json")"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+ck  "名前の無い統括の席の宣言を書き換えない" "1" "$(grep -c '現統括: pane `%10`' "$BOARD")"
+# --handoff を省いても、前任の lease の名前から引き継ぎ文書の既定を決める
+set +e; outb="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 OE_HANDOFF_REGISTER="$STUB/register-log" bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD_B" 2>&1)"; rcb=$?; set -e
+ck  "名前のある統括の交代は 0 で終わる" "0" "$rcb"
+ckc "自分を root として登記したと言う（label に名前）" "$outb" "自分を root として登記した（label cockpit beta）"
+ck  "lease を進めた（3 → 4）" "4" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$SUPB.json")"
+ck  "lease の名前は残る（後継は打ち直さない）" "beta" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$SUPB.json")"
+ck  "セッション名は cockpit <リポジトリ名> <名前> gen<N>" "cockpit ws beta gen4" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_succ.json" 2>/dev/null)"
+ckc "自己登記に名前を渡す" "$(cat "$_TMP_DIR/register.log" 2>/dev/null)" "root --label cockpit --name beta --force"
+ck  "交代のイベントの label は cockpit <名前>" "cockpit beta" "$(jq -r 'select(.type=="supervisor_succession") | .to.label // ""' "$EVENTS" | tail -1)"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+ck  "名前のある統括の席の宣言を張り替えた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD_B")"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+ck  "名前の無い統括の席の宣言は触らない" "1" "$(grep -c '現統括: pane `%10`' "$BOARD")"
+# 次の交代の前任になった後継が、--out を省いて prepare を打つと、自分の lease の名前のフォルダに書く
+rm -f "$HANDOFF"
+CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" prepare -w "$WS" >/dev/null 2>&1 || true
+ckc "prepare の既定は名前のフォルダの引き継ぎ文書" "$(sed -n '/oe-handoff:machine:begin/,/oe-handoff:machine:end/p' "$HANDOFF_B")" "前任の lease: \`${SUPB}\`"
+ck  "prepare は名前の無い統括の引き継ぎ文書を作らない" "no" "$([ -f "$HANDOFF" ] && echo yes || echo no)"
+outs="$(CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" start -w "$WS" --dry-run 2>&1)" || true
+ckc "start の既定も名前のフォルダの引き継ぎ文書" "$outs" "${HANDOFF_B} を読んで進めて。"
+# 名前のある統括がいるワークスペースで、引き継ぐ lease を確かめられなければ、旧い既定に落とさずに止まる
+rm -rf "$OE_LEASE_DIR"; mkdir -p "$OE_LEASE_DIR"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-11-01 / 現統括: pane `%%10`（統括3代目・2026-11-01 着任）\n' > "$BOARD_B"
+mk_handoff
+set +e; outn="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD_B" 2>&1)"; rcn=$?; set -e
+ck  "lease を確かめられなければ 1 で止まる" "1" "$rcn"
+ckc "--handoff を求める" "$outn" "--handoff で渡してください"
+ck  "lease を作らない" "0" "$(n_leases)"
+rm -rf "$WS/.oe/supervisors"
 
 echo "=== 本物に届く経路が無い ==="
 if [ -n "$REAL_HOME" ]; then

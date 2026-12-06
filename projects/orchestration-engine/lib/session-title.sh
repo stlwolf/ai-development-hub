@@ -13,6 +13,8 @@
 #   前に適用したものと違うときだけ改名し、同じあいだは手で付けた名前を尊重する。
 #
 # 名前の決まり（plan の DJ-1・H1）: `cockpit <リポジトリ名> gen<N>`。代が分からなければ `cockpit <リポジトリ名>`。
+# 統括の名前（supervisor_name・#671 の DJ-7）があれば、代の番号の前に置く: `cockpit <リポジトリ名> <統括の名前> gen<N>`。
+# 名前を代の前に置くのは、`claude --resume` の一覧で同じ統括の代が並ぶためである。名前が無ければ今の形のまま。
 #
 # 置き場の env: OE_SESSION_TITLE_DIR（テスト用。hook は ~/.claude/state/session-title だけを読むので、
 #   実際の運用では変えない）
@@ -25,11 +27,11 @@ elif _oe_home_usable; then OE_SESSION_TITLE_DIR="${HOME}/.claude/state/session-t
 else                       OE_SESSION_TITLE_DIR=""
 fi
 
-# oe_session_title_supervisor_name <cwd> [<generation>]
+# oe_session_title_supervisor_name <cwd> [<generation>] [<supervisor_name>]
 # 統括の名前を出す。リポジトリ名は cwd の git のトップのディレクトリ名（git でなければ cwd の名前）。
 # worktree の中から呼ばれても、名前は本体のリポジトリの名前にする（git の共通ディレクトリの親）。
 oe_session_title_supervisor_name() {
-  local cwd="${1:-}" gen="${2:-}" top common repo
+  local cwd="${1:-}" gen="${2:-}" sname="${3:-}" top common repo
   [ -n "$cwd" ] || return 2
   common="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   if [ -n "$common" ] && [ "$(basename "$common")" = ".git" ]; then
@@ -39,6 +41,7 @@ oe_session_title_supervisor_name() {
     repo="$(basename "${top:-$cwd}")"
   fi
   [ -n "$repo" ] || return 2
+  [ -z "$sname" ] || repo="${repo} ${sname}"
   case "$gen" in
     ''|*[!0-9]*) printf 'cockpit %s' "$repo" ;;
     *)           printf 'cockpit %s gen%s' "$repo" "$gen" ;;
