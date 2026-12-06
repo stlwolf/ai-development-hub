@@ -131,7 +131,31 @@ class ConvertTest(unittest.TestCase):
         md, _, _ = self.convert(data)
         self.assertIn(r"costs \$5 and \$6, a \< b, \[date\], \*star\* \_under\_", md)
         self.assertIn("\\# not a heading", md)
-        self.assertIn("\\1. not a list", md)
+        # 数字はバックスラッシュで打ち消せない（そのまま表示に残る）ので、区切り記号の側を打ち消す
+        self.assertIn("\n1\\. not a list\n", md)
+        self.assertNotIn("\\1", md)
+
+    def test_numbered_paragraph_with_parenthesis(self):
+        data = copy.deepcopy(SAMPLE)
+        data["tweet"]["article"]["content"]["blocks"] = [block("x", "12) twelve")]
+        md, _, _ = self.convert(data)
+        self.assertIn("\n12\\) twelve\n", md)
+
+    def test_link_url_with_parentheses_stays_intact(self):
+        data = copy.deepcopy(SAMPLE)
+        data["tweet"]["article"]["content"]["entityMap"].append(
+            {"key": "3", "value": {"type": "LINK", "data": {"url": "https://example.com/wiki/A_(b)?q=a)b c"}}}
+        )
+        data["tweet"]["article"]["content"]["blocks"] = [block("x", "see this", entities=[(3, 4, 4)])]
+        md, _, _ = self.convert(data)
+        self.assertIn("see [this](https://example.com/wiki/A_%28b%29?q=a%29b%20c)", md)
+
+    def test_image_url_with_parentheses_stays_intact(self):
+        data = copy.deepcopy(SAMPLE)
+        data["tweet"]["article"]["media_entities"][0]["media_info"]["original_img_url"] = "https://pbs.twimg.com/media/A(1).png"
+        md, summary, _ = self.convert(data)
+        self.assertIn("![](https://pbs.twimg.com/media/A%281%29.png?name=orig)", md)
+        self.assertIn("https://pbs.twimg.com/media/A%281%29.png?name=orig", summary["image_urls"])
 
     def test_file_names_that_look_like_domains_become_code(self):
         data = copy.deepcopy(SAMPLE)
@@ -191,6 +215,30 @@ class ConvertTest(unittest.TestCase):
         data["tweet"]["article"]["content"]["blocks"] = [block("x", "?", "mystery")]
         with self.assertRaises(conv.ConvertError):
             conv.convert(data)
+
+    def test_unknown_block_type_with_empty_text_is_not_dropped(self):
+        data = copy.deepcopy(SAMPLE)
+        b = block("x", "", "mystery")
+        b["data"] = {"payload": "something"}
+        data["tweet"]["article"]["content"]["blocks"] = [b]
+        with self.assertRaises(conv.ConvertError):
+            conv.convert(data)
+
+    def test_nested_list_item_stops_instead_of_flattening(self):
+        data = copy.deepcopy(SAMPLE)
+        child = block("y", "child", "unordered-list-item")
+        child["depth"] = 1
+        data["tweet"]["article"]["content"]["blocks"] = [block("x", "parent", "unordered-list-item"), child]
+        with self.assertRaises(conv.ConvertError):
+            conv.convert(data)
+
+    def test_depth_zero_is_accepted(self):
+        data = copy.deepcopy(SAMPLE)
+        item = block("x", "flat", "unordered-list-item")
+        item["depth"] = 0
+        data["tweet"]["article"]["content"]["blocks"] = [item]
+        md, _, _ = self.convert(data)
+        self.assertIn("- flat", md)
 
     def test_non_image_media(self):
         data = copy.deepcopy(SAMPLE)

@@ -8,8 +8,8 @@
 --out を付けると Markdown をそのファイルに書き、要約（ページのタイトル・画像の URL など）の
 JSON を標準出力に出す。--out を省くと Markdown を標準出力に出す。
 
-終了コード: 0 変換できた / 1 変換できない中身（記事が無い・知らない種類のブロックや画像以外の
-メディア）/ 2 入力が読めない（ファイルが無い・JSON でない・呼び方の誤り）
+終了コード: 0 変換できた / 1 変換できない中身（記事が無い・知らない種類のブロック・入れ子の
+ブロック・画像以外のメディア）/ 2 入力が読めない（ファイルが無い・JSON でない・呼び方の誤り）
 
 Python 3.9 以上の標準ライブラリだけで動く。手順は同じフォルダの SKILL.md にある。
 """
@@ -31,6 +31,8 @@ FILE_NAME_RE = re.compile(
 )
 
 HEADINGS = {"header-one": "#", "header-two": "##", "header-three": "###"}
+# 本文が空なら省いてよいブロックの種類（知らない種類は空でも止める）
+TEXT_BLOCKS = set(HEADINGS) | {"blockquote", "unstyled", "paragraph"}
 INLINE_TAGS = {"Bold": "b", "Italic": "i", "Strikethrough": "s"}
 # 内側から順に付ける
 TAG_ORDER = ("Strikethrough", "Italic", "Bold")
@@ -43,6 +45,11 @@ class ConvertError(Exception):
 
 def esc(s: str) -> str:
     return ESC_RE.sub(r"\\\1", s)
+
+
+def md_url(url: str) -> str:
+    """リンク先の括弧と空白を % の形にして、Markdown の (…) の中で途中で閉じないようにする。"""
+    return re.sub(r"[()\x00-\x20]", lambda m: "%{:02X}".format(ord(m.group(0))), url)
 
 
 def esc_guarding_file_names(s: str) -> str:
@@ -118,15 +125,22 @@ def render_inline(block: dict, ents: dict, warnings: List[str], plain: bool = Fa
         )
         if url:
             lead = len(inner) - len(inner.lstrip())
-            parts.append(inner[:lead] + f"[{inner[lead:]}]({url})")
+            parts.append(inner[:lead] + f"[{inner[lead:]}]({md_url(url)})")
         else:
             parts.append(inner)
     return "".join(parts)
 
 
 def _list_marker_guard(body: str) -> str:
-    """段落の先頭が見出しや箇条書きの記号に読まれないようにする。"""
-    if re.match(r"^(#|\d+[.)] |- |\+ |> )", body):
+    """段落の先頭が見出しや箇条書きの記号に読まれないようにする。
+
+    バックスラッシュで打ち消せるのは記号だけで、数字の前に付けるとそのまま表示に残る。
+    番号付きリストに見える段落は、数字の後ろの区切り記号（. か )）を打ち消す。
+    """
+    m = re.match(r"^(\d+)([.)]) ", body)
+    if m:
+        return f"{m.group(1)}\\{body[m.end(1):]}"
+    if re.match(r"^(#|- |\+ )", body):
         return "\\" + body
     return body
 
@@ -162,10 +176,17 @@ def convert(data: dict) -> Tuple[str, dict, List[str]]:
 
     cover = (a.get("cover_media") or {}).get("media_info", {}).get("original_img_url")
     if cover:
-        images.append(cover + IMAGE_SUFFIX)
+        images.append(md_url(cover) + IMAGE_SUFFIX)
         out.append(f"![]({images[-1]})")
 
     blocks = a["content"]["blocks"]
+    for b in blocks:
+        if b.get("depth", 0):
+            # 入れ子を平らにすると記事の構造が黙って変わるので、対応するまでは止める
+            raise ConvertError(
+                f"入れ子のブロック（depth {b['depth']}）には対応していない（ブロック {b.get('key')}）"
+            )
+
     i = 0
     while i < len(blocks):
         b = blocks[i]
@@ -182,7 +203,7 @@ def convert(data: dict) -> Tuple[str, dict, List[str]]:
                         raise ConvertError(f"メディア {mid} の URL が media_entities に無い")
                     if not media[mid]:
                         raise ConvertError(f"メディア {mid} は画像ではない（動画などには対応していない）")
-                    images.append(media[mid] + IMAGE_SUFFIX)
+                    images.append(md_url(media[mid]) + IMAGE_SUFFIX)
                     out.append(f"![]({images[-1]})")
             i += 1
             continue
@@ -204,6 +225,8 @@ def convert(data: dict) -> Tuple[str, dict, List[str]]:
             i += 1
             continue
 
+        if typ not in TEXT_BLOCKS:
+            raise ConvertError(f"知らない種類のブロック {typ!r}（ブロック {b.get('key')}）")
         body = render_inline(b, ents, warnings, plain=typ in HEADINGS)
         i += 1
         if not body.strip():
@@ -212,10 +235,8 @@ def convert(data: dict) -> Tuple[str, dict, List[str]]:
             out.append(f"{HEADINGS[typ]} {body}")
         elif typ == "blockquote":
             out.append(f"<quote>\n{body}\n</quote>")
-        elif typ in ("unstyled", "paragraph"):
-            out.append(_list_marker_guard(body))
         else:
-            raise ConvertError(f"知らない種類のブロック {typ!r}（ブロック {b.get('key')}）")
+            out.append(_list_marker_guard(body))
 
     summary = {
         "page_title": f"{title}（{author}）",
