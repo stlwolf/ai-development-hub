@@ -1,0 +1,12 @@
+[
+  {"query": "https://x.com/someone/status/1234567890 この記事、Notion に保存しといて", "should_trigger": true},
+  {"query": "X に上がってる長文の記事を、画像も込みで Notion にアーカイブしたい", "should_trigger": true},
+  {"query": "このツイートに付いてる記事、ログインしないと読めないから本文と画像を取ってきて Notion の Web Archive に入れて", "should_trigger": true},
+  {"query": "twitter.com のこのポストの Article をあとで読めるように Notion に残しておいて", "should_trigger": true},
+  {"query": "X の記事の本文と図を X の外から取りたい。ポストの URL はこれ", "should_trigger": true},
+  {"query": "この X のスレッドを要約して", "should_trigger": false},
+  {"query": "Zenn の記事の URL を貼るから、要点を抜き出して Issue にしたい", "should_trigger": false},
+  {"query": "Notion のページに今日の会議のメモを作って", "should_trigger": false},
+  {"query": "X に投稿する告知文を書いて", "should_trigger": false},
+  {"query": "Notion の Web Archive にある古いページを整理して", "should_trigger": false}
+]
