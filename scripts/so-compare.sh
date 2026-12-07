@@ -1219,7 +1219,7 @@ run_codex() {
     # argv で渡しているので stdin から読む必要はない。実測: 1+1 のプロンプトでも stdin 未固定
     # では exit 124 で 90 秒フル消費し、/dev/null を与えると即 exit 0 で返った。
     # 当たるとリトライ（上限 ×1.5）も同じ read で待つので、伸ばした分だけ無駄になる。
-    # claude / cursor レーンは依頼文を prompt.txt から stdin で渡すので、読み終わりが必ず来る（#713）。
+    # claude / cursor レーンは依頼文を here-string で stdin に渡すので、読み終わりが必ず来る（#713）。
     #
     # **依頼文の前に `--` を置く（#713）。** 置かないと、`-` で始まる依頼文（`-f` のファイルか
     # 標準入力から届く）を CLI がオプションとして読み、起動の時点で止まる。実際に依頼文の先頭の
@@ -1321,11 +1321,14 @@ run_claude() {
     # 作られなかったが、正しい形の名前なら worktree を作ってから動く）。同じ claude をその後
     # 走らせ直すと拾わず、agent は 2026.12.04 で拾わなくなった。**拾うかどうかが版や時によって
     # 変わる**ので、引数に置かないのが確実である。
-    # 渡すのは prompt.txt（組み立て終わった依頼文。UTF-8 の検査もこのファイルに掛けている）で、
-    # ファイルなので読み終わりが必ず来る（codex のレーンの #352 の注釈にある stdin の待ちが起きない）。
-    # 約 73KB の依頼文も最後まで読むことを確かめた（claude 2.1.337・agent 2026.12.04）。
+    # 渡すのはこの実行の `$PROMPT` で、here-string なので末尾に改行が1つ付く（保存した prompt.txt と
+    # 同じバイト列になる）。prompt.txt を開き直して渡さないのは、同じ出力先を使う別の実行が重なると
+    # その実行の依頼文に書き換わりうるからである（実装SO の指摘）。読み終わりが必ず来るので、
+    # codex のレーンの #352 の注釈にある stdin の待ちは起きない（リトライは同期で呼ぶので、これまでは
+    # 呼び出し元の stdin を受け継いでいた）。約 73KB の依頼文も最後まで読むことを確かめた
+    # （claude 2.1.337・agent 2026.12.04）。
     if timeout "$tool_timeout" "$CLAUDE_CMD" "${claude_args[@]}" \
-        < "$OUT_DIR/prompt.txt" \
+        <<< "$PROMPT" \
         > "$claude_capture" 2> "$OUT_DIR/claude-stderr.txt"; then
         exit_code=0
     else
@@ -1417,7 +1420,7 @@ run_cursor() {
 
     # 依頼文は引数でなく stdin で渡す（#713・理由は run_claude の注釈）。
     if timeout "$tool_timeout" nohup "$CURSOR_CMD" "${cursor_args[@]}" \
-        < "$OUT_DIR/prompt.txt" \
+        <<< "$PROMPT" \
         > "$OUT_DIR/cursor-stdout.txt" 2> "$OUT_DIR/cursor-stderr.txt"; then
         exit_code=0
     else

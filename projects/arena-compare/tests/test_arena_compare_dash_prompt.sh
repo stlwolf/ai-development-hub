@@ -12,7 +12,8 @@
 #
 # 固定する契約:
 #   - プロンプトを agent の引数のどこにも置かない。
-#   - プロンプトは agent の標準入力に来る。
+#   - プロンプトは agent の標準入力に、全文で来る。
+#   - 保存した prompt.txt は、agent に渡した内容と同じである。
 #
 # 実物の agent は呼ばない。PATH の stub に差し替えて、渡された引数を1つずつ（NUL 区切りで）記録し、
 # 標準入力も記録して照合する。
@@ -61,6 +62,17 @@ else
   for a in "${ARGV[@]}"; do [[ "${a%%$'\n'*}" == "$DASH_PROMPT" ]] && in_argv=$((in_argv+1)); done
   ck "プロンプトを引数に置かない" "0" "$in_argv"
   ck "標準入力の1行目がプロンプト" "$DASH_PROMPT" "$(head -n 1 "$REC/agent.stdin" 2>/dev/null)"
+  # -f のファイルは「プロンプト＋改行1つ」なので、標準入力はそれと全文で同じになる。
+  if cmp -s "$REC/agent.stdin" "$_TMP/prompt.txt"; then
+    echo "  PASS: 標準入力の内容が -f のファイルと全文で同じ"; PASS=$((PASS+1))
+  else
+    echo "  FAIL: 標準入力の内容が -f のファイルと違う"; FAIL=$((FAIL+1))
+  fi
+  if cmp -s "$_TMP/out/prompt.txt" "$_TMP/prompt.txt"; then
+    echo "  PASS: 保存した prompt.txt が -f のファイルと全文で同じ"; PASS=$((PASS+1))
+  else
+    echo "  FAIL: 保存した prompt.txt が -f のファイルと違う"; FAIL=$((FAIL+1))
+  fi
 fi
 
 echo

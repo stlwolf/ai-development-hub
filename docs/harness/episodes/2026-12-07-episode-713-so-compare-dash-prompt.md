@@ -51,7 +51,7 @@ tags: [so-compare, arena-compare, cli, argv]
 - `--` 自体が効いていないのかを分けるために、git の管理外の一時ディレクトリで `--` のあとに `--version` を置いて走らせた。claude も cursor も版を表示せず、`--version` を依頼文としてモデルに渡し、モデルが版を答えた。したがって `--` は効いていて、`-w`（`--worktree`）だけが `--` より前に別に拾われている見込みである。CLI のソースは読んでいないので、どの段で拾っているかは推測である。
 - 同じ一時ディレクトリで、`-w` で始まる依頼文を標準入力から渡す（引数には依頼文を置かない）と、claude も cursor も依頼文を依頼文として読み、`2` と答えた（どちらも exit 0）。
 
-昇格の印: Claude Code と Cursor の agent は、`--` のあとでも `-w` で始まる引数を `--worktree` として拾う。CLI に依頼文を引数で渡すほかのツールにも同じ穴がありうる
+昇格の印: Claude Code と Cursor の agent は、`--` のあとでも `-w` で始まる引数を `--worktree` として拾うことがある（拾うかどうかは版や時によって変わった。「発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった」節のあとで「拾う」から直した）。CLI に依頼文を引数で渡すほかのツールにも同じ穴がありうる
 
 ### 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16）
 
@@ -106,3 +106,36 @@ tags: [so-compare, arena-compare, cli, argv]
 - engine のテストのうち so-compare の名前が出てくるもの（`test_oe_refute.sh`・`test_oe_review.sh`・`test_oe_lane_explain.sh`）は、so-compare 自体を偽物に差し替えているか、so-compare を走らせないので、この変更の影響を受けない。走らせていない。
 - `shellcheck -x -P SCRIPTDIR` は、触った5つのシェルスクリプト（so-compare・arena-compare・足した2本のテスト・バージョンのテスト）で警告0だった。`bash -n` と `/bin/bash -n` も so-compare と arena-compare で通った。
 - 途中で注釈を直したので、バージョンのテストの固定のハッシュを2回更新した（1回目のあとに注釈を直し、バージョンのテストが1件落ちたため）。
+
+### Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）
+
+- commit fa4d913 の差分を、配布済みの so-compare（変更前の版 2026-11-08b）の codex のレーンに見てもらった。依頼文は「ワークスペース（so-compare の -w で渡したもの）の …」で始め、`-` で始めていない。codex は gpt-6.2-sol で、153 秒・exit 0・回答 9325 バイトで返った。検証してほしい点は6つ（依頼文が引数に残る経路・`prompt.txt` の前提が崩れる経路・arena-compare の here-string の bash 3.2 での動き・テストの穴・渡し方の分け方・ドキュメントのずれ）で、指摘は「直さないとまずい」2件、「直したほうがよい」4件だった。
+- 採否は次のとおりである。
+
+| 指摘 | 重さ | 採否 | 理由と直したこと |
+|---|---|---|---|
+| 同じ出力先を使う実行が重なると、claude と cursor が別の実行の `prompt.txt` を受け取りうる。`prompt.txt` が消えるとリダイレクトで止まり、古い出力が残りうる | まずい | 採る | 変更前は `$PROMPT` を直接渡していたので、この依存はこの変更が持ち込んだものである。claude と cursor のレーンは `<<< "$PROMPT"`（here-string）で渡すように替えた。here-string は末尾に改行を1つ付けるので、`prompt.txt` と同じバイト列になる |
+| arena-compare を bash 3.2 で続きのチャットにすると、`set -u` の下で空の配列 `effective_mode_args` の展開が `unbound variable` で止まる（`--mode agent` の新しいチャットも同じ） | まずい | 採らない（範囲外として報告する） | 変更前からある不具合で、`-` で始まるプロンプトとは関係しない。直すには配列の展開の書き方を変える必要があり、この issue の範囲を超える。報告と PR の「範囲外」に書く |
+| 出力先を使い回すと、今回選んでいないレーンの古い meta の `timeout_empty` でリトライが走る | よい | 採らない | 変更前からある挙動で、この変更とは関係しない。follow-up の候補として下に残す |
+| テストが依頼文の1行目しか比べておらず、送った内容と保存した内容の両方の後ろが欠けても通る。arena の偽の CLI は常に成功する。続きのチャットの `--resume` と `--mode` を見ていない。codex の標準入力が空であることも見られる | よい | 一部を採る | 採った: codex の引数の依頼文を `prompt.txt` と全文で比べる。`prompt.txt` の1行目が依頼文で、最後の行が読み取り専用の制約の最後の行であることを独立に見る（後ろの欠けを捕まえる）。arena は標準入力と保存した `prompt.txt` を `-f` のファイルと全文で比べる。採らなかった: レーンの meta の終了コード（so-compare の exit 0 は全レーンの成功を意味するので、すでに見ている）。続きのチャットのテスト（上の bash 3.2 の不具合で落ちるので、範囲外の直しが要る）。codex の標準入力が空であること（初回のレーンは裏で起動されるので、`< /dev/null` を外しても標準入力は空になり、戻しても落ちない検査になる） |
+| 「これまで claude と cursor は so-compare の標準入力を受け継いでいた」は、同期で呼ぶリトライだけに当てはまる。初回は `run_* &` なので標準入力は空になる。`prompt.txt` が FIFO だと開く時点で待ち、`timeout` の外になる。最初の昇格の印は「拾うことがあった」が正確 | よい | 採る | 確かめると、初回のレーンは `run_codex &` などで裏で起動し、リトライは `"run_${tool}" "$retry_timeout" 2` で同期で呼んでいた。「判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す」節の3つ目の項目はこの点で不正確だったので、ここで「受け継いでいたのはリトライのときだけ」と改める。FIFO の件は here-string に替えたので当たらなくなった。so-compare の注釈も直し、最初の昇格の印の文も「拾うことがある」に直した |
+| arena-compare は `prompt.txt` を `echo` で保存するので、プロンプトがちょうど `-n` だと保存した内容と送った内容が食い違う。`--dry-run` の表示の `< (…)` は bash のコマンドとして正しくない | よい | 採る | 保存を `printf '%s\n'` に替えた（so-compare は同じ理由で前に替えている）。`--dry-run` はコマンドの行と、標準入力に何を渡すかの行を分けて表示するようにした |
+
+- 「判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す」節の「`prompt.txt` を標準入力として渡す」は、上の1件目で here-string に替えた。標準入力で渡すという判断は変えていない。実装SO も「3つとも `--` に統一する根拠は、claude と cursor の失敗記録がある以上、足りない」として、分け方は妥当と答えた。
+- 直したあとのテストの件数は次のとおりで、bash 5 と bash 3.2 で同じだった。ほかの so-compare のテスト（input_rejection 120・read_only 14・tool_status 66・version 4）は Step 3 と同じ件数で通った。
+
+| テスト | 変更前のスクリプト | 変更後の bash 5 | 変更後の bash 3.2 |
+|---|---|---|---|
+| `tests/scripts/test_so_compare_dash_prompt.sh` | pass=10 fail=16 | pass=26 fail=0 | pass=26 fail=0 |
+| `projects/arena-compare/tests/test_arena_compare_dash_prompt.sh` | pass=2 fail=3 | pass=5 fail=0 | pass=5 fail=0 |
+
+- 変更前で落ちた項目は、どれも依頼文の位置によるもの（codex に `--` が無い・claude と cursor と arena で依頼文が引数にあり標準入力が空）だった。足した「`prompt.txt` が揃っている」の項目と、arena の「保存した `prompt.txt` が同じ」の項目は、変更前でも通る（この依頼文では保存は正しく行われていた）。
+- 最後の形のコードで、実物の CLI での確かめをもう1回走らせた。どれも起動の時点で止まらなかった。worktree の数は走らせる前と後で同じだった（ほかのセッションが worktree を増やしていたので、作業の初めの8件からは変わっている）。
+
+| 対象 | 終了 | 所要 | 回答の大きさ | CLI の版 |
+|---|---|---|---|---|
+| so-compare の codex のレーン | so-compare 0・レーン exit 0・success | 8 秒 | 1 バイト（`2`） | codex-cli 0.172.0 |
+| so-compare の claude のレーン | so-compare 0・レーン exit 0・success | 7 秒 | 2 バイト（`2`） | Claude Code 2.1.337 |
+| so-compare の cursor のレーン | so-compare 0・レーン exit 0・success | 30 秒 | 2504 バイト（結論は `2`） | agent 2026.12.04-3564be9 |
+| arena-compare の新しいチャット | exit 0 | 9 秒 | 496 バイト | agent 2026.12.04-3564be9 |
+| arena-compare の続きのチャット（`--resume-from`） | exit 0 | 7 秒 | 2 バイト（`3`） | agent 2026.12.04-3564be9 |

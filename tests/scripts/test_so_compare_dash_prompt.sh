@@ -76,9 +76,17 @@ load_argv() {
   while IFS= read -r -d '' a; do ARGV+=("$a"); done < "$file"
 }
 
-# codex: 依頼文が `--` の直後で、引数の最後にあること。
+# 保存した prompt.txt が、依頼文の頭から読み取り専用の制約の最後の行まで揃っていること。
+# レーンへ渡した内容はこのファイルと全文で比べるので、ここで欠けていないことを独立に見る。
+check_saved_prompt() {
+  local out="$1"
+  ck "prompt.txt の1行目が依頼文" "$DASH_PROMPT" "$(head -n 1 "$out/prompt.txt" 2>/dev/null)"
+  ck "prompt.txt の最後の行が読み取り専用の制約の最後の行" "1" "$(tail -n 1 "$out/prompt.txt" 2>/dev/null | grep -c '読む操作')"
+}
+
+# codex: 依頼文が `--` の直後で、引数の最後にあること。依頼文は prompt.txt と全文で同じであること。
 check_dashdash_lane() {
-  local label="$1" dir="$2" tool="$3"
+  local label="$1" dir="$2" tool="$3" out="$4"
   if ! load_argv "$dir/$tool.argv"; then
     echo "  FAIL: $label の stub が起動されていない（記録が無い: $dir/$tool.argv）"; FAIL=$((FAIL+1)); return
   fi
@@ -87,6 +95,11 @@ check_dashdash_lane() {
   (( n >= 2 )) && before_last="${ARGV[$((n-2))]}"
   for a in "${ARGV[@]}"; do [[ "$a" == "--" ]] && dashdash=$((dashdash+1)); done
   ck "$label: 依頼文が引数の最後に在る" "$DASH_PROMPT" "${last%%$'\n'*}"
+  if [[ "$last" == "$(cat "$out/prompt.txt" 2>/dev/null)" ]]; then
+    echo "  PASS: $label: 引数の依頼文が prompt.txt と全文で同じ"; PASS=$((PASS+1))
+  else
+    echo "  FAIL: $label: 引数の依頼文が prompt.txt と違う"; FAIL=$((FAIL+1))
+  fi
   ck "$label: 依頼文の直前が --" "--" "$before_last"
   ck "$label: -- は1つだけ" "1" "$dashdash"
 }
@@ -115,7 +128,8 @@ ARGS1="$_TMP/args-f"; mkdir -p "$ARGS1"
 STUB_ARGS_DIR="$ARGS1" bash "$SO" --with codex,claude,cursor -f "$_TMP/prompt.txt" -o "$_TMP/out-f" \
   </dev/null >"$_TMP/out-f.log" 2>&1; RC1=$?
 ck "so-compare が exit 0 で終わる" "0" "$RC1"
-check_dashdash_lane codex  "$ARGS1" codex
+check_saved_prompt "$_TMP/out-f"
+check_dashdash_lane codex  "$ARGS1" codex  "$_TMP/out-f"
 check_stdin_lane    claude "$ARGS1" claude "$_TMP/out-f"
 check_stdin_lane    cursor "$ARGS1" agent  "$_TMP/out-f"
 
@@ -124,7 +138,8 @@ ARGS2="$_TMP/args-stdin"; mkdir -p "$ARGS2"
 printf '%s\n' "$DASH_PROMPT" | STUB_ARGS_DIR="$ARGS2" bash "$SO" --with codex,claude,cursor -o "$_TMP/out-stdin" - \
   >"$_TMP/out-stdin.log" 2>&1; RC2=$?
 ck "so-compare が exit 0 で終わる" "0" "$RC2"
-check_dashdash_lane codex  "$ARGS2" codex
+check_saved_prompt "$_TMP/out-stdin"
+check_dashdash_lane codex  "$ARGS2" codex  "$_TMP/out-stdin"
 check_stdin_lane    claude "$ARGS2" claude "$_TMP/out-stdin"
 check_stdin_lane    cursor "$ARGS2" agent  "$_TMP/out-stdin"
 

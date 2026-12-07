@@ -162,7 +162,9 @@ fi
 mkdir -p "$OUT_DIR"
 
 # --- プロンプト保存 ---
-echo "$PROMPT" > "$OUT_DIR/prompt.txt"
+# `echo` を使わない。プロンプトがちょうど `-n` などのとき echo がそれをオプションとして読み、
+# agent に渡す内容（標準入力・run_model）と保存した内容が食い違う（#713 の実装SO の指摘）。
+printf '%s\n' "$PROMPT" > "$OUT_DIR/prompt.txt"
 
 # --- resume モード判定 ---
 IS_RESUME=false
@@ -239,7 +241,8 @@ run_model() {
 
     if $DRY_RUN; then
         echo "  CHAT_ID: $chat_id ($(if $is_new_chat; then echo "new"; else echo "resumed"; fi))"
-        echo "  CMD: nohup $AGENT_CMD -p -f --resume=$chat_id --model $model --workspace $workspace --output-format text < (プロンプトを標準入力で渡す)"
+        echo "  CMD: nohup $AGENT_CMD -p -f --resume=$chat_id --model $model --workspace $workspace --output-format text"
+        echo "  STDIN: プロンプト（$out_dir/prompt.txt と同じ内容）"
         {
             echo "model=$model"
             echo "chat_id=$chat_id"
