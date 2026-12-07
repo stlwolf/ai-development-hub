@@ -3,7 +3,7 @@ id: "01M98A3XG5T2S31G7PF50XSAWH"
 title: "#713 so-compare と arena-compare が - で始まる依頼文を CLI のオプションとして渡す件を直す"
 date: 2026-12-07
 type: episode
-status: draft
+status: stable
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/713"
@@ -12,6 +12,21 @@ related:
     ref: "docs/harness/episodes/2026-12-04-episode-686-one-pager-font.md"
     reason: "codex のレーンが依頼文の先頭の -w で起動の時点で止まった記録（この issue のきっかけ）"
 tags: [so-compare, arena-compare, cli, argv]
+promotion:
+  - subject: "AI エージェントの CLI に任意の依頼文を渡すときは -- に頼らず標準入力で渡す"
+    verdict: required
+    ref:
+      - "本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15）"
+      - "本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）"
+  - subject: "so-compare は codex を --、claude と cursor を標準入力で渡すように分ける"
+    verdict: not-required
+    ref: "本文: 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16）"
+  - subject: "claude と cursor へ渡す標準入力を、保存した prompt.txt から $PROMPT の here-string に替える"
+    verdict: not-required
+    ref: "本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）"
+  - subject: "arena-compare のテストを projects/arena-compare/tests/ に置く"
+    verdict: not-required
+    ref: "本文: Step 2: 直したあとのテストと、実物の CLI での確かめ（2026-12-07 22:19）"
 ---
 
 # #713 so-compare と arena-compare が - で始まる依頼文を CLI のオプションとして渡す件を直す
@@ -139,3 +154,92 @@ tags: [so-compare, arena-compare, cli, argv]
 | so-compare の cursor のレーン | so-compare 0・レーン exit 0・success | 30 秒 | 2504 バイト（結論は `2`） | agent 2026.12.04-3564be9 |
 | arena-compare の新しいチャット | exit 0 | 9 秒 | 496 バイト | agent 2026.12.04-3564be9 |
 | arena-compare の続きのチャット（`--resume-from`） | exit 0 | 7 秒 | 2 バイト（`3`） | agent 2026.12.04-3564be9 |
+
+### Step 5: draft PR を作り、Copilot にレビューを頼んだ（2026-12-07 22:33）
+
+- commit の前に差分を、push の前に2つの commit の本文を確かめ、ほかのリポジトリの名前や社名が入っていないことを見た。origin/master は作業の初めから進んでいなかったので、取り込みは要らなかった。
+- draft PR #728 を作った（本文は `Refs #713`）。
+- `gh pr edit 728 --add-reviewer @copilot` で Copilot に頼んだ。REST の `requested_reviewers` は空のままだったが、timeline に `review_requested Copilot` が出たので、依頼は届いている。
+- `SO_COMPARE_VERSION` は、同じ日に so-compare を2つの commit で変えたが `2026-12-07` のまま1回だけ上げた。バージョンは配布された版の印で、2つの commit は同じ PR で1つの版として入るからである。
+
+### Step 6: Copilot のレビュー（2026-12-07 22:37）
+
+- 依頼から約3分で、Copilot（`copilot-pull-request-reviewer`）が a94509f にレビューを付けた。総評は「Approval recommended」「No open issues」で、行コメントは0件だった。
+- 未返信のスレッドは0件で、直すものも返信するものも無い。再レビューは頼まない（brief の決まり）。
+
+## Closure（2026-12-07 22:37）
+
+### tier の判定
+
+heavy である。作業の途中で方針が変わった（`` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） ``）。品質ゲートとして実装SO を明示的に起動した（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。選択肢を比べて棄却した判断がある（`` 本文: 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16） ``）。negative knowledge の収穫がある。
+
+### closure gate checklist
+
+- Context: `本文: なぜこの作業が始まったか` に、#686 の作業で codex のレーンが依頼文の先頭の `-w` で0秒で止まったことと、3つのレーンと arena-compare が `--` 無しで渡していたことを書いた。
+- 次の消費者: (1) PR #728 を見てマージを決める owner と統括。(2) so-compare か arena-compare の、依頼文の渡し方を次に触る人。so-compare の `run_claude` の注釈が理由を持ち、この episode が経緯を持つ。(3) 収穫した knowledge item を注入される将来の作業。
+- follow-up routing:
+  - arena-compare を bash 3.2 で続きのチャット（`--resume-from`）か `--mode agent` の新しいチャットにすると `unbound variable` で止まる件（変更前から）→ 統括への報告の「範囲外で見つけたこと」に載せ、起票するかは統括が決める。PR 本文の「範囲外」にも書いた（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+  - arena-compare の続きのチャットで、プロンプトが標準入力で渡ることを見るテストを足さなかった件 → 上の bash 3.2 の不具合と一緒に直す。続きのチャットは bash 3.2 で落ちるので、テストを足すと3.2の回が赤くなる。上の件を起票するなら、その issue でテストも足す（統括への報告に一緒に書く）。実物の CLI では続きのチャットを1回走らせて止まらないことを確かめた（`本文: Step 3: arena-compare の実物での確かめと、既存のテスト・shellcheck（2026-12-07 22:27）`）。
+  - so-compare の出力先を使い回すと、今回選んでいないレーンの古い meta でリトライが走る件（変更前から）→ 同じく統括への報告に載せ、起票するかは統括が決める。PR 本文の「範囲外」にも書いた（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+  - 同じ版の claude が `--` のあとの `-w` を拾ったり拾わなかったりした原因 → 追わない。標準入力に替えたので、この変更はどちらでも成り立つ。原因を確かめるには CLI のソースか、拾った回の再現が要る（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+  - arena-compare の、プロンプトの長さを表示する2か所に `echo "$PROMPT"` が残る件 → 追わない。表示だけで、プロンプトがちょうど `-n` などのときに長さを誤るだけである。渡す内容と保存した内容は直した（`本文なし: 実装SO の指摘のうち保存の行だけを直したときに、表示の行を残すと決めたことを本文に書いていなかった`）。
+  - 全レーンが失敗したときの案内に、依頼文の先頭の `-` を挙げない件 → 追わない。issue の「やらないこと」であり、この変更で `-` で始まる依頼文そのものが止まらなくなった（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）` の最後の表）。
+  - 既存の knowledge item `01M5F0CNDDWCSXA3N09C98Z1AD`（`claude -p` をループから起動するときの注意）が「標準入力は `</dev/null` にし、依頼文は引数だけで渡す」と勧めていて、任意の依頼文を渡すときには今回収穫した item と勧めが食い違う → この PR では直さず、統括への報告に載せる。2つの item の芯（呼び出し元の標準入力を受け継がせない）は同じで、here-string はその両方を満たす。新しい item からは古い item を指したが、古い item の本文を直すのは knowledge の `control`（改訂と退役を別の PR で決める工程）に当たる（`本文なし: closure の外部チェックで見つかった`）。
+  - ほかの文書への影響（back-propagation）→ 無し。`canonical/skills/so-compare/SKILL.md` と `projects/arena-compare/README.md` に、依頼文を引数で渡すことに頼った記述は無かった。実装SO も同じ2つを見て、無効になった呼び出し例は無いと答えた（`本文なし: ドキュメントを grep した結果と実装SO のこの点の回答を本文に書いていなかった`）。
+- 昇格の判定: frontmatter の `promotion` に4件を置いた。理由は次の節に書く。
+- status: draft から stable にする。達成度は「達成」である。issue の完了の条件の2つ（`-f` で `-w` で始まる依頼文を渡したとき3つのレーンと arena-compare が起動の時点で止まらない・既存のテストが通る）を、偽の CLI のテストと実物の CLI の両方で満たした（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）` の最後の表と、テストの件数の表）。
+- evidence anchor: 実物の CLI の実行と SO の出力は一時ディレクトリに置いたので、終了の状態・所要・回答の大きさ・CLI の版・SO の指摘と採否を本文の表へ写した。本文に一時ディレクトリのパスは書いていない。
+- SO の証跡: 実装SO の要約と採否は `本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`。closure の外部チェックの結果は下の「外部チェック」節に書く。出力のパスは一時ディレクトリなので書かない。
+- 観測の書き戻し: brief に注入された item は `01M00KCCHNMFPHP5HAGX2DZ1MK` と `01M1272GA8CRXQKQWMF005NHCF` の2件で、どちらにも `#713`・`followed` のレコードを1件ずつ足した。`01M00KCCHNMFPHP5HAGX2DZ1MK` は、変更前に当てて落ちた理由を偽の CLI の記録で確かめたこと（`本文: Step 1: so-compare のテストを先に書き、変更前で落ちる理由を引数の並びで確かめた（2026-12-07 22:14）`）、`01M1272GA8CRXQKQWMF005NHCF` は、codex で通った `--` を写したあと実物の CLI で1レーンずつ走らせ、渡し方を変えたこと（`` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） ``）が根拠である。
+- 認識合わせの抜け: 認識合わせは owner の指示で省いたので、確定版のコメントは無い。issue 本文の前提（`--` で足りる）は外れたが、issue 本文が「受け付けない CLI があれば、そのレーンだけ別の渡し方にする」と見込んでいたので、固定の問いなどへ足すものは無い。
+
+### 昇格の判定
+
+- AI エージェントの CLI に任意の依頼文を渡すときは `--` に頼らず標準入力で渡す → `required`。置き場は型付き knowledge store で、`docs/harness/knowledge/items/01M98BE25C5ZZ6TFMECBEXWJ2T.md` として収穫した（下の「蒸留シグナル」）。本文の2つの印（`` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） `` と `本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）は同じ教訓を指すので1件にまとめた。非自明（`--` は守られる約束と考えやすい）・再発しうる（ハブには依頼文を CLI に渡す道具が複数ある）・行動を変える（渡し方を選ぶ）の3つを満たし、既存の item（引数の長さを理由に標準入力を勧めるもの・`claude -p` が標準入力を読むことの注意）とは中身が違う。
+- so-compare は codex を `--`、claude と cursor を標準入力で渡すように分ける → `not-required`。理由は so-compare の `run_codex` と `run_claude` の注釈に、仕組みのすぐ隣に書いた。覆すのに要るのは議論ではなく確認（各 CLI が `--` と標準入力をどう読むかを実物で見る）で、Q2 に当たらない。参照した材料は `` 本文: 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16） `` と、実装SO の「分け方は妥当」という回答。
+- claude と cursor へ渡す標準入力を、保存した prompt.txt から `$PROMPT` の here-string に替える → `not-required`。共有のファイルに頼ると重なった実行で別の依頼文が届くという機械的な理由で、注釈に書いた。knowledge item の「次にどうするか」にも同じ趣旨を入れた。参照した材料は `本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`。
+- arena-compare のテストを `projects/arena-compare/tests/` に置く → `not-required`。`tests/README.md` の決まり（`projects/` の下のツールキットのテストは `projects/<name>/tests/` に置く）をそのまま当てただけで、複数の解釈は無かった（Q1 に当たらない）。参照した材料は `本文: Step 2: 直したあとのテストと、実物の CLI での確かめ（2026-12-07 22:19）`。
+
+### 事実・失敗
+
+- issue のやることどおり `--` を挟んだが、claude と cursor は実物の CLI で止まった。偽の CLI のテストは緑だった（`` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） ``）。
+- その失敗は、走らせ直すと再現しなかった。agent は失敗した実行の最中に自分で更新していた（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+- 最初の直し（保存した prompt.txt を標準入力に渡す）は、変更前に無かった「共有のファイルへの依存」を持ち込んでいた。実装SO が見つけ、here-string に替えた。episode に書いた「これまで claude と cursor は呼び出し元の標準入力を受け継いでいた」も、同期のリトライだけに当てはまる不正確な記述だった（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+- バージョンのテストの固定のハッシュを、注釈を直す前に更新してしまい、2回更新した（`本文: Step 3: arena-compare の実物での確かめと、既存のテスト・shellcheck（2026-12-07 22:27）`）。
+- `wt switch --create` が手元の古い master から worktree を切った（`本文: Step 0: worktree を作り、この枠を置いた（2026-12-07 22:12）`）。
+
+### 決定と根拠
+
+- codex は `--`、claude と cursor は標準入力。棄却した案は「3つとも `--`」「先頭に1文字足す」「`-` で始まる依頼文を断る」の3つ（`` 本文: 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16） ``）。理由は、失敗が再現しなかったあとで「拾うことがある」に改めた（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+- 標準入力の出どころを here-string にした（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+- 実装SO の指摘6件のうち、変更前からある不具合2件は直さず範囲外として報告に回した（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+
+### わかったこと
+
+- claude と agent は、`--` のあとの `--version` を依頼文として渡す。`--` そのものは効いていて、`-w` だけを別の段で拾うことがある（推測。`` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） ``）。
+- claude（2.1.337）と agent（2026.12.04）は、約 73KB の依頼文を標準入力から最後まで読む（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+- so-compare の初回のレーンは裏で起動されるので標準入力は空になり、呼び出し元の標準入力を受け継ぐのは同期で呼ぶリトライだけである（`本文: Step 4: 実装SO（弱・Codex 1レーン）と採否（2026-12-07 22:31）`）。
+
+### 原則
+
+- 「依頼文は `--` でなく標準入力で渡す」を knowledge item `01M98BE25C5ZZ6TFMECBEXWJ2T` に収穫した（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+
+### 蒸留シグナル
+
+- knowledge store: `docs/harness/knowledge/items/01M98BE25C5ZZ6TFMECBEXWJ2T.md`（`validate-knowledge` を通した・この PR に入れる）。根拠は `` 本文: 失敗: 3つのレーンに `--` を挟んだが、claude と cursor は実物の CLI で `-w` を拾って止まった（2026-12-07 22:15） ``。
+- Decision・skill・rule: なし。理由は上の「昇格の判定」（`` 本文: 判断: claude と cursor のレーンは依頼文を標準入力で渡し、codex のレーンは `--` のまま残す（2026-12-07 22:16） ``）。
+
+### 残課題
+
+- 上の follow-up routing の8件がすべてである。証明できなかったこととして、同じ版の claude が `-w` を拾った回と拾わなかった回の違いは分かっていない（`本文: 発見: 22:15 の claude と cursor の失敗は、走らせ直すと再現しなかった（2026-12-07 22:22）`）。
+
+### 外部チェック（2026-12-07 22:44）
+
+- `so-compare --codex-only`（gpt-6.2-sol・codex-cli 0.172.0・exit 0・約4分）で、この Closure 節を4つの観点（失敗の選択的な省略・follow-up の行き先・消える場所への参照・ほかの文書への反映漏れ）で確かめた。出力は一時ディレクトリに置いたので、要点と採否をここに写す。
+
+| 観点 | 指摘 | 採否 | 理由と直したこと |
+|---|---|---|---|
+| 失敗の選択的な省略 | 変更前のコードに当てて落ちたテストの件数（so-compare 26件中16件、arena-compare 5件中3件など）が「事実・失敗」に無い | 採らない | テストが効いていることを確かめるために、わざと変更前に当てて赤くした結果で、作業の失敗ではない。結果は `本文: Step 1: so-compare のテストを先に書き、変更前で落ちる理由を引数の並びで確かめた（2026-12-07 22:14）` と `本文: Step 2: 直したあとのテストと、実物の CLI での確かめ（2026-12-07 22:19）` にある |
+| follow-up の行き先 | arena-compare の bash 3.2 の不具合は `--mode agent` の新しいチャットにも及ぶのに、routing は続きのチャットだけを書いている。続きのチャットのテストを足さなかったことが routing に無い | 採る | routing の文に `--mode agent` を足し、続きのチャットのテストを足さなかった件を1行足した |
+| 消える場所への参照 | Closure が「外部チェック」節を指しているのに、その節が無い | 採る | この節を書いた |
+| ほかの文書への反映漏れ | 既存の knowledge item `01M5F0CNDDWCSXA3N09C98Z1AD` が「依頼文は引数だけで渡す」と勧めていて、今回収穫した item と食い違う。so-compare の SKILL.md と arena-compare の README に食い違いは無い | 採る（行き先を付ける） | 古い item の本文は直さず、routing に1行足して統括への報告に載せる |
