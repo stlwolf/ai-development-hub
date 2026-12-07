@@ -8,7 +8,11 @@ prediction: "書面に「確かめられなかった行は札を弱める」と�
 source:
   ref: "docs/harness/episodes/2026-11-24-episode-650-agent-memory-survey.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-07
+    ref: "#725"
+    state: followed
+    note: "札の付いた調査メモを直し、実装SO に渡すとき、書面に札は判定の対象外で変更を提案しないと書いた。自分が原典で確かめたことは札を動かさず末尾の新しい節に書き、札の語の数が行ごとに変わらないことを数えて確かめた"
 exclusions:
   - "確かめ役に文書を書き換えさせず、指摘だけを返させる依頼"
   - "札を持たない文書の確かめ"
