@@ -7,7 +7,7 @@
 - **Rules**: English — ルール/原則はモデルの学習分布（CS 概念体系が英語ベース）と一致させるため英語で記述。断定的・厳格・端的な表現を使う
 - **Skills**: Japanese — スキルはドメイン知識・コンテキストを含むため、ユーザーの思考言語（日本語）で記述。description（frontmatter）も日本語
 
-## Skills (33)
+## Skills (34)
 
 | 名前 | 説明 | パス | depends |
 |------|------|------|---------|
@@ -44,6 +44,7 @@
 | spec-card | 蒸留パイプラインのドキュメントフォーマット適用ガイド（frontmatter・ULID・status） | `skills/spec-card/SKILL.md` | — |
 | unmet-gate-check | 委譲を完了扱いにする前に未達のゲートと step を経緯抜きで照合する検出層。plan + 委譲時の書面 + ゲート表 + 観測可能な状態のみを path で渡し、会話履歴・完了報告・ACK の散文を遮断（境界は書面から導出し申告で受けない）。判定は5値（fulfilled/unmet/unknown/not-yet-due/not-applicable）で `unknown` を `fulfilled` に、`not-yet-due` を `not-applicable` に畳まない（baseline 不一致時は `invalid-baseline` のみ返し判定に入らない）。**起動は保証しない**（強制層は #291） | `skills/unmet-gate-check/SKILL.md` | skill: doc-flow-guardrail, skill: delegate-task, skill: implementer-contract |
 | worktrunk-worktrees | Worktrunk (wt) ベースの worktree 運用 | `skills/worktrunk-worktrees/SKILL.md` | skill: branch-naming, cli: wt |
+| x-article-archive | X の記事（Articles）を本文と画像ごと Notion のページに保存する。非公式の api.fxtwitter.com で取り、x_article_to_notion_md.py で Notion 用の Markdown に変換し（画像は原寸の X の画像 URL のまま・Notion の自動リンクに読まれるファイル名はコード表記）、画像がログインなしで取れることを確かめ、保存先（既定はタイトルが「Web Archive」の自分だけが見られるページ）の子ページとして作って読み直す。持ち運べる形（フォルダの外を参照しない・Python 3.9+） | `skills/x-article-archive/SKILL.md` | — |
 
 ## Workflow Chains
 
