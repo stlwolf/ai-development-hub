@@ -260,7 +260,7 @@ eqv "死んだ持ち主なら取り直して rc 0" "$RC" "0"
 has "結果は installed" "$OUT" "oe-vitals install: installed"
 t "取り直したロックを外した" [ ! -e "$ST/install.lock" ]
 
-echo "=== [15] 積み残し: 印を書いた時点で binding のプロセスが無い統括の lease を、lease_id・generation・binding の組で記録する ==="
+echo "=== [15] 積み残し: reinstall-pending.json を書いた時点で binding のプロセスが無い統括の lease を、lease_id・generation・binding の組で記録する ==="
 setup c15
 ( : ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
 ALIVE_ST="$(LC_ALL=C ps -o lstart= -p $$ | tr -s ' ' | sed -e 's/^ //' -e 's/ $//')"

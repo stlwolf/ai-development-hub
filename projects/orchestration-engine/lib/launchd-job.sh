@@ -35,7 +35,7 @@
 
 _OE_LJ_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OE_LJ_LABEL="com.stlwolf.oe-vitals"
-# --probe が返す作りの印。古い oe-vitals は --probe を知らない引数として終了コード2で止まる。
+# --probe が返す作りを示す文字列。古い oe-vitals は --probe を知らない引数として終了コード2で止まる。
 OE_LJ_PROBE_TOKEN="oe-vitals all-v1"
 
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
@@ -206,7 +206,7 @@ _oe_lj_precheck() { # <rendered> — 駄目なら理由を1行出して 1
   path_env="$(/usr/bin/plutil -extract EnvironmentVariables.PATH raw -o - "$r" 2>/dev/null)" || { echo "plist から PATH を読めない"; return 1; }
   out="$(env -i HOME="$HOME" PATH="$path_env" "${HOME}/bin/oe" vitals --probe 2>/dev/null)" \
     || { echo "~/bin/oe vitals --probe が通らない（~/bin/oe が新しい作りの oe-vitals を指していない）"; return 1; }
-  [ "$out" = "$OE_LJ_PROBE_TOKEN" ] || { echo "~/bin/oe vitals --probe の作りの印が違う（${out}）"; return 1; }
+  [ "$out" = "$OE_LJ_PROBE_TOKEN" ] || { echo "~/bin/oe vitals --probe の作りを示す文字列が違う（${out}）"; return 1; }
   env -i HOME="$HOME" PATH="$path_env" /bin/sh -c 'command -v jq >/dev/null 2>&1 && command -v wez >/dev/null 2>&1' \
     || { echo "job の PATH（${path_env}）で jq か wez が見つからない"; return 1; }
   return 0
@@ -252,7 +252,7 @@ _oe_lj_lock() { # <lockdir> — 0 取れた / 4 取れない（_OE_LJ_LOCK_NOTE 
 }
 _oe_lj_unlock() { rm -f "${1}/pid" "${1}/acquired_at" 2>/dev/null; rmdir "$1" 2>/dev/null || true; }
 
-# --- 積み残しの binding（印を書いた時点で binding のプロセスが無いもの） ---
+# --- 積み残しの binding（reinstall-pending.json を書いた時点で binding のプロセスが無いもの） ---
 _oe_lj_backlog_json() {
   local lid ws nm gen pid st _sids items="[]"
   if declare -F oe_lease_open_supervisors >/dev/null 2>&1 && declare -F oe_tpi_proc_state >/dev/null 2>&1; then
