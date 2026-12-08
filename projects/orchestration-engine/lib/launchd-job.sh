@@ -337,10 +337,21 @@ oe_lj_install() {
   return 1
 }
 
+# .bak を、plist と同じディレクトリの一時ファイルに写し、中身が同じと確かめてから置き換える。途中で失敗しても plist を
+# 部分的に写したもので壊さない（実装SO の4回目の指摘）。
+_oe_lj_restore_bak() { # <bak> <plist>
+  local t
+  [ -f "$1" ] || return 1
+  t="$(mktemp "${2%/*}/.${OE_LJ_LABEL}.restore.XXXXXX" 2>/dev/null)" || return 1
+  if cp -p "$1" "$t" 2>/dev/null && cmp -s "$1" "$t" && mv -f "$t" "$2"; then return 0; fi
+  rm -f "$t" 2>/dev/null
+  return 1
+}
+
 # 置き直しの本体。oe_lj_install が lockf のロックの中で、子の bash として呼ぶ。
 # <rendered> <plist> <bak> <sha_file> <state_dir> <lockfile>。rc: 0 置き直した・何もしない / 1 失敗 / 5 確かめられない
 _oe_lj_install_locked() {
-  local rendered="$1" plist="$2" bak="$3" shaf="$4" st="$5" lockfile="$6" uid lc rc raw loaded=0 bak_made=0 note="" id="" tries t2="" reason
+  local rendered="$1" plist="$2" bak="$3" shaf="$4" st="$5" lockfile="$6" uid lc rc raw loaded=0 bak_made=0 note="" id="" tries t2="" reason unsure=0
   # 子の bash の環境で守りを通し直す。呼んだ側で通った守りと子の環境が食い違っても（export していない OE_LAUNCHCTL など）、
   # 本物の launchd に届かないようにする（実装SO の3回目の指摘から）。
   reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}（置き直しの本体の環境で確かめた）。plist も launchctl も触っていない"; return 3; }
@@ -378,24 +389,29 @@ _oe_lj_install_locked() {
     if [ "$raw" -ne 0 ] && [ "$raw" -ne 113 ]; then sleep "${OE_LJ_RETRY_SLEEP:-1}"; _oe_lj_read_loaded; raw="$_OE_LJ_PRINT_RC"; fi
     if [ "$raw" -eq 0 ]; then
       # 前の job を外せなかった。読み込まれているのは前の job のままなので、手元の plist も前に戻す。
-      [ "$bak_made" -eq 1 ] && cp -p "$bak" "$plist" 2>/dev/null
+      [ "$bak_made" -eq 1 ] && _oe_lj_restore_bak "$bak" "$plist"
       _oe_lj_out "failed" "前の job を外せなかった（launchctl print rc=0）。前の job のまま"; return 1
     elif [ "$raw" -ne 113 ]; then
       # 外したかを確かめられない。外れていれば見張りが止まるので、前の plist（.bak）を戻せたときだけ、それを読み込ませ直す
       # （前の job がまだ読み込まれていれば、bootstrap が失敗するだけである）。戻せないときは新しい plist を読み込ませない。
       # 読み込ませると、reinstall-pending.json の無い新しい job が動き、結果は「置き直していない」になる（実装SO の2回目の指摘）。
-      if [ -f "$bak" ] && cp -p "$bak" "$plist" 2>/dev/null; then
+      if _oe_lj_restore_bak "$bak" "$plist"; then
         t2=0; "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1 || t2=$?
         _oe_lj_out "failed" "前の job を外したかを launchctl print で確かめられない（rc=${raw}）。.bak の plist を戻して読み込ませ直した（bootstrap rc=${t2}）。置き直していない"; return 1
       fi
       # 戻す plist（.bak）が無いか戻せなければ、新しい job を読み込ませて見張りを続ける。前の job がまだ読み込まれていれば
       # bootstrap が失敗し、下の戻す処理が、読み込まれている job があるうちは手元の plist を消さずに止まる（実装SO の3回目の指摘）。
-      note="。前の job を外したかを launchctl print で確かめられなかった（rc=${raw}）が、戻す plist（.bak）が無いので新しい job を読み込ませた"
+      # 前の job がまだ動いているかもしれないので、reinstall-pending.json は書かない。書くと、前の job（同じ label）の走査が
+      # 受け持って、失敗した置き直しを「置き直した」と知らせうる（実装SO の4回目の指摘）。
+      unsure=1
+      note="。前の job を外したかを launchctl print で確かめられず（rc=${raw}）、戻す plist（.bak）が無いので新しい job を読み込ませる方へ進んだ。前の job が動いているかもしれないので reinstall-pending.json は書かず、「置き直した」の知らせは出ない。開いたまま落ちている統括は最初の走査が個別の death として知らせる"
     fi
   fi
 
   # 前の job を外したあと、読み込ませる前に reinstall-pending.json を書く。書けなくても止まらない（見張りを途切れさせない）。
-  if id="$(_oe_lj_write_pending "$st")"; then :
+  # 外せたか分からないときは書かない（上の注記）。
+  if [ "$unsure" -eq 1 ]; then id=""
+  elif id="$(_oe_lj_write_pending "$st")"; then :
   else
     id=""; note="。reinstall-pending.json を書けなかったので「置き直した」の知らせは出ず、開いたまま落ちている統括は最初の走査が個別の death として知らせる"
   fi
@@ -408,7 +424,7 @@ _oe_lj_install_locked() {
       [ ! -e "${st}/reinstall-pending.json" ] || note="${note}。reinstall-pending.json を消せなかった"
       if [ -f "$bak" ]; then
         # .bak を戻せたと確かめてから読み込ませる。戻せないまま読み込ませると、新しい plist を「前に戻した」と出しうる（実装SO の指摘）。
-        if ! cp -p "$bak" "$plist" 2>/dev/null; then
+        if ! _oe_lj_restore_bak "$bak" "$plist"; then
           _oe_lj_out "failed" "見張りの job が読み込まれていない。新しい job を読み込ませられず、.bak（${bak}）を plist に戻せなかった。手元の plist は新しいもののまま${note}"; return 1
         fi
         if "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1; then

@@ -466,15 +466,19 @@ eqv "読み込まれているのは前の job" "$(/usr/bin/plutil -extract Progr
 eqv "bootstrap は戻す1回だけ" "$(grep -c '^bootstrap' "$LCLOG")" "1"
 t "reinstall-pending.json を書かない" [ ! -e "$ST/reinstall-pending.json" ]
 # 戻す plist（.bak）が無ければ、新しい job を読み込ませて見張りを続ける。前の job が外れていれば読み込める（実装SO の3回目の指摘）。
+# 前の job が動いているかもしれないので、reinstall-pending.json は書かない（前の job の走査が受け持たない・実装SO の4回目の指摘）。
 setup c23b
 seed_old_job
 render_for "$FH" > "$PLIST"
 echo "print_after_bootout_rc=5" > "$SCRIPT"
 run_install
 eqv ".bak が無ければ新しい job を読み込ませて rc 0" "$RC" "0"
-has "確かめられなかったが読み込ませたと出す" "$OUT" "戻す plist（.bak）が無いので新しい job を読み込ませた"
+has "確かめられないまま新しい job の方へ進んだと出す" "$OUT" "新しい job を読み込ませる方へ進んだ"
+has "知らせは出ないと出す（.bak なし）" "$OUT" "reinstall-pending.json は書かず"
 eqv "読み込まれているのは新しい job（.bak なし）" "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$(loaded_file)")" "$FH/bin/oe"
-t "reinstall-pending.json を書く" [ -f "$ST/reinstall-pending.json" ]
+t "外せたか分からなければ reinstall-pending.json を書かない" [ ! -e "$ST/reinstall-pending.json" ]
+has "bootstrap のとき reinstall-pending.json は無い" "$(cat "$LCLOG")" "watch bootstrap absent"
+hasnt "bootstrap のとき reinstall-pending.json があったことはない" "$(cat "$LCLOG")" "watch bootstrap exists"
 # 前の job が外れていなければ、新しい job は読み込めず、手元の plist を消さずに止まる。
 setup c23c
 seed_old_job
@@ -530,6 +534,23 @@ eqv "rc 1" "$RC" "1"
 has ".bak を戻せなかったと出す" "$OUT" "plist に戻せなかった"
 hasnt "前に戻したとは出さない" "$OUT" "rolled-back"
 eqv "bootstrap は2回だけ（戻す bootstrap を呼ばない）" "$(grep -c '^bootstrap' "$LCLOG")" "2"
+# .bak を写している途中で失敗しても（部分的に写って cp が失敗する・cp が成功を返すが中身が違う）、plist を壊さない（実装SO の4回目の指摘）。
+for cprc in 1 0; do
+  setup "c25cp${cprc}"
+  seed_old_job
+  mkdir -p "$C/cpwrap"
+  # shellcheck disable=SC2016  # 包む cp が展開する
+  printf '#!/bin/sh\nsrc=""; dst=""\nfor a in "$@"; do src="$dst"; dst="$a"; done\ncase "$src" in *.bak) printf PARTIAL > "$dst"; exit %s ;; esac\nexec /bin/cp "$@"\n' "$cprc" > "$C/cpwrap/cp"
+  chmod +x "$C/cpwrap/cp"
+  echo "bootstrap_fail=2" > "$SCRIPT"
+  SAVE_PATH="$PATH"; PATH="$C/cpwrap:$PATH"
+  run_install
+  PATH="$SAVE_PATH"
+  eqv "写す途中で失敗すれば rc 1（cp rc=${cprc}）" "$RC" "1"
+  has "plist に戻せなかったと出す（cp rc=${cprc}）" "$OUT" "plist に戻せなかった"
+  eqv "plist は新しいもののまま（cp rc=${cprc}）" "$(cat "$PLIST")" "$(render_for "$FH")"
+  eqv "bootstrap は2回だけ（cp rc=${cprc}）" "$(grep -c '^bootstrap' "$LCLOG")" "2"
+done
 
 echo "=== [26] ロックのファイルの場所にファイルでないもの（前の形の install.lock/ など）があれば、いまの job に触れずに止まる ==="
 setup c26
