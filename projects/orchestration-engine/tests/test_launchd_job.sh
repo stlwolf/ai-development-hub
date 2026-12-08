@@ -339,7 +339,42 @@ has "見つからない統括の数を出す" "$R" "拍動が見つからない�
 has "半分以上見つからなかった統括の数を出す" "$R" "半分以上の回に見つからなかった統括 1 人"
 R="$(oe_lj_vitals_freshness "$LF" 20000 2700)"; has "古ければ broken" "$R" "broken"
 
-echo "=== [20] 本物の plist は試験の前後で変わらない ==="
+echo "=== [20] ロックを取ったあとに確かめ直す: ロックの前の確かめのあとに別の置き直しが済んでいれば、何もしない ==="
+setup c20
+RACE_LC="$C/race-launchctl.sh"
+# 1回目の print の結果を返す前に、ほかの置き直しを最後まで走らせる（ロックの前の確かめとロックのあいだに、別の置き直しが済んだ場合）。
+cat > "$RACE_LC" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "print" ] && [ ! -e "$RACE_MARK" ]; then
+  : > "$RACE_MARK"
+  out="$("$FAKE_LC_REAL" "$@")"; rc=$?
+  OE_LAUNCHCTL="$FAKE_LC_REAL" bash -c '. "$1/lib/lease.sh"; . "$1/lib/launchd-job.sh"; oe_lj_install' _ "$RACE_ENGINE" > "$RACE_OUT" 2>&1
+  [ -z "$out" ] || printf '%s\n' "$out"
+  exit "$rc"
+fi
+exec "$FAKE_LC_REAL" "$@"
+EOF
+chmod +x "$RACE_LC"
+OE_LAUNCHCTL="$RACE_LC" FAKE_LC_REAL="$FAKE_LC" RACE_MARK="$C/race.mark" RACE_OUT="$C/race.out" RACE_ENGINE="$PROJECT_DIR" run_install
+has "ほかの置き直しが、ロックの前の確かめのあとに置いた" "$(cat "$C/race.out")" "oe-vitals install: installed"
+eqv "rc 0" "$RC" "0"
+has "ロックを取ったあとに確かめ直して、何もしない" "$OUT" "oe-vitals install: unchanged — 中身が同じで読み込まれている（ロックを取ったあとに確かめ直した）"
+eqv "bootstrap はほかの置き直しの1回だけ" "$(grep -c '^bootstrap' "$LCLOG" | tr -d ' ')" "1"
+t "ロックを外した" [ ! -e "$ST/install.lock" ]
+
+echo "=== [21] 見張りの記録（latest.json）が古いだけでは置き直さない ==="
+setup c21
+run_install
+eqv "初めて置く" "$RC" "0"
+: > "$LCLOG"
+jq -cn '{format:1, scan_started_at_epoch:1, scan_finished_at_epoch:2, from_launchd:true, open_supervisors:0, supervisors:[]}' > "$ST/latest.json"
+run_install
+eqv "rc 0" "$RC" "0"
+has "結果は unchanged" "$OUT" "oe-vitals install: unchanged"
+hasnt "bootout を呼ばない" "$(cat "$LCLOG")" "bootout"
+hasnt "bootstrap を呼ばない" "$(cat "$LCLOG")" "bootstrap"
+
+echo "=== [22] 本物の plist は試験の前後で変わらない ==="
 eqv "本物の plist の要約値" "$(real_sum)" "$REAL_SUM_BEFORE"
 
 echo ""
