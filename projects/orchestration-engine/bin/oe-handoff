@@ -100,8 +100,7 @@ _lease_of_pane() {
 # 名前の無い統括の引き継ぎ文書は、いまの <workspace>/.oe/handoff.md。名前のある統括は
 # <workspace>/.oe/supervisors/<名前>/handoff.md。名前は verb ごとに決めた lease から取る。
 #   prepare・start・retire: 自分の lease（前任が打つ prepare と start、take のあとに後継が打つ retire）
-#   take: 席の宣言が指す前任のペインのプロセスを binding に持つ lease（take が進めるのと同じもの）。打ち直しで
-#         前任のペインがもう lease を指さないときは、自分のプロセスを binding に持つ統括の lease
+#   take は既定を使わない（#710 の DJ-9）。start から受け取った引き継ぎ文書のパスを --handoff で必ず受け取る。
 # 名前を取れなかったときは、「名前が無い」と取り違えない。ワークスペースに名前のある統括がいなければいまの既定に
 # 落とす（統括が1人のときはいまと同じ）。いれば旧い既定に落とさずに止める（名前のある統括の交代で、名前の無い統括の
 # 引き継ぎ文書を読んで申告を照合する形を作らないため）。
@@ -121,28 +120,10 @@ _supervisor_name_self() {
   me="$(oe_lease_whoami 2>/dev/null)" || return 1
   printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null
 }
-# take が引き継ぐ lease の名前（読むだけ）。<席の宣言>。取れれば名前を出して rc 0。
-_supervisor_name_take() {
-  local p pl lid me_pid me_st
-  p="${PREDECESSOR:-$(oe_seat_resolve "${1:-}")}"
-  if [ -n "$p" ] && pl="$(_lease_of_pane "$p" 2>/dev/null)"; then
-    lid="${pl%%"$_OE_TPI_TAB"*}"
-    if [ -n "$lid" ]; then oe_lease_get "$lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null; return 0; fi
-  fi
-  me_pid="${CLAUDE_PID:-}"
-  [ -n "$me_pid" ] || return 1
-  me_st="$(oe_tpi_proc_started "$me_pid" 2>/dev/null)" || return 1
-  lid="$(oe_lease_find_by_binding "$me_pid" "$me_st" 2>/dev/null)" || return 1
-  [ "$(printf '%s\n' "$lid" | grep -c .)" -eq 1 ] || return 1
-  [ "$(oe_lease_get "$lid" 2>/dev/null | jq -r '.kind // ""')" = "supervisor" ] || return 1
-  oe_lease_get "$lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null
-}
-# 既定を決める。<役: self|take> [<席の宣言>]。決まらなければ理由を出して rc 1。
+# 既定を決める（prepare・start・retire が使う・自分の lease の名前から）。決まらなければ理由を出して rc 1。
 _handoff_default() {
-  local role="${1:-self}" name got=1
-  if [ "$role" = take ]; then name="$(_supervisor_name_take "${2:-}")" || got=0
-  else name="$(_supervisor_name_self)" || got=0
-  fi
+  local name got=1
+  name="$(_supervisor_name_self)" || got=0
   if ! _handoff_default_for "$name" "$got"; then
     err "このワークスペースには名前のある統括がいますが、引き継ぐ統括の lease を確かめられないので、引き継ぎ文書の場所が決まりません（--handoff で渡してください）"
     return 1
@@ -296,7 +277,7 @@ _prepare_no_lease() { # <pid> <started>
 cmd_prepare() {
   if [ -z "$OUT" ]; then
     if [ -n "${OE_HANDOFF_FILE:-}" ]; then OUT="$OE_HANDOFF_FILE"
-    else OUT="$(_handoff_default self)" || exit 2
+    else OUT="$(_handoff_default)" || exit 2
     fi
   fi
   [ -n "$PREDECESSOR" ] || PREDECESSOR="${TMUX_PANE:-}"
@@ -306,7 +287,7 @@ cmd_prepare() {
   fi
   [ -f "$TEMPLATE" ] || { err "テンプレートがありません: ${TEMPLATE}"; exit 2; }
 
-  # --- #710: 退任の申告を書く前の確かめ（何も書かない段。置き場もまだ作らない） ---
+  # --- #710: 退任の申告を書く前に確かめること（ここでは何も書かず、置き場もまだ作らない） ---
   # 退任の申告を書けるのは、いまの generation の binding 本人だけである（DJ-4）。期限の設定・自分のプロセス・自分の
   # 統括の lease・前任のペインのフォアグラウンドのプロセスが自分か・同じ文書を指すほかの統括の有効な退任の申告
   # （DJ-9）を、置き場を作る前に確かめる。外れたら、引き継ぎ文書も lease も書かずに止まる。
@@ -351,7 +332,7 @@ cmd_prepare() {
     exit 1
   fi
   # 文書を書く前に、いまの generation の退任の申告を消す（DJ-6）。打ち直しが途中で止まっても、前の退任の申告が
-  # 新しい文書を指したまま残らない。新しい退任の申告は、文書を置き終えてから最後の段で書く。
+  # 新しい文書を指したまま残らない。新しい退任の申告は、文書を置き終えてから、最後のステップで書く。
   if ! oe_lease_clear_retire "$me_lid" "$me_pid" "$me_st"; then
     drc=$?
     err "いまの退任の申告を消せませんでした（lease ${me_lid}・rc ${drc}）。何も書いていません"
@@ -556,7 +537,7 @@ cmd_prepare() {
   mv -f "$TMP" "$OUT" || { err "書き戻せませんでした: ${OUT}"; exit 2; }
   rm -f "$MACHINE_FILE"
 
-  # --- 最後の段: 自分の lease のいまの generation に退任の申告を書く（#710 の DJ-2・DJ-6・DJ-9） ---
+  # --- 最後のステップ: 自分の lease のいまの generation に退任の申告を書く（#710 の DJ-2・DJ-6・DJ-9） ---
   # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作る前は親のディレクトリが無いことがあるので、
   # ここで計算し直す）。後継の take は、start から受け取ったこのパスを --handoff で渡す。
   HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
@@ -620,7 +601,7 @@ cmd_prepare() {
 cmd_start() {
   local handoff pane rc self_pane
   handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
-  if [ -z "$handoff" ]; then handoff="$(_handoff_default self)" || exit 1; fi
+  if [ -z "$handoff" ]; then handoff="$(_handoff_default)" || exit 1; fi
   [ -f "$handoff" ] || {
     err "引き継ぎ文書がありません: ${handoff}（先に oe-handoff prepare を走らせてください）"
     exit 1; }
@@ -628,6 +609,9 @@ cmd_start() {
     err "引き継ぎ文書に機械の節がありません: ${handoff}"
     exit 1
   fi
+  # #710: 後継へ送るパスは、正規化した絶対パスにする（DJ-9）。後継の take はこのパスを --handoff で渡し、前任の
+  # 退任の申告が指す文書と文字列で照らす。後継のペインの cwd はワークスペースなので、相対のパスのままだと食い違う。
+  handoff="$(_oe_supervisor_abs "$handoff")"
 
   # 後継のペインは**前任のペインを割って**作る。-t を渡さない split-window は
   # 「フォーカスしているペイン」を割るので、前任が自分のペインを割るつもりで撃っても
@@ -679,7 +663,8 @@ cmd_start() {
     printf '引き継ぎ文書のパスを送れませんでした。ペイン %s に手で貼ってください:\n' "$pane"
     printf '  %s を読んで進めて。\n' "$handoff"
   fi
-  printf '\n次にやること: 後継のセッションで oe-handoff take を走らせる\n'
+  printf '\n次にやること: 後継のセッションで oe-handoff take --handoff %s を走らせる\n' "$handoff"
+  printf '（take は、このパスと前任の退任の申告が指す文書が同じときだけ lease を進める）\n'
   exit 0
 }
 
@@ -690,7 +675,10 @@ cmd_start() {
 cmd_take() {
   local board handoff self pred sid children child_rc child_count rc
   board="${BOARD:-${OE_BOARD_FILE:-}}"
-  handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
+  # #710 の DJ-9: take は引き継ぎ文書を --handoff で必ず受け取る。既定も OE_HANDOFF_FILE も使わない（既定は進める相手の
+  # lease から決まり、シェルの設定で常に export された OE_HANDOFF_FILE も進める相手と無関係なので、退任の申告との照合が
+  # 何も確かめないものになるため）。
+  handoff="${HANDOFF:-}"
   self="${TMUX_PANE:-}"
 
   local -a done_items=() undone_items=()
@@ -734,12 +722,10 @@ cmd_take() {
   [ -r "$board" ] || { err "board が読めません: ${board}"; exit 2; }
   [ -w "$board" ] || { err "board が書けません: ${board}"; exit 2; }
 
-  # 引き継ぎ文書の既定は、引き継ぐ lease の名前で決める（#671 DJ-6・読むだけ）。
   if [ -z "$handoff" ]; then
-    if ! handoff="$(_handoff_default take "$board")"; then
-      note_undone "引き継ぎ文書の場所が決まらないので席を動かしていない（--handoff で渡す）"
-      report_and_exit 1
-    fi
+    err "引き継ぎ文書のパスが渡されていません（take は既定も OE_HANDOFF_FILE も使いません）"
+    note_undone "引き継ぎ文書のパスが無いので席を動かしていない（start から受け取った引き継ぎ文書のパスを --handoff で渡す）"
+    report_and_exit 2
   fi
   if [ ! -f "$handoff" ]; then
     err "引き継ぎ文書がありません: ${handoff}"
@@ -781,7 +767,7 @@ cmd_take() {
     if oe_event_succession_recorded "" "$self" 0 "" "$(oe_hs_server_pid)"; then
       note_done "交代イベントは記録されている"
     else
-      note_undone "交代イベントが記録されていない（--predecessor <前任> と --generation を明示して実行すると、board は触らずに記録だけ足せます）"
+      note_undone "交代イベントが記録されていない（--predecessor <前任>・--generation・--handoff を明示して実行すると、board は触らずに記録だけ足せます）"
     fi
     report_and_exit 0
   fi
@@ -899,7 +885,7 @@ cmd_take() {
   # 止まった（交代イベントだけが無い）場合は、#390 からの「席は既に自分」の分岐で終わるので、
   # --predecessor と --generation を明示して打ち直す（その分岐が案内を出す）。前任が誰かは、前任のペインのフォアグラウンドの
   # プロセスが lease のいまの generation の binding であることで確かめる（ペインの番号だけでは決めない）。
-  local me_pid me_st me_comm lid pl prc rest pfg_pid pfg_st pcomm startgen ep newgen lrc kind line
+  local me_pid me_st me_comm lid pl prc rest pfg_pid pfg_st ep newgen lrc kind line
   me_pid="${CLAUDE_PID:-}"
   if [ -z "$me_pid" ]; then
     err "CLAUDE_PID がありません（後継の Claude Code の Bash から打ってください）"
@@ -980,30 +966,11 @@ cmd_take() {
         note_undone "前任は既に退任しているので、lease を作らず席も動かしていない（oe-lease show で、いまの generation を確かめる）"
         report_and_exit 1
       fi
-      # 前任が #577 の前に席を取ったので lease が無い。前任のプロセスを binding にして作る（adopt と同じ形）。
-      # 番号は board の代目に合わせる（後継の代目 - 1 から始める）。分からなければ 1 から始める。
-      pcomm="$(oe_tpi_proc_comm "$pfg_pid")" || pcomm=""
-      case "$pcomm" in
-        *claude*) ;;
-        *) err "前任のペイン ${pred} のフォアグラウンドのプロセスが claude ではありません（${pcomm:-不明}）"
-           note_undone "前任を確かめられないので、lease の記録も席も動かしていない"
-           report_and_exit 1 ;;
-      esac
-      startgen=1
-      if [ -n "$GENERATION" ] && [ "$GENERATION" -gt 1 ]; then startgen=$((GENERATION - 1)); fi
-      if ! lid="$(oe_lease_create supervisor cockpit "$WORKSPACE" "" "$startgen")"; then
-        err "前任の lease を作れません"
-        note_undone "lease の記録を作れないので席を動かしていない"
-        report_and_exit 1
-      fi
-      lrc=0; oe_lease_bind "$lid" 0 "$pfg_pid" "$pfg_st" "$pcomm" || lrc=$?
-      if [ "$lrc" -ne 0 ]; then
-        err "作った lease ${lid} に前任のプロセスを binding できません（rc=${lrc}）"
-        note_undone "lease の記録を作りかけたまま、席を動かしていない（oe-lease show ${lid} で確かめる）"
-        report_and_exit 1
-      fi
-      if declare -F oe_event_lease_bound >/dev/null 2>&1; then oe_event_lease_bound "$pred" "$lid" "$startgen" adopt cockpit || true; fi
-      note_done "前任の lease が無かったので、前任のプロセス（pid ${pfg_pid}）を binding にして作った（${lid}・generation ${startgen}）"
+      # #710 の DJ-5: 前任の lease が無ければ止まる。lease を作ってから進めると、退任の申告を確かめる相手の記録を
+      # take 自身が作ることになり、申告を確かめようがない（#577 からは、統括は oe register root で席に着くときに lease を作る）。
+      err "前任のペイン ${pred} のプロセス（pid ${pfg_pid}）を binding に持つ統括の lease がありません"
+      note_undone "前任の lease が無いので、lease の記録も席も動かしていない。前任のセッションで oe register root を打ち、oe lease whoami で lease ができたことを確かめてから prepare を打ち直してもらう"
+      report_and_exit 1
     fi
     # 1回読んだ記録で、kind・workspace・いまの generation の binding を確かめ、同じ記録の epoch で進める
     # （確かめてから epoch を読み直すと、そのあいだに別の後継が進めた lease を、確かめていない相手のまま
@@ -1039,10 +1006,45 @@ cmd_take() {
       note_undone "別のリポジトリの統括かもしれないので、lease の記録も席も動かしていない（-w を確かめる）"
       report_and_exit 1
     fi
+    # #710: 前任がいまの generation で退任を申告し、その退任の申告が、start から受け取って --handoff で渡された文書を
+    # 指していることを確かめる（DJ-1・DJ-9）。規則は lib の oe_lease_declaration_state の1か所にあり、ここでは写しで
+    # 確かめて理由を出す。写しのあとに変わった分は、oe_lease_advance がロックの中で同じ規則で確かめる（DJ-3）。
+    # 照らすのは、進める lease の退任の申告を先に、ほかの lease の走査をあとにする（止まる理由の文を1つに決めるため）。
+    local hab dst dgen dh others
+    hab="$(_oe_supervisor_abs "$handoff")"
+    dgen="$(printf '%s' "$snap" | jq -r '.current_generation')"
+    dh="$(printf '%s' "$snap" | jq -r '.current_generation as $g | .generations[] | select(.generation == $g) | .retire_declaration.handoff // ""')"
+    dst="$(oe_lease_declaration_state "$snap" "$hab")"
+    case "$dst" in
+      valid) note_done "前任（lease ${lid} の generation ${dgen}）の退任の申告を確かめた（文書 ${hab}）" ;;
+      handoff-mismatch)
+        err "渡された引き継ぎ文書（${hab}）が、前任の退任の申告が指す文書（${dh}）と違います"
+        note_undone "前任の退任の申告と文書が合わないので、lease の記録も席も動かしていない。start から受け取ったパスを --handoff で渡す（前任が別の置き場で prepare を打ち直したなら、新しいパスを前任から受け取る）"
+        report_and_exit 1 ;;
+      *)
+        case "$dst" in
+          none)     err "前任（lease ${lid} の generation ${dgen}）は、いまの generation で退任を申告していません" ;;
+          expired)  err "前任（lease ${lid} の generation ${dgen}）の退任の申告は期限を過ぎています" ;;
+          future)   err "前任（lease ${lid} の generation ${dgen}）の退任の申告の時刻が今より先です（時計の食い違い）" ;;
+          rebound)  err "前任（lease ${lid} の generation ${dgen}）の退任の申告は、いまの binding が書いたものではありません（binding が張り替えられたあと）" ;;
+          *)        err "前任（lease ${lid} の generation ${dgen}）の退任の申告を確かめられません（${dst}）" ;;
+        esac
+        note_undone "前任がいまの generation で退任を申告していないので、lease の記録も席も動かしていない（${dst}）。前任のセッションで prepare を打ち直してもらってから、もう一度 take を走らせる"
+        report_and_exit 1 ;;
+    esac
+    others="$(oe_lease_declarations_for "$hab" 2>/dev/null | grep -vxF -- "$lid")" || others=""
+    if [ -n "$others" ]; then
+      err "前任の lease ${lid} のほかに、別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告がこの文書（${hab}）を指しています"
+      note_undone "どの統括の交代かを1つに決められないので、lease の記録も席も動かしていない。それぞれの統括が別の置き場（--out）で prepare を打ち直すまで待つ"
+      report_and_exit 1
+    fi
     ep="$(printf '%s' "$snap" | jq -r '.epoch')"
-    lrc=0; newgen="$(oe_lease_advance "$lid" "$ep" planned "$me_pid" "$me_st" "$me_comm")" || lrc=$?
+    lrc=0; newgen="$(oe_lease_advance "$lid" "$ep" planned "$me_pid" "$me_st" "$me_comm" "$hab")" || lrc=$?
     case "$lrc" in
       0) note_done "lease ${lid} の generation を ${newgen} に進めた（前の generation は退任・binding は自分のプロセス）" ;;
+      12) err "前任の退任の申告が、確かめてから書くまでの間に消えたか、別の文書を指すように書き直されました"
+          note_undone "lease を進めていない。前任が prepare を打ち直したなら、終わってから start から受け取ったパスで take をもう一度走らせる"
+          report_and_exit 1 ;;
       3) err "lease ${lid} が、確かめてから書くまでの間に動きました"
          note_undone "lease を進めていない（もう一度 take を走らせる）"
          report_and_exit 1 ;;
@@ -1185,7 +1187,7 @@ cmd_retire() {
 
   printf '=== oe-handoff retire%s ===\n' "$([ "$EXECUTE" -eq 1 ] && printf ' --execute' || printf '（下見・何も停止しません）')"
 
-  if [ -z "$handoff" ]; then handoff="$(_handoff_default self)" || exit 2; fi
+  if [ -z "$handoff" ]; then handoff="$(_handoff_default)" || exit 2; fi
   [ -f "$handoff" ] || { err "引き継ぎ文書がありません: ${handoff}"; exit 2; }
   # **閉じる判断に要る材料が観測できないなら、判断しない。**
   # board と自ペインは「あれば見る」ではなく必須にする。無いまま進むと、後継本人かどうかも

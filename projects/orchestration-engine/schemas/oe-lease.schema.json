@@ -52,7 +52,7 @@
           },
           "retire_declaration": {
             "type": "object",
-            "description": "#710: 退任の申告。前任が「この generation で交代のために席を空ける」と prepare の最後の段で書く。書けるのはその generation の binding 本人だけで、take はいまの generation に有効な退任の申告があり、その handoff が渡された引き継ぎ文書と同じときだけ lease を進める。申告の無い generation は項目ごと無い。進めたあとも前の generation に残す",
+            "description": "#710: 退任の申告。前任が「この generation で交代のために席を空ける」と prepare の最後のステップで書く。書けるのはその generation の binding 本人だけで、take はいまの generation に有効な退任の申告があり、その handoff が渡された引き継ぎ文書と同じときだけ lease を進める。申告の無い generation は項目ごと無い。進めたあとも前の generation に残す",
             "required": ["declared_at", "expires_at", "pid", "started", "handoff"],
             "additionalProperties": false,
             "properties": {

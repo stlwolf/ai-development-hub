@@ -140,9 +140,9 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 
 ## GATE I1-0: 試験を回す前の隔離（2026-12-09）
 
-- 包み: 本体のチェックアウトの `tmp/710-take-retire-declaration/run-isolated.sh`。試験ごとに `env -i` で環境を空にし、HOME・TMPDIR・PATH・LANG の4つだけを渡す。HOME と TMPDIR は試験ごとに新しい一時ディレクトリで、TMPDIR は `cd -P` で解いた実のパスである。PATH の先頭のディレクトリに、lane の bash（5 か `/bin/bash`）・`launchctl` の偽物（`tests/fixtures/fake-launchctl.sh`）・`tmux` の偽物（呼ばれた引数を記録して終了コード1）を置く。各試験の最初に `bash --version` の1行目を記録する。
-- `launchctl` の2つの呼び口: job を置く側（`OE_LAUNCHCTL`）は、`test_handoff_take.sh`・`test_lease_handoff.sh`・`test_multi_supervisor.sh` が偽物を渡している。`test_handoff_prepare.sh`・`test_handoff_retire.sh`・`test_handoff_start.sh` は渡していないが、包みの HOME は一時ディレクトリなので、本物の形のガード（`oe_lj_guard_real` の「HOME が実際のホームディレクトリと違う」）で job を置かずに止まる。PATH から直に呼ぶ `launchctl list`（`lib/handoff-state.sh:292`・読むだけ）は、どの試験も偽物を置いていなかったので、包みの PATH で偽物に向けた。試験のファイルそのものは直していない。
-- tmux と ps: prepare・take・retire を呼ぶ試験は、`fake-proc.sh`（`OE_TPI_*`）か PATH の stub で tmux を偽物に向けている。`env -i` で `TMUX` が消えると、stub の無い `tmux` の呼び出しは本物の既定の server に届くので、包みの PATH に偽物を置いた。ps は読むだけなので本物のままにした。
+- 隔離して回すスクリプト: 本体のチェックアウトの `tmp/710-take-retire-declaration/run-isolated.sh`。試験ごとに `env -i` で環境を空にし、HOME・TMPDIR・PATH・LANG の4つだけを渡す。HOME と TMPDIR は試験ごとに新しい一時ディレクトリで、TMPDIR は `cd -P` で解いた実のパスである。PATH の先頭のディレクトリに、lane の bash（5 か `/bin/bash`）・`launchctl` の偽物（`tests/fixtures/fake-launchctl.sh`）・`tmux` の偽物（呼ばれた引数を記録して終了コード1）を置く。各試験の最初に `bash --version` の1行目を記録する。
+- `launchctl` を呼ぶ2つの経路: job を置く側（`OE_LAUNCHCTL`）は、`test_handoff_take.sh`・`test_lease_handoff.sh`・`test_multi_supervisor.sh` が偽物を渡している。`test_handoff_prepare.sh`・`test_handoff_retire.sh`・`test_handoff_start.sh` は渡していないが、このスクリプトの HOME は一時ディレクトリなので、本物の形のガード（`oe_lj_guard_real` の「HOME が実際のホームディレクトリと違う」）で job を置かずに止まる。PATH から直に呼ぶ `launchctl list`（`lib/handoff-state.sh:292`・読むだけ）は、どの試験も偽物を置いていなかったので、このスクリプトの PATH で偽物に向けた。試験のファイルそのものは直していない。
+- tmux と ps: prepare・take・retire を呼ぶ試験は、`fake-proc.sh`（`OE_TPI_*`）か PATH の stub で tmux を偽物に向けている。`env -i` で `TMUX` が消えると、stub の無い `tmux` の呼び出しは本物の既定の server に届くので、このスクリプトの PATH に偽物を置いた。ps は読むだけなので本物のままにした。
 - 本物の状態の写し: `tmp/710-take-retire-declaration/real-before.sha256`（`~/.claude/state/oe-lease/` の86ファイル・`.oe/supervisors/` の中のファイル・席の宣言・引き継ぎ文書のハッシュ）。作ったのは `snapshot-real.sh` で、読むだけである。
 
 ### GATE I1-0: 変更の前の回を回し直した（2026-12-09）
@@ -157,12 +157,31 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 - `oe_lease_declaration_state` は、有効かを1語（`not-open`・`not-active`・`none`・`malformed`・`rebound`・`future`・`expired`・`handoff-mismatch`・`valid`）で出す。take が止まる理由の文を、この語から決められるようにするためである。期限の境目は「今が `expires_at` 以降なら無効」にした（`expires_at` ちょうどは無効）。
 - 期限の設定 `OE_LEASE_DECLARATION_TTL_SEC` は、空なら既定（7200秒）として読む。engine のほかの設定（`OE_LEASE_LOCK_RETRY` など）が空を既定として読むのに合わせた。正の整数でない値（`abc`・`0`・`-5`）は rc 2 で断る。
 - `test_lease.sh` の (6) は、委譲の lease `L1` を planned で進めていた。退任の申告は統括の lease にしか書けないので、`L1` は planned では 12 で止まる。あとの節が `L1` の generation 2 と 3 を前提にしているので、`L1` は前の binding を死なせて recover で進める形に変え、planned の場合は新しい節 (6b) の統括の lease で組んだ。(6b) で作った lease は節の終わりに閉じる。閉じないと、あとの `oe-lease` の verb の節が「自分のプロセスを binding に持つ lease が複数ある」で止まった。
-- この commit の時点では take が `oe_lease_advance` に引き継ぎ文書を渡していないので、`test_lease_handoff.sh` は (A) の take で止まる。take は I1-3 で直す（plan の GATE I2 の注記のとおり、途中の commit は単独では通らない）。`test_lease.sh`（250件）・`test_oe_recover.sh`（137件）・`test_target_resolve.sh`（68件）・`test_handoff_retire.sh`（205件）は包みの中で bash 5 で通った。`test_lease.sh` は bash 3.2 でも通った。
+- この commit の時点では take が `oe_lease_advance` に引き継ぎ文書を渡していないので、`test_lease_handoff.sh` は (A) の take で止まる。take は I1-3 で直す（plan の GATE I2 の注記のとおり、途中の commit は単独では通らない）。`test_lease.sh`（250件）・`test_oe_recover.sh`（137件）・`test_target_resolve.sh`（68件）・`test_handoff_retire.sh`（205件）は、隔離して回すスクリプトで bash 5 で通った。`test_lease.sh` は bash 3.2 でも通った。
 
 ## I1-2: prepare が本人を確かめて退任の申告を書く（2026-12-09）
 
 - 前任のペインが自分かは、`_lease_of_pane` でなく `oe_tpi_pane_foreground` で見た。`_lease_of_pane` は lease が無いと rc 1 を返すので、「ペインのプロセスが自分か」と「lease があるか」が1つの rc に混ざる。prepare では、先に自分の lease を引き（`oe_lease_find_by_binding`）、そのあとペインのフォアグラウンドのプロセスと自分の pid・開始時刻を比べる順にした。
 - この形にすると、機械の節の「前任の lease」の行のうち「記録が無い」と「プロセスを確かめられなかった」は、prepare が先に止まるので、ふつうの順では出なくなる。行そのものは、ペインのプロセスが確かめのあとに入れ替わる形のために残し、「記録が無い」の文だけを DJ-10 のとおり直した。`test_lease_handoff.sh` の (E) の「プロセスを確かめられなければそう書く」は、止まって文書を作らないことを見る形に変えた。
-- ひな形を上書きしない作り（DJ-6）の試験は、確かめと書き込みのあいだの窓を決まった順で作れない。`cp` の偽物を PATH に置き、偽物が呼ばれたら人の節の入った文書を先に書いてから本物の `cp` を呼ぶ形にして、「ひな形を置く段で `cp` を呼ばない」ことを見た。変更の前のコードはここで `cp` を呼ぶので、陽性対照で落ちるはずである（I1-3 のあとに確かめる）。
-- `test_handoff_prepare.sh` は、自分（pid 910）を binding に持つ統括の lease と、`fake-proc.sh` の偽物の ps と tmux の足場に組み直した。session_id の書き分けを試す場合が前任のペインとして渡す `%11`・`%16`・`%98`・`%99` は、どれも自分の端末を指すペインにした（plan の「打ち消す側」の「プロセスとペインは確かめられるが session_id だけ引けない場合として残す」）。止まる場合（期限の設定・`CLAUDE_PID` 無し・lease 無し・resume のあと・退任済み・委譲の lease・前任のペインが自分でない・確かめられない）は、まだ無い文書のパスを渡し、文書ができないことと lease の記録が1バイトも変わらないことを見る。
+- ひな形を上書きしない作り（DJ-6）の試験は、確かめてから書き込むまでのあいだに、別の書き込みを決まった順で入れられない。`cp` の偽物を PATH に置き、偽物が呼ばれたら人の節の入った文書を先に書いてから本物の `cp` を呼ぶ形にして、「ひな形を置くときに `cp` を呼ばない」ことを見た。変更の前のコードはここで `cp` を呼ぶので、陽性対照で落ちるはずである（I1-3 のあとに確かめる）。
+- `test_handoff_prepare.sh` は、自分（pid 910）を binding に持つ統括の lease と、`fake-proc.sh` の偽物の ps と tmux を使う前提の状態に組み直した。session_id の書き分けを試す場合が前任のペインとして渡す `%11`・`%16`・`%98`・`%99` は、どれも自分の端末を指すペインにした（plan の「打ち消す側」の「プロセスとペインは確かめられるが session_id だけ引けない場合として残す」）。止まる場合（期限の設定・`CLAUDE_PID` 無し・lease 無し・resume のあと・退任済み・委譲の lease・前任のペインが自分でない・確かめられない）は、まだ無い文書のパスを渡し、文書ができないことと lease の記録が1バイトも変わらないことを見る。
 - 結果: `test_handoff_prepare.sh` は 142件が bash 5 と bash 3.2 の両方で通った。`test_handoff_retire.sh`（205件）と `test_handoff_start.sh` は変わらず通った。`test_lease_handoff.sh` の (E) と (I) の prepare は直したが、このファイルは take の (A) で止まるので、確かめるのは I1-3 のあとである。
+
+## GATE I1-0: 変更の前の回の結果（2026-12-09）
+
+- `b98c13a` の写しで、engine の試験 60本を bash 5 と `/bin/bash` 3.2 の両方で回した（結果は `tmp/710-take-retire-declaration/runs/before/`・14分）。各試験の最初の行の `bash --version` は、lane ごとに 5.2.37 と 3.2.57 の1種類だけだった。
+- 終了コードが 0 でなかったのは、bash 5 で4本、bash 3.2 で5本である。どれも #710 の変更の前からあり、変更のあとと比べるときは、同じ試験が同じ件数で落ちることを見る。
+  - `test_handoff_take.sh` の「launchctl を呼ばない」: 隔離して回すスクリプトが PATH の先頭に `launchctl` の偽物を置くので、`launchctl list` の呼び出しが偽物の記録に残る。隔離のやり方から来る落ち方である。
+  - `test_launchd_job.sh` の3件: 「HOME が実際のホームディレクトリなら断る」場合で、隔離の中では HOME が一時ディレクトリなので断らない。これも隔離のやり方から来る。
+  - `test_oe_refute.sh` の4件: 写しは git の外にあるので、`git rev-parse` でリポジトリの最上位を決める場合が落ちる。
+  - `test_oe_entry_identity.sh`: 内側で回す `test_handoff_take.sh`（bash 3.2 では `test_oe_recover.sh` も）が落ちるので、外側も落ちる。
+  - `test_oe_recover.sh` の1件（bash 3.2 だけ）: codex の子の resume の1行が期待と違う。#710 と関係しない、bash 3.2 での既存の落ち方で、この PR では直さない（報告の範囲の外の発見に書く）。
+
+## I1-3: take が前任の退任の申告を確かめ、start が正規化したパスを送る（2026-12-09）
+
+- take が確かめる順は plan の DJ-9 のとおり、進める lease の退任の申告を `oe_lease_declaration_state` で照らしてから、ほかの lease を `oe_lease_declarations_for` で走査する。止まる文は、状態の語（`none`・`expired`・`future`・`rebound`・`handoff-mismatch` など）ごとに分けた。`--handoff` が無いときは、board が無いときと同じく終了コード 2 にした（使い方の誤りとして）。
+- take の引き継ぎ文書の既定を決めていた `_supervisor_name_take` は、take だけが使っていたので消した。`_handoff_default` は役の引数を取らない形にし、prepare・start・retire は自分の lease の名前から決める（いままでと同じ）。
+- 陽性対照に回す場合（完了の条件の1つ目・機械の節がほぼ空の文書・(a)・(b)）は、新しい試験のファイル `tests/test_handoff_take_declaration.sh` に分けた。plan の「確かめ方」節は (a)・(b) を `test_multi_supervisor.sh` に足すと書く一方で、陽性対照の段落は「新しい lib の関数を使わない試験のファイルに分けて置く」と書いている。`test_multi_supervisor.sh` は (2) の prepare で新しい振る舞いを前提にするので、後者に合わせた。(c)・(d) と「退任した generation と期限の切れた申告は正しい交代を止めない」場合は `test_multi_supervisor.sh` に足した（(c)・(d) は (2) の申告を受け継ぐので (2) のあと、最後の場合は A の lease を進めるので最後）。
+- 陽性対照: `git archive b98c13a` をリポジトリの外に展開した写しに新しい試験のファイルだけを写して回した。bash 5 と bash 3.2 の両方で PASS=1 FAIL=17 になり、4つの場合のどれも、take の出力に「lease … の generation を N に進めた」と「board の宣言を自分へ張り替えた」が出ていた。落ちた理由は「take が lease を進めた」で、試験が新しい関門を見ていることを確かめた。変更のあとのコードでは 18件が通る。
+- `test_multi_supervisor.sh` の (d) の「大文字と小文字だけ違うパス」は、`-ef` で同じファイルになるときだけ回し、区別するファイルシステムでは SKIP と出す。隔離の中（APFS の既定）では回った。
+- take の終了コード 12（lib がロックの中で退任の申告の消去か書き直しを見つけた）を「済んでいないこと」の文にする分岐は、試験で通していない。写しを取ってからロックを取るまでのあいだに別の書き込みを決まった順で入れる方法が無いためで、lib の側の競合の4つの場合（`test_lease.sh` の (6b)）で 12 を返すことを見ている。

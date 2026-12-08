@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lib() が lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない（#710 で lib() を足した）
 set -euo pipefail
 
 # test_handoff_prepare.sh — bin/oe-handoff prepare と lib/handoff-state.sh の検証（#390 PR-1）
@@ -254,6 +255,7 @@ rm -f "$REG/$(printf '%s' '111_%11' | tr -c 'A-Za-z0-9' '_').json"
 echo "[17] tmux が引けないときは「子0件」に化かさない"
 NOTMUX="$_TMP_DIR/notmux"; mkdir -p "$NOTMUX"
 set +e
+# shellcheck disable=SC2030  # この subshell の PATH は、この行の検査のためだけに変える（#710 で、あとの [41] が PATH を読むので出るようになった）
 ( PATH="$NOTMUX:/usr/bin:/bin" ; export PATH ; oe_hs_children_of '%10' >/dev/null 2>&1 ) ; rc_notmux=$?
 set -e
 ck "tmux 不在では失敗を返す（0 件としない）" "2" "$rc_notmux"
@@ -457,6 +459,7 @@ lib oe_lease_declare_retire "$RET" 911 "$S911" "$WS/.oe/ret.md"
 lib oe_lease_advance "$RET" "$(lib oe_lease_epoch "$RET")" planned 912 "$S912" claude "$WS/.oe/ret.md" >/dev/null
 stop_case "退任した generation の binding" 1 "prepare は打ち直せません" "CLAUDE_PID=911" --predecessor %13
 rc_ret=0; o_ret="$(CLAUDE_PID=911 "$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/stop-ret2.md" --predecessor %13 2>&1)" || rc_ret=$?
+ck  "退任した generation の binding: 打ち直しても 1 で止まる" "1" "$rc_ret"
 ckc "退任した generation の binding: 自己申告の節を手で直す案内" "$o_ret" "「前任の自己申告」の節を手で直し"
 lib oe_lease_close "$RET"
 # 委譲の lease を binding に持つプロセス
@@ -464,7 +467,7 @@ DEL="$(lib oe_lease_create delegation '#710' "$WS" "" 1)"; lib oe_lease_bind "$D
 stop_case "委譲の lease の binding" 1 "統括の lease ではありません" "CLAUDE_PID=911" --predecessor %13
 lib oe_lease_close "$DEL"
 
-echo "[38] #710: 文書を書く前に退任の申告を消し、最後の段で書く（打ち直しは書き直す）"
+echo "[38] #710: 文書を書く前に退任の申告を消し、最後のステップで書く（打ち直しは書き直す）"
 OUTA="$WS/.oe/handoff-a.md"
 set +e
 OE_LEASE_NOW_EPOCH=$((NOW_EPOCH - 60)) "$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca=$?
@@ -509,8 +512,9 @@ OUTS_UP="$WS/.oe/SHARED.md"
 if [ "$OUTS_UP" -ef "$OUTS" ]; then
   rcu=0; ou="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUTS_UP" --predecessor %10 2>&1)" || rcu=$?
   ck "大文字と小文字だけ違うパスでも止まる" "1:0" "$rcu:$(cmp -s "$_TMP_DIR/shared.before" "$OUTS"; echo $?)"
+  ckc "大文字と小文字だけ違うパスでも相手の lease を出す" "$ou" "別の統括（lease ${OTH}）の有効な退任の申告が"
 else
-  echo "  PASS: 大文字と小文字を区別するファイルシステムなので、大文字と小文字だけ違うパスの場合は回さない"; PASS=$((PASS+1))
+  echo "  SKIP: 大文字と小文字を区別するファイルシステムなので、大文字と小文字だけ違うパスの場合は回さない"
 fi
 ck "期限の切れた申告は止めない" "0" "$(OE_LEASE_NOW_EPOCH=$((NOW_EPOCH + 7200)) "$OE_HANDOFF" prepare -w "$WS" --out "$OUTS" --predecessor %10 >/dev/null 2>&1; echo $?)"
 lib oe_lease_close "$OTH"
@@ -524,7 +528,7 @@ ck "0 で終わる" "0" "$rcl"
 ck "文書は symlink の先の親（real）に置かれる" "present" "$([ -f "$WS/real/via-link.md" ] && echo present || echo absent)"
 ck "退任の申告は mv が書いた場所を指す" "$(cd -P "$WS/real" && pwd)/via-link.md" "$(decl_of "$ME_FILE")"
 
-echo "[41] #710: ひな形を置く段は、在る文書を上書きしない（cp で直に書かない）"
+echo "[41] #710: ひな形を置くときは、在る文書を上書きしない（cp で直に書かない）"
 # 確かめたあと書くまでのあいだに別の prepare が文書を作った形を、cp の偽物で作る。偽物は呼ばれると、先に人の節の
 # 入った文書を書いてから本物の cp を呼ぶ。ひな形を cp で直に書く作りなら、人の節がひな形で消える。
 CPSHIM="$_TMP_DIR/cpshim"; mkdir -p "$CPSHIM"
@@ -542,7 +546,7 @@ set +e
 CP_LOG="$_TMP_DIR/cp.log" CP_HUMAN_SRC="$_TMP_DIR/human.md" PATH="$CPSHIM:$PATH" "$OE_HANDOFF" prepare -w "$WS" --out "$OUTR" --predecessor %10 >/dev/null 2>&1; rcr=$?
 set -e
 ck "0 で終わる" "0" "$rcr"
-ck "ひな形を置く段で cp を呼ばない" "" "$(cat "$_TMP_DIR/cp.log" 2>/dev/null || true)"
+ck "ひな形を置くときに cp を呼ばない" "" "$(cat "$_TMP_DIR/cp.log" 2>/dev/null || true)"
 ck "文書ができる" "present" "$([ -f "$OUTR" ] && echo present || echo absent)"
 
 echo

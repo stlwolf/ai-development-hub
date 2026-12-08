@@ -377,11 +377,11 @@ oe_lease_advance() {
 
 # --- 退任の申告（#710） ---
 # 退任の申告は、前任が「この generation で交代のために席を空ける」と、いまの generation の項目に書く記録である
-# （retire_declaration: { declared_at, expires_at, pid, started, handoff }）。書くのは prepare の最後の段で、書けるのは
+# （retire_declaration: { declared_at, expires_at, pid, started, handoff }）。書くのは prepare の最後のステップで、書けるのは
 # いまの generation の binding 本人だけである。書いても消しても epoch は増やさない（epoch は binding・generation・親が
 # 変わるたびに増える番号で、退任の申告はそのどれでもない。どの書き手もロックの中で記録を読み直してから全体を書くので、
 # epoch を増やさなくても退任の申告がほかの書き込みに消されることはない）。
-# 有効かを決める規則は oe_lease_declaration_state の1か所に置き、take の確かめと oe_lease_advance の planned の両方が使う。
+# 有効かを決める規則は oe_lease_declaration_state の1か所に置き、take が確かめるときと oe_lease_advance の planned の両方が使う。
 # 時刻は書く側も比べる側も _oe_lease_now_epoch から計算し、ISO 8601 との行き来は jq の todate と fromdateiso8601 で行う。
 OE_LEASE_DECLARATION_TTL_DEFAULT=7200
 
