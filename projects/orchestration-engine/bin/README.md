@@ -907,7 +907,7 @@ oe-vitals -h | --help
   - 手元の plist・読み込ませた plist の要約値（`installed-plist.sha256`）・`launchctl print` の中身がひな形と同じなら何もしない（`unchanged`）。違えば、手元の plist を `.bak` に写してから置き換え、前の job を `launchctl bootout` で外して `launchctl bootstrap` で読み込ませる。`bootstrap` が失敗すれば `.bak` に戻す。
   - 置き直しは1つずつ行う。置き直しの本体は子の bash で動き、その bash が `install.lock` を開いて `/usr/bin/lockf` でロックを取る。取れなければ待たずに `busy` で飛ばす。本体を呼んだプロセスが途中で落ちても、ロックは本体が終わるまで外れない。本体が終われば OS が外すので、落ちた置き直しのロックは残らない。本体は自分の環境で守りを通し直す。
   - 前回の置き直しの `reinstall-pending.json` は、いまの job に触れる前に消す。消せなければ置き直さない（`failed`）。前の job を外したあとに新しい `reinstall-pending.json` を書けなかったときは、止まらずに読み込ませ、「置き直した」の知らせが出ず、開いたまま落ちている統括を最初の走査が個別の death として知らせることを結果に出す。
-  - 前の job を外したあとに `launchctl print` で外れたかを確かめられなければ、`.bak` を戻せたときだけそれを読み込ませ直して `failed` と出す。`.bak` が無ければ新しい job を読み込ませる。前の job が外れていなければ読み込めないので、手元の plist を消さずに `failed` と出す。
+  - 前の job を外したあとに `launchctl print` で外れたかを確かめられなければ、`.bak` を戻せたときだけそれを読み込ませ直して `failed` と出す。`.bak` が無ければ新しい job を読み込ませる。このときは前の job が動いているかもしれないので `reinstall-pending.json` を書かず、「置き直した」の知らせは出ない（結果の行に出る）。前の job が外れていなければ読み込めないので、手元の plist を消さずに `failed` と出す。`.bak` を戻すときは、一時ファイルに写して中身が同じと確かめてから置き換える。
   - 置き直す前に、job と同じ環境で `~/bin/oe vitals --probe` が新しい作りを返すことを確かめる。`~/bin/oe` が古い作りを指す環境（本体のチェックアウトがまだ古い・sync していない）では、いまの job に触れずに `precheck-failed` で止まる。
   - 本物の launchd を守るため、root で動いているとき・`HOME` が本当の家でないとき・動いている engine が `~/bin/oe` の指す engine でないとき・`OE_EVENT_DIR` が既定の置き場でないときは、plist も書かず `launchctl` も呼ばずに `refused` で止まる。worktree から打っても置かない。
   - `take` は置き直しの結果を「済んだこと」か「済んでいないこと」に入れる。置き直しに失敗しても席を取ったことと終了コードは変えないので、直したら `oe vitals --install` を打ち直す。`oe register root` は置き直さず、job の状態・鮮度・自分の lease が見張りの対象かを標準エラーに出すだけである。
