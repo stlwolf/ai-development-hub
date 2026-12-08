@@ -426,6 +426,15 @@ R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/loop1" "$G/home/Libr
 mkdir -p "$C/dd/x" "$C/dd/bin"; ln -s /usr/bin "$C/dd/x/binlnk"; cp "$FAKE_LC" "$C/dd/bin/launchctl"
 R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/dd/x/binlnk/../../bin/launchctl" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "symlink の後ろの .. で本物を指せば止まる" "$?" "1"
 has "理由は本物の launchctl（..）" "$R" "本物の launchctl"
+# まだ無いディレクトリの後ろの `..` で HOME の外を指す置き場は、守りを通さない（Copilot の指摘）。
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$FAKE_LC" "$G/home/Library/LaunchAgents" "$G/home/missing/../../outside/state/oe-vitals")"; eqv "無いディレクトリの後ろの .. で外を指す置き場なら止まる" "$?" "1"
+has "理由は HOME の下に無い（..）" "$R" "HOME の下に無い"
+OUT="$( HOME="$FH" OE_EVENT_DIR="$FH/missing/../../outside/state" OE_LEASE_DIR="$C/lease" \
+        FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" \
+        bash -c '. "$1/lib/launchd-job.sh"; oe_lj_install || exit $?' _ "$PROJECT_DIR" 2>&1 )"; RC=$?
+eqv "置き直しは rc 3（..）" "$RC" "3"
+t "HOME の外に置き場を作らない" [ ! -e "$C/outside" ]
+eqv "launchctl を呼んでいない（..）" "$(cat "$LCLOG")" ""
 # 置き直しから呼んでも止まる。相対パスは偽物を指すので、守りが壊れていても本物には届かない。
 OUT="$( cd "$PROJECT_DIR/tests/fixtures" && HOME="$FH" OE_EVENT_DIR="$FH/.claude/state" OE_LAUNCHCTL=./fake-launchctl.sh \
         FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" \

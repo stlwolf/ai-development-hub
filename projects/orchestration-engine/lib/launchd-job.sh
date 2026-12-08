@@ -44,12 +44,14 @@ _oe_lj_launchctl() { printf '%s' "${OE_LAUNCHCTL:-/bin/launchctl}"; }
 _oe_lj_template() { printf '%s' "${OE_VITALS_PLIST_TEMPLATE:-${_OE_LJ_LIB_DIR}/../launchd/${OE_LJ_LABEL}.plist.template}"; }
 
 # 物理のパスを出す。無いパスは、いちばん深い有るディレクトリを物理に直して残りを足す（無い場所の守りにも使う）。
+# 残りに `.` か `..` があれば 1 を返す。そのまま足すと、HOME の下に見えて外を指すパスが守りを通るため（Copilot の指摘）。
 _oe_lj_phys() {
   local p="${1%/}" rest="" base
   [ -n "$p" ] || p="/"
   case "$p" in /*) ;; *) return 1 ;; esac
   while [ ! -d "$p" ]; do
     base="${p##*/}"
+    case "$base" in .|..) return 1 ;; esac
     rest="/${base}${rest}"
     p="${p%/*}"
     [ -n "$p" ] || { p="/"; break; }
