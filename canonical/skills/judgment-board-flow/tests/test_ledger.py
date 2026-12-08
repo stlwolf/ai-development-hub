@@ -26,6 +26,9 @@ ledger = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ledger)
 
 URL = "https://claude.example/artifact/board"
+# 同じページを指す、書き方の違う2つの URL
+CODE_URL = "https://claude.ai/code/artifact/0123abcd"
+SHORT_URL = "https://claude.ai/artifact/0123abcd"
 
 
 def board():
@@ -195,6 +198,46 @@ class AddTest(Base):
                              "E-R2", before)
         self.assert_rejected(self.add("announced", {"url": URL, "bulk": ["i900_lib"], "added": []}, expect=1), "E-R2", before)
         self.add("announced", {"url": URL, "bulk": ["i900_lib"], "added": ["i900_add"]})
+
+    def publish_v1(self, url=URL):
+        self.add("published", {"url": url, "version": "v1", "open": ["i900_lib", "i900_add"], "added": ["i900_add"], "held": []})
+
+    def test_announced_with_fragment_still_matches_last_published(self):
+        self.publish_v1()
+        before = self.lines()
+        err = self.add("announced", {"url": URL + "#now", "bulk": ["i900_lib", "i900_add"], "added": []}, expect=1)
+        self.assert_rejected(err, "E-R2", before)
+
+    def test_announced_with_other_url_form_still_matches_last_published(self):
+        self.publish_v1(CODE_URL)
+        before = self.lines()
+        err = self.add("announced", {"url": SHORT_URL, "bulk": ["i900_lib", "i900_add"], "added": []}, expect=1)
+        self.assert_rejected(err, "E-R2", before)
+
+    def test_announced_with_other_url_form_warns(self):
+        self.publish_v1(CODE_URL)
+        code, out, err = self.run_main("add", self.path, "announced", "--data",
+                                       json.dumps({"url": SHORT_URL, "bulk": ["i900_lib"], "added": ["i900_add"]}))
+        self.assertEqual(code, 0, err)
+        self.assertIn("W-R2 新しい出来事.url", err)
+        self.assertNotIn("E-", err)
+        self.assertEqual(self.lines()[-1]["url"], SHORT_URL, "警告だけなら書き足す")
+
+    def test_announced_with_only_fragment_differing_is_silent(self):
+        self.publish_v1()
+        code, out, err = self.run_main("add", self.path, "announced", "--data",
+                                       json.dumps({"url": URL + "#now", "bulk": ["i900_lib"], "added": ["i900_add"]}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_check_warns_on_announced_url(self):
+        self.publish_v1(CODE_URL)
+        self.add("announced", {"url": SHORT_URL, "bulk": ["i900_lib"], "added": ["i900_add"]})
+        code, out, err = self.run_main("check", self.path)
+        self.assertEqual(code, 0, err)
+        self.assertIn("W-R2 2行目.url", err)
+        self.assertIn("誤りは無い", out)
 
     def test_round_must_point_to_answered(self):
         other = self.add("asked", self.asked())["id"]
@@ -415,6 +458,20 @@ class CheckTest(Base):
         code, out, err = self.run_main("check", self.path)
         self.assertEqual(code, 1, "受け取りは、それより前の送信だけを指せる")
         self.assertIn("E-R1 1行目", err)
+
+    def test_past_announced_with_other_url_is_checked(self):
+        pub = {"id": "01M5QPYJ0RXFEAS3FJCYF4S6NB", "at": "2026-10-26T00:00:00Z", "type": "published", "url": URL,
+               "version": "v1", "open": ["i900_lib", "i900_add"], "added": ["i900_add"], "held": []}
+        ann = {"id": "01M5QPYJ0RXFEAS3FJCYF4S6NC", "at": "2026-10-26T00:00:01Z", "type": "announced",
+               "url": URL + "#now", "bulk": ["i900_lib", "i900_add"], "added": []}
+        self.write_raw([json.dumps(pub, ensure_ascii=False), json.dumps(ann, ensure_ascii=False)])
+        code, out, err = self.run_main("check", self.path)
+        self.assertEqual(code, 1, "前の行の announced にも、url に関係なく E-R2 を当てる")
+        self.assertIn("E-R2 2行目.bulk", err)
+        code, out, err = self.run_main("add", self.path, "withdrawn", "--data",
+                                       json.dumps({"key": "i900_lib", "reason": "要らなくなった"}, ensure_ascii=False))
+        self.assertEqual(code, 1, "誤りのある台帳には書き足さない")
+        self.assertIn("E-R2 2行目.bulk", err)
 
     def test_missing_ledger_is_exit_2(self):
         code, out, err = self.run_main("check", self.path)
