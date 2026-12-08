@@ -88,7 +88,7 @@ has "識別子が結果に出る" "$OUT" "識別子 $(jq -r .id "$ST/reinstall-p
 eqv "積み残しは無い" "$(jq -c .backlog "$ST/reinstall-pending.json" 2>/dev/null)" "[]"
 eqv "要約値の記録は置いた plist の sha256" "$(cat "$ST/installed-plist.sha256" 2>/dev/null)" "$(shasum -a 256 "$PLIST" | awk '{print $1}')"
 t "初めて置くときは .bak が無い" [ ! -e "${PLIST}.bak" ]
-t "ロックを外した" [ ! -e "$ST/install.lock" ]
+t "ロックを持ったままにしない" /usr/bin/lockf -k -s -t 0 "$ST/install.lock" true
 t "ログの置き場を作った" [ -d "$FH/.claude/state/oe-vitals" ]
 
 echo "=== [2] 2回目は何もしない（冪等） ==="
@@ -245,20 +245,52 @@ eqv "手元の plist は前のもの" "$(cat "$PLIST")" "$OLD_CONTENT"
 hasnt "bootstrap を呼ばない" "$(cat "$LCLOG")" "bootstrap"
 t "reinstall-pending.json を書かない" [ ! -e "$ST/reinstall-pending.json" ]
 
-echo "=== [14] ロック: 持ち主が生きていれば待たずに飛ばし、死んでいれば取り直す ==="
+echo "=== [14] ロック（lockf）: 持ち主が生きていれば待たずに飛ばし、持ち主が死ねば次の置き直しが取れる ==="
 setup c14
-mkdir -p "$ST/install.lock"; printf '%s' "$$" > "$ST/install.lock/pid"; echo "$(( $(date +%s) - 300 ))" > "$ST/install.lock/acquired_at"
+mkdir -p "$ST"
+HOLD_READY="$C/hold.ready"
+# shellcheck disable=SC2016  # 子の sh が展開する
+/usr/bin/lockf -k -s "$ST/install.lock" /bin/sh -c 'printf "%s %s\n" "$$" "$1" > "$2"; : > "$3"; exec sleep 30' _ "$(( $(date +%s) - 300 ))" "$ST/install.lock" "$HOLD_READY" &
+HOLD_LF=$!
+i=0; while [ ! -e "$HOLD_READY" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 run_install
 eqv "生きている持ち主なら rc 6" "$RC" "6"
 has "結果は busy" "$OUT" "oe-vitals install: busy"
+has "持ち主の pid を出す" "$OUT" "ほかの置き直し（pid "
 has "120 秒を過ぎていればそのことを出す" "$OUT" "秒が過ぎている"
 hasnt "bootstrap を呼ばない" "$(cat "$LCLOG")" "bootstrap"
-( : ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
-printf '%s' "$DEADPID" > "$ST/install.lock/pid"
+read -r HOLD_PID _ < "$ST/install.lock"
+kill -9 "$HOLD_PID" 2>/dev/null; wait "$HOLD_LF" 2>/dev/null
 run_install
-eqv "死んだ持ち主なら取り直して rc 0" "$RC" "0"
+eqv "持ち主が死ねば次の置き直しが取れて rc 0" "$RC" "0"
 has "結果は installed" "$OUT" "oe-vitals install: installed"
-t "取り直したロックを外した" [ ! -e "$ST/install.lock" ]
+t "ロックを持ったままにしない" /usr/bin/lockf -k -s -t 0 "$ST/install.lock" true
+# 置き直しの本体が動いているあいだは、本体を呼んだプロセスが落ちても、ほかの置き直しはロックを取れない（実装SO の3回目の指摘）。
+setup c14b
+seed_old_job
+echo "bootout_hold=$C/release" > "$SCRIPT"
+( run_install; printf '%s' "$RC" > "$C/a.rc" ) &
+APID=$!
+i=0; while [ ! -e "$C/release.in" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+t "本体が前の job を外すところで待っている" [ -e "$C/release.in" ]
+run_install
+eqv "本体が動いていれば rc 6" "$RC" "6"
+has "本体の pid を出す" "$OUT" "ほかの置き直し（pid "
+read -r WPID _ < "$ST/install.lock"
+CPID="$(ps -o ppid= -p "$WPID" | tr -d ' ')"
+has "本体を呼んだのは置き直しの関数" "$(ps -o command= -p "$CPID")" "oe_lj_install"
+kill -9 "$CPID" 2>/dev/null
+sleep 0.3
+t "本体を呼んだプロセスが落ちても本体は動いている" kill -0 "$WPID"
+run_install
+eqv "本体を呼んだプロセスが落ちても、ほかの置き直しは rc 6" "$RC" "6"
+: > "$C/release"
+i=0; while kill -0 "$WPID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+wait "$APID" 2>/dev/null
+if kill -0 "$WPID" 2>/dev/null; then ng "本体は終わる"; else ok "本体は終わる"; fi
+run_install
+eqv "本体が終われば次の置き直しが取れて rc 0" "$RC" "0"
+eqv "読み込まれているのは新しい job" "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$(loaded_file)")" "$FH/bin/oe"
 
 echo "=== [15] 積み残し: reinstall-pending.json を書いた時点で binding のプロセスが無い統括の lease を、lease_id・generation・binding の組で記録する ==="
 setup c15
@@ -360,7 +392,7 @@ has "ほかの置き直しが、ロックの前の確かめのあとに置いた
 eqv "rc 0" "$RC" "0"
 has "ロックを取ったあとに確かめ直して、何もしない" "$OUT" "oe-vitals install: unchanged — 中身が同じで読み込まれている（ロックを取ったあとに確かめ直した）"
 eqv "bootstrap はほかの置き直しの1回だけ" "$(grep -c '^bootstrap' "$LCLOG" | tr -d ' ')" "1"
-t "ロックを外した" [ ! -e "$ST/install.lock" ]
+t "ロックを持ったままにしない" /usr/bin/lockf -k -s -t 0 "$ST/install.lock" true
 
 echo "=== [21] 見張りの記録（latest.json）が古いだけでは置き直さない ==="
 setup c21
@@ -374,7 +406,187 @@ has "結果は unchanged" "$OUT" "oe-vitals install: unchanged"
 hasnt "bootout を呼ばない" "$(cat "$LCLOG")" "bootout"
 hasnt "bootstrap を呼ばない" "$(cat "$LCLOG")" "bootstrap"
 
-echo "=== [22] 本物の plist は試験の前後で変わらない ==="
+echo "=== [22] 試験の形の守り: 相対パスと symlink の OE_LAUNCHCTL（実装SO の指摘） ==="
+setup c22
+G="$C/g"; mkdir -p "$G/home" "$C/links"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" launchctl "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "相対パスなら止まる" "$?" "1"
+has "理由は絶対パスでない" "$R" "絶対パスでない"
+ln -s /bin/launchctl "$C/links/lc1"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/lc1" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "本物への symlink なら止まる" "$?" "1"
+has "理由は本物の launchctl" "$R" "本物の launchctl"
+ln -s lc1 "$C/links/lc2"; ln -s "$C/links/lc2" "$C/links/lc3"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/lc3" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "symlink を2段たどった先が本物でも止まる" "$?" "1"
+ln -s "$FAKE_LC" "$C/links/fake"
+oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/fake" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals" >/dev/null; eqv "偽物への symlink なら通る" "$?" "0"
+ln -s "$C/links/loop2" "$C/links/loop1"; ln -s "$C/links/loop1" "$C/links/loop2"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/absent" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "実体の無い絶対パスなら止まる（実装SO の2回目の指摘）" "$?" "1"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/links/loop1" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "たどれない symlink なら止まる" "$?" "1"
+# ディレクトリの symlink の後ろの `..` は、実行するときと同じく物理のパスでたどる。論理のパスでは偽物のコピーを指し、
+# 物理のパスでは本物を指す形（実装SO の3回目の指摘）。
+mkdir -p "$C/dd/x" "$C/dd/bin"; ln -s /usr/bin "$C/dd/x/binlnk"; cp "$FAKE_LC" "$C/dd/bin/launchctl"
+R="$(oe_lj_guard_test "$REAL_UID" "$G/home" "$RH" "$C/dd/x/binlnk/../../bin/launchctl" "$G/home/Library/LaunchAgents" "$G/home/.claude/state/oe-vitals")"; eqv "symlink の後ろの .. で本物を指せば止まる" "$?" "1"
+has "理由は本物の launchctl（..）" "$R" "本物の launchctl"
+# 置き直しから呼んでも止まる。相対パスは偽物を指すので、守りが壊れていても本物には届かない。
+OUT="$( cd "$PROJECT_DIR/tests/fixtures" && HOME="$FH" OE_EVENT_DIR="$FH/.claude/state" OE_LAUNCHCTL=./fake-launchctl.sh \
+        FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" \
+        bash -c '. "$1/lib/launchd-job.sh"; oe_lj_install' _ "$PROJECT_DIR" 2>&1 )"; RC=$?
+eqv "置き直しは rc 3" "$RC" "3"
+has "結果は refused" "$OUT" "oe-vitals install: refused"
+eqv "launchctl を呼んでいない" "$(cat "$LCLOG")" ""
+# 置き直しの本体も、自分の環境で守りを通し直す。相対パスは偽物を指すので、守りが無くても本物には届かない。
+# shellcheck disable=SC2016  # 子の bash が展開する
+OUT="$( cd "$PROJECT_DIR/tests/fixtures" && HOME="$FH" OE_EVENT_DIR="$FH/.claude/state" OE_LAUNCHCTL=./fake-launchctl.sh \
+        FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" \
+        bash -c '. "$1/lib/launchd-job.sh"; _oe_lj_install_locked "$2/r.plist" "$2/p.plist" "$2/p.bak" "$2/sha" "$2/st" "$2/st/install.lock"' _ "$PROJECT_DIR" "$C" 2>&1 )"; RC=$?
+eqv "本体も守りに当たれば rc 3" "$RC" "3"
+has "本体の環境で確かめたと出す" "$OUT" "置き直しの本体の環境で確かめた"
+eqv "本体も launchctl を呼んでいない" "$(cat "$LCLOG")" ""
+# 呼んだ側が OE_LAUNCHCTL を export していなくても、本体は守りが見た偽物を使う（実装SO の3回目の Claude のレーンの指摘）。
+# 渡し方が壊れていれば、本体の守り（本物の形・HOME が一時ディレクトリ）で止まるので、本物には届かない。
+setup c22b
+seed_old_job
+# shellcheck disable=SC2016  # 子の bash が展開する
+OUT="$( HOME="$FH" OE_EVENT_DIR="$FH/.claude/state" OE_LEASE_DIR="$C/lease" \
+        FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" FAKE_LAUNCHCTL_SCRIPT="$SCRIPT" \
+        bash -c 'lc="$OE_LAUNCHCTL"; unset OE_LAUNCHCTL; OE_LAUNCHCTL="$lc"; . "$1/lib/lease.sh"; . "$1/lib/launchd-job.sh"; oe_lj_install || exit $?' _ "$PROJECT_DIR" 2>&1 )"; RC=$?
+eqv "export していない OE_LAUNCHCTL でも rc 0" "$RC" "0"
+has "結果は installed（export なし）" "$OUT" "oe-vitals install: installed"
+has "偽物の launchctl が bootstrap を受けた" "$(cat "$LCLOG")" "bootstrap"
+
+echo "=== [23] 前の job を外したあとに launchctl print を読めなければ、手元の plist を前に戻して読み込ませ直す（実装SO の指摘） ==="
+setup c23
+seed_old_job
+OLD_CONTENT="$(cat "$PLIST")"
+echo "print_after_bootout_rc=5" > "$SCRIPT"
+run_install
+eqv "rc 1" "$RC" "1"
+has "外したかを確かめられないと出す" "$OUT" "外したかを launchctl print で確かめられない"
+eqv "手元の plist は前のもの" "$(cat "$PLIST")" "$OLD_CONTENT"
+eqv "読み込まれているのは前の job" "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$(loaded_file)")" "/old/engine/bin/oe-vitals"
+eqv "bootstrap は戻す1回だけ" "$(grep -c '^bootstrap' "$LCLOG")" "1"
+t "reinstall-pending.json を書かない" [ ! -e "$ST/reinstall-pending.json" ]
+# 戻す plist（.bak）が無ければ、新しい job を読み込ませて見張りを続ける。前の job が外れていれば読み込める（実装SO の3回目の指摘）。
+setup c23b
+seed_old_job
+render_for "$FH" > "$PLIST"
+echo "print_after_bootout_rc=5" > "$SCRIPT"
+run_install
+eqv ".bak が無ければ新しい job を読み込ませて rc 0" "$RC" "0"
+has "確かめられなかったが読み込ませたと出す" "$OUT" "戻す plist（.bak）が無いので新しい job を読み込ませた"
+eqv "読み込まれているのは新しい job（.bak なし）" "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$(loaded_file)")" "$FH/bin/oe"
+t "reinstall-pending.json を書く" [ -f "$ST/reinstall-pending.json" ]
+# 前の job が外れていなければ、新しい job は読み込めず、手元の plist を消さずに止まる。
+setup c23c
+seed_old_job
+render_for "$FH" > "$PLIST"
+printf 'bootout_rc=5\nprint_after_bootout_rc=5\n' > "$SCRIPT"
+run_install
+eqv "前の job が残っていれば rc 1" "$RC" "1"
+has "確かめられないまま plist を残したと出す" "$OUT" "手元の plist は新しいもののまま残した"
+t "手元の plist は残る" [ -f "$PLIST" ]
+eqv "読み込まれているのは前の job（.bak なし）" "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$(loaded_file)")" "/old/engine/bin/oe-vitals"
+t "reinstall-pending.json を残さない（.bak なし）" [ ! -e "$ST/reinstall-pending.json" ]
+
+echo "=== [24] reinstall-pending.json を書けなくても読み込ませ、前回の分を残さない（実装SO の指摘・設計SO で確かめていない点） ==="
+setup c24
+mkdir -p "$ST" "$C/jqwrap"
+echo '{"id":"20261201T000000-0001","written_at_epoch":1,"backlog":[]}' > "$ST/reinstall-pending.json"
+REAL_JQ="$(command -v jq)"
+cat > "$C/jqwrap/jq" <<'EOF'
+#!/bin/sh
+case "$*" in *'written_at_epoch:$at'*) exit 1 ;; esac
+exec __REAL_JQ__ "$@"
+EOF
+sed -i '' "s|__REAL_JQ__|$REAL_JQ|" "$C/jqwrap/jq"; chmod +x "$C/jqwrap/jq"
+SAVE_PATH="$PATH"; PATH="$C/jqwrap:$PATH"
+run_install
+PATH="$SAVE_PATH"
+eqv "rc 0" "$RC" "0"
+has "結果は installed" "$OUT" "oe-vitals install: installed"
+has "知らせが出ず、落ちている統括は個別に知らせると出す" "$OUT" "個別の death として知らせる"
+t "前回の reinstall-pending.json を残さない" [ ! -e "$ST/reinstall-pending.json" ]
+# 前回の reinstall-pending.json を消せなければ（ここではディレクトリがある）、いまの job に触れずに止まる。
+setup c24b
+seed_old_job
+OLD_CONTENT="$(cat "$PLIST")"
+mkdir -p "$ST/reinstall-pending.json"
+run_install
+eqv "前回の分を消せなければ rc 1" "$RC" "1"
+has "消せないと出す" "$OUT" "前回の reinstall-pending.json"
+has "いまの job に触れていないと出す" "$OUT" "いまの job に触れていない"
+hasnt "bootout も bootstrap も呼ばない" "$(grep -v '^print\|^watch' "$LCLOG")" "boot"
+eqv "手元の plist は前のもの" "$(cat "$PLIST")" "$OLD_CONTENT"
+
+echo "=== [25] 戻すときに .bak を plist に戻せなければ、読み込ませずに失敗と出す（実装SO の指摘） ==="
+setup c25
+seed_old_job
+mkdir -p "$ST"
+echo "OLDEST" > "${PLIST}.bak"; chmod 000 "${PLIST}.bak"
+render_for "$FH" > "$PLIST"
+echo "bootstrap_fail=2" > "$SCRIPT"
+run_install
+chmod 644 "${PLIST}.bak"
+eqv "rc 1" "$RC" "1"
+has ".bak を戻せなかったと出す" "$OUT" "plist に戻せなかった"
+hasnt "前に戻したとは出さない" "$OUT" "rolled-back"
+eqv "bootstrap は2回だけ（戻す bootstrap を呼ばない）" "$(grep -c '^bootstrap' "$LCLOG")" "2"
+
+echo "=== [26] ロックのファイルの場所にファイルでないもの（前の形の install.lock/ など）があれば、いまの job に触れずに止まる ==="
+setup c26
+mkdir -p "$ST/install.lock"
+run_install
+eqv "rc 1" "$RC" "1"
+has "ファイルでないものがあると出す" "$OUT" "ファイルでないものがある"
+hasnt "bootstrap を呼ばない" "$(cat "$LCLOG")" "bootstrap"
+t "plist を置かない" [ ! -e "$PLIST" ]
+
+echo "=== [27] 置き直しが書いた積み残しを、最初の走査がそのまま受け持つ（書く側と読む側を通す・実装SO の指摘） ==="
+setup c27
+( : ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
+( : ) & DEADPID2=$!; wait "$DEADPID2" 2>/dev/null
+ALIVE_ST="$(LC_ALL=C ps -o lstart= -p $$ | tr -s ' ' | sed -e 's/^ //' -e 's/ $//')"
+mklease 01AAAAAAAAAAAAAAAAAAAAAAAA "$C/ws1" "" 3 "$DEADPID" "Mon Dec  1 00:00:00 2026"
+mklease 01BBBBBBBBBBBBBBBBBBBBBBBB "$C/ws1" "pages" 1 "$$" "$ALIVE_ST"
+WEZLOG="$C/wez.log"; : > "$WEZLOG"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$1" = notify ] && printf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$WEZLOG" > "$FH/bin/wez"; chmod +x "$FH/bin/wez"
+run_install
+eqv "置き直しは rc 0" "$RC" "0"
+# env で渡す（この試験を回す端末では、前に置いた代入の XPC_SERVICE_NAME が子の bash に届かないことがあった。test_oe_vitals.sh の runall と同じ形）。
+scan() {
+  env HOME="$FH" PATH="$FH/bin:$PATH" OE_EVENT_DIR="$FH/.claude/state" OE_LEASE_DIR="$C/lease" OE_HEARTBEAT_DIR="$C/hb" \
+    OE_VITALS_NOW_EPOCH="$(( $(date +%s) + 5 ))" XPC_SERVICE_NAME=com.stlwolf.oe-vitals \
+    FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" bash "$PROJECT_DIR/bin/oe-vitals" --all --write-latest 2>&1
+}
+mkdir -p "$C/hb"
+SOUT="$(scan)"
+has "最初の走査は launchd から動いた走査として回る" "$SOUT" "launchd から"
+has "最初の走査が「置き直した」を知らせる" "$(cat "$WEZLOG")" "見張りを置き直した"
+has "落ちている統括は1人" "$(cat "$WEZLOG")" "開いたまま落ちている統括 1 人"
+hasnt "積み残しを個別の death として知らせない" "$(cat "$WEZLOG")" "process death"
+t "seen に積み残しの完全なキー（開始時刻の空白を詰めたもの）を書く" grep -qxF "death|01AAAAAAAAAAAAAAAAAAAAAAAA|3|${DEADPID}|Mon Dec 1 00:00:00 2026" "$ST/seen"
+t "reinstall-pending.json を消した" [ ! -e "$ST/reinstall-pending.json" ]
+# 同じ lease を後継が引き継ぎ（generation 4）、後継も落ちたら、個別に知らせる。
+mklease 01AAAAAAAAAAAAAAAAAAAAAAAA "$C/ws1" "" 4 "$DEADPID2" "Tue Dec  2 00:00:00 2026"
+: > "$WEZLOG"
+SOUT="$(scan)"
+hasnt "後継の回は「置き直した」を知らせない" "$SOUT" "置き直しの知らせ"
+has "後継の death は個別に知らせる" "$(cat "$WEZLOG")" "process death"
+t "後継の death のキーを seen に書く" grep -qxF "death|01AAAAAAAAAAAAAAAAAAAAAAAA|4|${DEADPID2}|Tue Dec 2 00:00:00 2026" "$ST/seen"
+
+echo "=== [27b] 呼んだ側が errexit を export していても、置き直しの本体は結果の行を出して終わる（実装SO の3回目の指摘） ==="
+# 呼ぶ側は bin/oe-vitals と同じく `oe_lj_install || ...` で呼ぶ（その形なら呼んだ側の関数の中では errexit が効かない）。
+# 子の bash は、export された SHELLOPTS から errexit を受け取って始まる。
+setup c27b
+seed_old_job
+# shellcheck disable=SC2016  # 子の bash が展開する
+OUT="$( env SHELLOPTS=braceexpand:errexit:hashall:interactive-comments HOME="$FH" OE_EVENT_DIR="$FH/.claude/state" OE_LEASE_DIR="$C/lease" \
+        FAKE_LAUNCHCTL_LOG="$LCLOG" FAKE_LAUNCHCTL_STATE="$C/lc" FAKE_LAUNCHCTL_SCRIPT="$SCRIPT" \
+        bash -c '. "$1/lib/lease.sh"; . "$1/lib/launchd-job.sh"; oe_lj_install || exit $?' _ "$PROJECT_DIR" 2>&1 )"; RC=$?
+eqv "errexit を export していても rc 0" "$RC" "0"
+has "結果は installed（errexit）" "$OUT" "oe-vitals install: installed"
+
+echo "=== [28] 本物の plist は試験の前後で変わらない ==="
 eqv "本物の plist の要約値" "$(real_sum)" "$REAL_SUM_BEFORE"
 
 echo ""

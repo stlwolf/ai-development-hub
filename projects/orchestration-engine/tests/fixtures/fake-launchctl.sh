@@ -19,9 +19,14 @@
 #       print_garbage=1         print が 0 を返し、program と arguments の無い出力を出す（読めない出力の場合）。
 #       bootout_rc=<n>          bootout を、外さずに終了コード <n> で失敗させる。
 #       bootstrap_fail=<n>      最初の <n> 回の bootstrap を、読み込まずに終了コード 5 で失敗させる。
+#       print_after_bootout_rc=<n>
+#                               bootout を呼んだあと（外せたかどうかによらず）、bootstrap の前の print の終了コードを <n> にする
+#                               （外したかを確かめられない場合）。
 #       print_after_bootstrap_rc=<n>
 #                               bootstrap が成功したあとの print の終了コードを <n> にする（確かめだけが失敗する場合）。
 #       last_exit=<n>           print の last exit code に出す値（既定 0）。
+#       bootout_hold=<path>     bootout の始めに <path>.in を作り、<path> ができるまで（30秒まで）待つ（置き直しの本体の途中で
+#                               ほかの置き直しを動かす場合）。
 set -u
 
 log="${FAKE_LAUNCHCTL_LOG:-}"
@@ -50,6 +55,8 @@ case "${1:-}" in
     rc="$(opt print_rc)"
     if [ -f "$state/bootstrapped" ]; then
       r2="$(opt print_after_bootstrap_rc)"; [ -z "$r2" ] || rc="$r2"
+    elif [ -f "$state/bootedout" ]; then
+      r3="$(opt print_after_bootout_rc)"; [ -z "$r3" ] || rc="$r3"
     fi
     if [ -n "$rc" ]; then exit "$rc"; fi
     f="$state/loaded.${lab}.plist"
@@ -70,6 +77,12 @@ case "${1:-}" in
     exit 0 ;;
   bootout)
     lab="$(label_of_target "${2:-}")"
+    h="$(opt bootout_hold)"
+    if [ -n "$h" ]; then
+      : > "${h}.in"; i=0
+      while [ ! -e "$h" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    fi
+    : > "$state/bootedout"
     rc="$(opt bootout_rc)"; [ -z "$rc" ] || exit "$rc"
     f="$state/loaded.${lab}.plist"
     [ -f "$f" ] || exit 113

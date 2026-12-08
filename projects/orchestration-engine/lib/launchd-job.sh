@@ -26,9 +26,9 @@
 # 見張りの記録の置き場（${OE_EVENT_DIR}/oe-vitals/）に置く、この lib が書くファイル:
 #   reinstall-pending.json   置き直したことをまだ owner へ知らせていない、という記録。前の job を外したあと、読み込ませる前に
 #                            書く。中身は識別子（id）・書いた時刻・積み残しの binding の一覧で、launchd から動いた
-#                            `--write-latest` の走査が受け持って知らせ、知らせが届いたら消す（DJ-5）。
+#                            `--write-latest` の走査が受け持って知らせ、知らせが届いて seen に書けたら消す（DJ-5）。
 #   installed-plist.sha256   読み込ませて確かめた plist の中身の要約値（sha256）。次の置き直しが差を見つけるのに使う。
-#   install.lock/            置き直しを1つに絞るロック（持ち主の pid と取った時刻を中に書く）。
+#   install.lock             置き直しを1つに絞る lockf(1) のロックのファイル（消さない）。中に、取った子の pid と取った時刻を書く。
 #
 # 差し替えの口（試験用）: OE_LAUNCHCTL（既定 /bin/launchctl）・OE_VITALS_PLIST_TEMPLATE（既定は engine の launchd/ のひな形）・
 #   OE_LJ_RETRY_SLEEP（bootstrap をやり直す前に待つ秒・既定 1）
@@ -54,9 +54,26 @@ _oe_lj_phys() {
     p="${p%/*}"
     [ -n "$p" ] || { p="/"; break; }
   done
-  p="$(cd "$p" 2>/dev/null && pwd -P)" || return 1
+  p="$(cd -P "$p" 2>/dev/null && pwd -P)" || return 1
   [ "$p" = "/" ] && p=""
   printf '%s%s' "$p" "$rest"
+}
+
+# ファイルの symlink を最後までたどり、物理のパスを出す。絶対パスだけを受け付け、たどれなければ 1（実装SO の指摘）。
+_oe_lj_resolve_file() {
+  local p="$1" n=0 t d
+  case "$p" in /*) ;; *) return 1 ;; esac
+  while [ -L "$p" ]; do
+    n=$((n + 1)); [ "$n" -le 40 ] || return 1
+    t="$(readlink "$p" 2>/dev/null)" || return 1
+    # 相対の行き先は、リンクの親を物理のパスに直してからつなぐ（親に symlink があって行き先に .. があるときにずれない）。
+    case "$t" in /*) p="$t" ;; *) d="$(_oe_lj_phys "${p%/*}")" || return 1; p="${d}/${t}" ;; esac
+  done
+  d="$(_oe_lj_phys "${p%/*}")" || return 1
+  p="${d}/${p##*/}"
+  # 実体の無いパスはたどれないものとして扱う（実装SO の2回目の指摘）。
+  [ -f "$p" ] || return 1
+  printf '%s' "$p"
 }
 
 # <child> が <parent> の下（同じを含む）にあれば 0。どちらも物理のパスで渡す。
@@ -104,13 +121,17 @@ oe_lj_guard_real() {
 }
 
 oe_lj_guard_test() {
-  local uid="$1" home="$2" realhome="$3" lc="$4" agents="$5" state="$6" ph pr
+  local uid="$1" home="$2" realhome="$3" lc="$4" agents="$5" state="$6" ph pr lcr real
   [ "$uid" != "0" ] || { echo "root で動いているので置き直さない"; return 1; }
   case "$home" in /|//|'') echo "HOME が使えない値なので置き直さない"; return 1 ;; /*) ;; *) echo "HOME が使えない値なので置き直さない"; return 1 ;; esac
   ph="$(_oe_lj_phys "$home")" || { echo "HOME の物理のパスを決められない"; return 1; }
   pr="$(_oe_lj_phys "$realhome")" || { echo "本当の家のディレクトリを決められない"; return 1; }
   [ -n "$pr" ] && [ "$ph" != "$pr" ] || { echo "OE_LAUNCHCTL が渡されているが HOME が本当の家のディレクトリなので置き直さない"; return 1; }
-  [ "$(_oe_lj_phys "$lc")" != "$(_oe_lj_phys /bin/launchctl)" ] || { echo "OE_LAUNCHCTL が本物の launchctl を指しているので置き直さない"; return 1; }
+  # 相対パスや symlink で本物の launchctl を渡されても止まるように、絶対パスだけを受け付け、実体までたどって比べる。
+  case "$lc" in /*) ;; *) echo "OE_LAUNCHCTL が絶対パスでない（${lc}）ので置き直さない"; return 1 ;; esac
+  lcr="$(_oe_lj_resolve_file "$lc")" || { echo "OE_LAUNCHCTL（${lc}）の実体を決められないので置き直さない"; return 1; }
+  real="$(_oe_lj_resolve_file /bin/launchctl)" || real="/bin/launchctl"
+  [ "$lcr" != "$real" ] || { echo "OE_LAUNCHCTL が本物の launchctl を指しているので置き直さない"; return 1; }
   _oe_lj_under "$(_oe_lj_phys "$agents")" "$ph" || { echo "plist の置き場（${agents}）が HOME の下に無いので置き直さない"; return 1; }
   _oe_lj_under "$(_oe_lj_phys "$state")" "$ph" || { echo "見張りの記録の置き場（${state}）が HOME の下に無いので置き直さない"; return 1; }
   return 0
@@ -212,45 +233,26 @@ _oe_lj_precheck() { # <rendered> — 駄目なら理由を1行出して 1
   return 0
 }
 
-# --- ロック（mkdir・持ち主の pid と取った時刻を中に書く） ---
-_oe_lj_pid_absent() { # <pid> — 「そのプロセスは無い」と確かめられたときだけ 0
-  local out
-  case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
-  if out="$(LC_ALL=C kill -0 "$1" 2>&1)"; then return 1; fi
-  case "$out" in *"No such process"*|*"no such process"*) return 0 ;; esac
-  return 1
-}
+# --- ロック（lockf・#726 の実装SO の2回目の指摘で mkdir のロックから置き換えた） ---
+# 置き直しの本体（_oe_lj_install_locked）は子の bash で動かし、その bash 自身がロックのファイルを fd 9 で開いて、macOS の
+# lockf(1) の fd の形（`lockf -s -t 0 9`）でロック（flock(2)）を取る。ロックは、その fd を持つプロセスがすべて終われば
+# OS が外すので、持ち主が死んだロックは残らず、古いロックを引き取る処理も要らない。lockf にコマンドを渡す形にすると、
+# lockf の側だけが落ちたときに、本体が動いたままロックが外れる（実装SO の3回目の指摘・手元で確かめた）。
+# mkdir のロックに pid を書く形では、古いロックの引き取りを2人が同時に行うと両方がロックを持ちうる（実装SO の2回目の指摘）。
+# 取れなければ待たない（-t 0。lockf の終了コードは 75）。ロックのファイルは消さない（-k。消すと、消したあとに開いた人と
+# 消す前に開いた人が別々のファイルでロックを取りうる・lockf(1) の -k の説明）。ロックのファイルには、取った子の pid と
+# 取った時刻を書く。これは飛ばしたときに理由を出すためだけで、ロックそのものではない。
+OE_LJ_LOCKF_BIN="/usr/bin/lockf"
 
-_oe_lj_lock() { # <lockdir> — 0 取れた / 4 取れない（_OE_LJ_LOCK_NOTE に理由）
-  local lock="$1" owner at now age
-  _OE_LJ_LOCK_NOTE=""
-  if mkdir "$lock" 2>/dev/null; then
-    printf '%s' "$$" > "${lock}/pid"; date +%s > "${lock}/acquired_at"; return 0
-  fi
-  owner="$(cat "${lock}/pid" 2>/dev/null)" || owner=""
-  at="$(cat "${lock}/acquired_at" 2>/dev/null)" || at=""
-  now="$(date +%s)"; age=""
-  case "$at" in ''|*[!0-9]*) ;; *) age=$((now - at)) ;; esac
-  if [ -n "$owner" ] && ! _oe_lj_pid_absent "$owner"; then
-    _OE_LJ_LOCK_NOTE="ほかの置き直し（pid ${owner}）が動いている"
-    if [ -n "$age" ] && [ "$age" -gt 120 ]; then _OE_LJ_LOCK_NOTE="${_OE_LJ_LOCK_NOTE}。取ってから ${age} 秒が過ぎている"; fi
-    return 4
-  fi
-  if [ -z "$owner" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
-    _OE_LJ_LOCK_NOTE="ほかの置き直しがロックを取ったところ（持ち主の pid がまだ書かれていない）"; return 4
-  fi
-  # 持ち主がいない。引き取りのロックを持つ1人だけが確かめ直して取り直す（lib/lease.sh と同じ形）。
-  mkdir "${lock}.reclaim" 2>/dev/null || { _OE_LJ_LOCK_NOTE="ほかの置き直しが古いロックを引き取っている"; return 4; }
-  owner="$(cat "${lock}/pid" 2>/dev/null)" || owner=""
-  if [ -z "$owner" ] || _oe_lj_pid_absent "$owner"; then rm -rf "$lock" 2>/dev/null; fi
-  if mkdir "$lock" 2>/dev/null; then
-    printf '%s' "$$" > "${lock}/pid"; date +%s > "${lock}/acquired_at"
-    rmdir "${lock}.reclaim" 2>/dev/null; return 0
-  fi
-  rmdir "${lock}.reclaim" 2>/dev/null
-  _OE_LJ_LOCK_NOTE="古いロックを取り直せなかった"; return 4
+_oe_lj_lock_holder_note() { # <lockfile> — 「ほかの置き直し（pid N）が動いている[。取ってから X 秒が過ぎている]」を出す
+  local pid="" at="" now age
+  read -r pid at < "$1" 2>/dev/null || true
+  case "$pid" in ''|*[!0-9]*) printf 'ほかの置き直しが動いている'; return 0 ;; esac
+  printf 'ほかの置き直し（pid %s）が動いている' "$pid"
+  case "$at" in ''|*[!0-9]*) return 0 ;; esac
+  now="$(date +%s)"; age=$((now - at))
+  [ "$age" -le 120 ] || printf '。取ってから %s 秒が過ぎている' "$age"
 }
-_oe_lj_unlock() { rm -f "${1}/pid" "${1}/acquired_at" 2>/dev/null; rmdir "$1" 2>/dev/null || true; }
 
 # --- 積み残しの binding（reinstall-pending.json を書いた時点で binding のプロセスが無いもの） ---
 _oe_lj_backlog_json() {
@@ -272,6 +274,8 @@ _oe_lj_write_pending() { # <state_dir> — reinstall-pending.json を書く。�
   id="$(date +%Y%m%dT%H%M%S)-$(printf '%04x' "$((RANDOM % 65536))")"
   bl="$(_oe_lj_backlog_json)" || return 1
   mkdir -p "$st" 2>/dev/null || return 1
+  # 置き場にファイルでないもの（ディレクトリなど）があれば、mv がその中へ入れて成功に見えるので書かない（実装SO の指摘）。
+  if [ -e "${st}/reinstall-pending.json" ] && [ ! -f "${st}/reinstall-pending.json" ]; then return 1; fi
   tmp="$(mktemp "${st}/.reinstall-pending.XXXXXX" 2>/dev/null)" || return 1
   if jq -cn --arg id "$id" --argjson at "$(date +%s)" --argjson bl "$bl" '{id:$id, written_at_epoch:$at, backlog:$bl}' > "$tmp" 2>/dev/null \
      && mv -f "$tmp" "${st}/reinstall-pending.json" 2>/dev/null; then
@@ -283,13 +287,14 @@ _oe_lj_write_pending() { # <state_dir> — reinstall-pending.json を書く。�
 _oe_lj_out() { printf 'oe-vitals install: %s — %s\n' "$1" "$2"; }
 
 # --- 置き直す ---
+# 守り・先の確かめ・何もしないかの判定（読むだけ）をこの shell で行い、置き直しの本体はロックの中の子の bash で行う。
 oe_lj_install() {
-  local reason st plist bak shaf lock tmpd rendered uid lc rc loaded=0 bak_made=0 note="" id="" tries t2=""
+  local reason st plist bak shaf lockfile tmpd rendered rc with_lease=0
   reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}。plist も launchctl も触っていない"; return 3; }
   command -v jq >/dev/null 2>&1 || { _oe_lj_out "precheck-failed" "jq が無い"; return 4; }
+  [ -x "$OE_LJ_LOCKF_BIN" ] || { _oe_lj_out "precheck-failed" "${OE_LJ_LOCKF_BIN} が無い（置き直しを1つに絞るロックに使う）"; return 4; }
   st="$(_oe_lj_state_dir)"; plist="${HOME}/Library/LaunchAgents/${OE_LJ_LABEL}.plist"; bak="${plist}.bak"
-  shaf="${st}/installed-plist.sha256"; lock="${st}/install.lock"
-  uid="$(id -u)"; lc="$(_oe_lj_launchctl)"
+  shaf="${st}/installed-plist.sha256"; lockfile="${st}/install.lock"
   tmpd="$(mktemp -d 2>/dev/null)" || { _oe_lj_out "precheck-failed" "一時ディレクトリを作れない"; return 4; }
   rendered="${tmpd}/${OE_LJ_LABEL}.plist"
   if ! _oe_lj_render "$rendered"; then rm -rf "$tmpd"; _oe_lj_out "precheck-failed" "ひな形から plist を作れない（$(_oe_lj_template)）"; return 4; fi
@@ -302,56 +307,123 @@ oe_lj_install() {
   esac
 
   mkdir -p "$st" 2>/dev/null || { rm -rf "$tmpd"; _oe_lj_out "failed" "見張りの記録の置き場（${st}）を作れない。いまの job に触れていない"; return 1; }
-  if ! _oe_lj_lock "$lock"; then rm -rf "$tmpd"; _oe_lj_out "busy" "${_OE_LJ_LOCK_NOTE}。待たずに飛ばした（次の交代で置き直す）"; return 6; fi
-  # ロックを待つあいだに別の置き直しが済んでいれば、ここで何もしないと分かる（ロックの前の結果で動かない）。
+  if [ -e "$lockfile" ] && [ ! -f "$lockfile" ]; then
+    rm -rf "$tmpd"; _oe_lj_out "failed" "ロックのファイルの場所（${lockfile}）にファイルでないものがある。いまの job に触れていない"; return 1
+  fi
+  # 子の bash も、積み残しを決めるために lease の lib を読む（呼んだ側が読んでいるときだけ。読んでいなければ積み残しは空）。
+  declare -F oe_lease_open_supervisors >/dev/null 2>&1 && with_lease=1
+  # 子へは、守りで確かめた値を環境に明示して渡す。export していないシェル変数のままだと子に届かず、守りが見た HOME や
+  # OE_LAUNCHCTL と、子が使う値が食い違う（実装SO の3回目の Claude のレーンの指摘から）。
+  rc=0
+  # shellcheck disable=SC2016  # 子の bash が展開する
+  env "HOME=${HOME}" "OE_LEASE_DIR=${OE_LEASE_DIR:-}" ${OE_LAUNCHCTL+"OE_LAUNCHCTL=${OE_LAUNCHCTL}"} \
+      ${OE_LJ_RETRY_SLEEP+"OE_LJ_RETRY_SLEEP=${OE_LJ_RETRY_SLEEP}"} "${BASH:-/bin/bash}" -c '
+    # 呼んだ側が export した SHELLOPTS（errexit など）を外す。本体は終了コードを変数で受けて分岐する（実装SO の3回目の指摘）。
+    set +e +u; set +o pipefail 2>/dev/null
+    lf="$1"; lk="$2"; d="$3"; wl="$4"; shift 4
+    exec 9>>"$lf" || exit 73
+    "$lk" -s -t 0 9 || exit $?
+    if [ "$wl" = 1 ]; then
+      . "$d/lease.sh" || { printf "oe-vitals install: failed — lease の lib（%s）を読み込めない。いまの job に触れていない\n" "$d/lease.sh"; exit 1; }
+    fi
+    . "$d/launchd-job.sh" || { printf "oe-vitals install: failed — 置き直しの lib（%s）を読み込めない。いまの job に触れていない\n" "$d/launchd-job.sh"; exit 1; }
+    _oe_lj_install_locked "$@"' _ "$lockfile" "$OE_LJ_LOCKF_BIN" "$_OE_LJ_LIB_DIR" "$with_lease" "$rendered" "$plist" "$bak" "$shaf" "$st" "$lockfile" || rc=$?
+  rm -rf "$tmpd"
+  case "$rc" in
+    0|1|3|5) return "$rc" ;;
+    75) _oe_lj_out "busy" "$(_oe_lj_lock_holder_note "$lockfile")。待たずに飛ばした（次の交代で置き直す）"; return 6 ;;
+  esac
+  _oe_lj_out "failed" "置き直しのロックを取れないか、本体が途中で終わった（rc=${rc}）。手元の plist と launchctl print で状態を確かめる"
+  return 1
+}
+
+# 置き直しの本体。oe_lj_install が lockf のロックの中で、子の bash として呼ぶ。
+# <rendered> <plist> <bak> <sha_file> <state_dir> <lockfile>。rc: 0 置き直した・何もしない / 1 失敗 / 5 確かめられない
+_oe_lj_install_locked() {
+  local rendered="$1" plist="$2" bak="$3" shaf="$4" st="$5" lockfile="$6" uid lc rc raw loaded=0 bak_made=0 note="" id="" tries t2="" reason
+  # 子の bash の環境で守りを通し直す。呼んだ側で通った守りと子の環境が食い違っても（export していない OE_LAUNCHCTL など）、
+  # 本物の launchd に届かないようにする（実装SO の3回目の指摘から）。
+  reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}（置き直しの本体の環境で確かめた）。plist も launchctl も触っていない"; return 3; }
+  uid="$(id -u)"; lc="$(_oe_lj_launchctl)"
+  printf '%s %s\n' "$$" "$(date +%s)" > "$lockfile" 2>/dev/null || true
+  # ロックを取る前の確かめのあとに別の置き直しが済んでいれば、ここで何もしないと分かる（ロックの前の結果で動かない）。
   _oe_lj_settled "$rendered" "$plist" "$shaf"; rc=$?
   case "$rc" in
-    0) _oe_lj_unlock "$lock"; rm -rf "$tmpd"; _oe_lj_out "unchanged" "中身が同じで読み込まれている（ロックを取ったあとに確かめ直した）。何もしていない"; return 0 ;;
-    5) _oe_lj_unlock "$lock"; rm -rf "$tmpd"; _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。置き直していない"; return 5 ;;
+    0) _oe_lj_out "unchanged" "中身が同じで読み込まれている（ロックを取ったあとに確かめ直した）。何もしていない"; return 0 ;;
+    5) _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。置き直していない"; return 5 ;;
   esac
   [ "$_OE_LJ_PRINT_RC" -eq 0 ] && loaded=1
 
+  # 前回の置き直しの reinstall-pending.json は、いまの job に触れる前に消す。消せなければ置き直さない。消せないまま置き直すと、
+  # 新しい job の最初の走査が前回の識別子と前回の積み残しで「置き直した」と知らせうる（実装SO の1回目と2回目の指摘）。
+  rm -f "${st}/reinstall-pending.json" 2>/dev/null
+  if [ -e "${st}/reinstall-pending.json" ] || [ -L "${st}/reinstall-pending.json" ]; then
+    _oe_lj_out "failed" "前回の reinstall-pending.json（${st}/reinstall-pending.json）を消せない。いまの job に触れていない"; return 1
+  fi
+
   # 手元の plist が違うときだけ .bak に写す。同じとき（前回の置き直しが途中で止まった）は残っている .bak を上書きしない。
   if [ -f "$plist" ] && [ "$(_oe_lj_sha "$plist")" != "$(_oe_lj_sha "$rendered")" ]; then
-    cp -p "$plist" "$bak" 2>/dev/null || { _oe_lj_unlock "$lock"; rm -rf "$tmpd"; _oe_lj_out "failed" ".bak を作れない。いまの job に触れていない"; return 1; }
+    cp -p "$plist" "$bak" 2>/dev/null || { _oe_lj_out "failed" ".bak を作れない。いまの job に触れていない"; return 1; }
     bak_made=1
   fi
-    if ! { t2="$(mktemp "${HOME}/Library/LaunchAgents/.${OE_LJ_LABEL}.XXXXXX" 2>/dev/null)" \
-         && cp "$rendered" "$t2" && chmod 644 "$t2" && mv -f "$t2" "$plist"; }; then
-    rm -f "${t2:-}" 2>/dev/null; _oe_lj_unlock "$lock"; rm -rf "$tmpd"; _oe_lj_out "failed" "plist を置けない。いまの job に触れていない"; return 1
+  if ! { t2="$(mktemp "${plist%/*}/.${OE_LJ_LABEL}.XXXXXX" 2>/dev/null)" \
+       && cp "$rendered" "$t2" && chmod 644 "$t2" && mv -f "$t2" "$plist"; }; then
+    rm -f "${t2:-}" 2>/dev/null; _oe_lj_out "failed" "plist を置けない。いまの job に触れていない"; return 1
   fi
-  rm -rf "$tmpd"
 
   if [ "$loaded" -eq 1 ]; then
     "$lc" bootout "gui/${uid}/${OE_LJ_LABEL}" >/dev/null 2>&1
-    _oe_lj_read_loaded; rc=$?
-    if [ "$rc" -ne 113 ]; then
+    # 外れたかは launchctl print の終了コードそのもので見る（出力を読めるかは問わない・実装SO の2回目の指摘）。
+    _oe_lj_read_loaded; raw="$_OE_LJ_PRINT_RC"
+    if [ "$raw" -ne 0 ] && [ "$raw" -ne 113 ]; then sleep "${OE_LJ_RETRY_SLEEP:-1}"; _oe_lj_read_loaded; raw="$_OE_LJ_PRINT_RC"; fi
+    if [ "$raw" -eq 0 ]; then
       # 前の job を外せなかった。読み込まれているのは前の job のままなので、手元の plist も前に戻す。
       [ "$bak_made" -eq 1 ] && cp -p "$bak" "$plist" 2>/dev/null
-      _oe_lj_unlock "$lock"
-      _oe_lj_out "failed" "前の job を外せなかった（launchctl print rc=${_OE_LJ_PRINT_RC}）。前の job のまま"; return 1
+      _oe_lj_out "failed" "前の job を外せなかった（launchctl print rc=0）。前の job のまま"; return 1
+    elif [ "$raw" -ne 113 ]; then
+      # 外したかを確かめられない。外れていれば見張りが止まるので、前の plist（.bak）を戻せたときだけ、それを読み込ませ直す
+      # （前の job がまだ読み込まれていれば、bootstrap が失敗するだけである）。戻せないときは新しい plist を読み込ませない。
+      # 読み込ませると、reinstall-pending.json の無い新しい job が動き、結果は「置き直していない」になる（実装SO の2回目の指摘）。
+      if [ -f "$bak" ] && cp -p "$bak" "$plist" 2>/dev/null; then
+        t2=0; "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1 || t2=$?
+        _oe_lj_out "failed" "前の job を外したかを launchctl print で確かめられない（rc=${raw}）。.bak の plist を戻して読み込ませ直した（bootstrap rc=${t2}）。置き直していない"; return 1
+      fi
+      # 戻す plist（.bak）が無いか戻せなければ、新しい job を読み込ませて見張りを続ける。前の job がまだ読み込まれていれば
+      # bootstrap が失敗し、下の戻す処理が、読み込まれている job があるうちは手元の plist を消さずに止まる（実装SO の3回目の指摘）。
+      note="。前の job を外したかを launchctl print で確かめられなかった（rc=${raw}）が、戻す plist（.bak）が無いので新しい job を読み込ませた"
     fi
   fi
 
   # 前の job を外したあと、読み込ませる前に reinstall-pending.json を書く。書けなくても止まらない（見張りを途切れさせない）。
-  if id="$(_oe_lj_write_pending "$st")"; then :; else id=""; note="。reinstall-pending.json を書けなかったので「置き直した」の知らせは出ない"; fi
+  if id="$(_oe_lj_write_pending "$st")"; then :
+  else
+    id=""; note="。reinstall-pending.json を書けなかったので「置き直した」の知らせは出ず、開いたまま落ちている統括は最初の走査が個別の death として知らせる"
+  fi
 
   tries=0
   until "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1; do
     tries=$((tries + 1))
     if [ "$tries" -ge 2 ]; then
       rm -f "${st}/reinstall-pending.json" 2>/dev/null
+      [ ! -e "${st}/reinstall-pending.json" ] || note="${note}。reinstall-pending.json を消せなかった"
       if [ -f "$bak" ]; then
-        cp -p "$bak" "$plist" 2>/dev/null
-        if "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1; then
-          _oe_lj_unlock "$lock"
-          _oe_lj_out "rolled-back" "新しい job を読み込ませられなかったので前の plist に戻して読み込ませた"; return 1
+        # .bak を戻せたと確かめてから読み込ませる。戻せないまま読み込ませると、新しい plist を「前に戻した」と出しうる（実装SO の指摘）。
+        if ! cp -p "$bak" "$plist" 2>/dev/null; then
+          _oe_lj_out "failed" "見張りの job が読み込まれていない。新しい job を読み込ませられず、.bak（${bak}）を plist に戻せなかった。手元の plist は新しいもののまま${note}"; return 1
         fi
-        _oe_lj_unlock "$lock"
+        if "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1; then
+          _oe_lj_out "rolled-back" "新しい job を読み込ませられなかったので前の plist に戻して読み込ませた${note}"; return 1
+        fi
         _oe_lj_out "failed" "見張りの job が読み込まれていない。新しい job も前の plist も読み込ませられなかった（.bak を残した: ${bak}）"; return 1
       fi
+      # 戻す plist が無い。読み込まれている job があれば（外せていなかった前の job）、手元の plist を消さない。
+      _oe_lj_read_loaded; raw="$_OE_LJ_PRINT_RC"
+      if [ "$raw" -eq 0 ]; then
+        _oe_lj_out "failed" "新しい job を読み込ませられなかった。前の job が読み込まれたまま（戻す plist は無く、手元の plist は新しいもの）${note}"; return 1
+      elif [ "$raw" -ne 113 ]; then
+        _oe_lj_out "failed" "新しい job を読み込ませられず、job が読み込まれているかを launchctl print で確かめられない（rc=${raw}）。手元の plist は新しいもののまま残した${note}"; return 1
+      fi
       rm -f "$plist" 2>/dev/null
-      _oe_lj_unlock "$lock"
       _oe_lj_out "failed" "見張りの job が無い。新しい job を読み込ませられず、戻す前の plist も無い"; return 1
     fi
     sleep "${OE_LJ_RETRY_SLEEP:-1}"
@@ -360,11 +432,9 @@ oe_lj_install() {
   # bootstrap が成功した時点で job は読み込まれ、RunAtLoad の走査が知らせうるので、ここから先は戻さない。
   if _oe_lj_settled_loaded_only "$plist"; then
     _oe_lj_sha "$plist" > "$shaf" 2>/dev/null || note="${note}。installed-plist.sha256 を書けなかった"
-    _oe_lj_unlock "$lock"
     _oe_lj_out "installed" "置き直して読み込ませた（識別子 ${id:-なし}${note}）。読み込んだことは job が動いたことではない（最初の走査が latest.json に識別子を書いたことで確かめる）"
     return 0
   fi
-  _oe_lj_unlock "$lock"
   _oe_lj_out "unconfirmed" "bootstrap は成功したが、launchctl print で読み込みを確かめられない（rc=${_OE_LJ_PRINT_RC}）。戻していない${note}"
   return 5
 }
