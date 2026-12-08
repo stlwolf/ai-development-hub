@@ -905,7 +905,7 @@ oe-vitals -h | --help
   - `reinstall-pending.json` … 置き直し（`--install`）が書き、launchd から動いた `--write-latest` の走査のうち、走査を始めた時刻より前に書かれたものだけを受け持って「見張りを置き直した」を知らせ、届いたら消す。
 - **見張りの job の置き方（#726）**: 人が手で置かない。`oe vitals --install` と、`oe handoff take` が成功で終わるすべての出口（席の宣言が既に自分を指して早く終わる出口を含む）が、`lib/launchd-job.sh` で `~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist` をひな形 `../launchd/com.stlwolf.oe-vitals.plist.template` から置き直し、launchd に読み直させる。job は `~/bin/oe vitals --all --write-latest` を15分ごとと読み込んだときに打ち、ログは `~/.claude/state/oe-vitals/cron.log` に出す。
   - 手元の plist・読み込ませた plist の要約値（`installed-plist.sha256`）・`launchctl print` の中身がひな形と同じなら何もしない（`unchanged`）。違えば、手元の plist を `.bak` に写してから置き換え、前の job を `launchctl bootout` で外して `launchctl bootstrap` で読み込ませる。`bootstrap` が失敗すれば `.bak` に戻す。
-  - 置き直す前に、job と同じ環境で `~/bin/oe vitals --probe` が新しい作りを返すことを確かめる。sync をまだ打っていない（`~/bin/oe` が古い作りを指す）環境では、いまの job に触れずに `precheck-failed` で止まる。
+  - 置き直す前に、job と同じ環境で `~/bin/oe vitals --probe` が新しい作りを返すことを確かめる。`~/bin/oe` が古い作りを指す環境（本体のチェックアウトがまだ古い・sync していない）では、いまの job に触れずに `precheck-failed` で止まる。
   - 本物の launchd を守るため、root で動いているとき・`HOME` が本当の家でないとき・動いている engine が `~/bin/oe` の指す engine でないとき・`OE_EVENT_DIR` が既定の置き場でないときは、plist も書かず `launchctl` も呼ばずに `refused` で止まる。worktree から打っても置かない。
   - `take` は置き直しの結果を「済んだこと」か「済んでいないこと」に入れる。置き直しに失敗しても席を取ったことと終了コードは変えないので、直したら `oe vitals --install` を打ち直す。`oe register root` は置き直さず、job の状態・鮮度・自分の lease が見張りの対象かを標準エラーに出すだけである。
   - 読み込んだことは、job が動いたことを意味しない。job が動いたことは、最初の走査が `latest.json` に置き直しの識別子を書いたことと、`oe selfcheck` の `vitals-freshness` が `ok` になったことで確かめる。
