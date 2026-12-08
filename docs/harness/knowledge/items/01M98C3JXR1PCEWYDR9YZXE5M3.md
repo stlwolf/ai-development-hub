@@ -8,7 +8,11 @@ prediction: "見直しを載せた別の資料だけを開いて直すと、引�
 source:
   ref: "docs/harness/episodes/2026-12-07-episode-725-autonomous-loop-memo-source-fixes.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-08
+    ref: "#736"
+    state: followed
+    note: "直す前に、元の論文・続編・Terminal Agents Suffice の abs のページの版の一覧と Zenodo の版の一覧を開き、新しい版が無いことを確かめた。直した文には第 2 版へのリンクと、どの版で何が変わったかを書いた"
 exclusions:
   - "版を持たない資料（版の履歴が無いブログの記事など）"
   - "古い版の値を残すこと自体が目的の記録（当時の判断の根拠を書く節など）"
