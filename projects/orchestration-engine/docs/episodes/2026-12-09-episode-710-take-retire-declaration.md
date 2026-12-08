@@ -185,3 +185,18 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 - 陽性対照: `git archive b98c13a` をリポジトリの外に展開した写しに新しい試験のファイルだけを写して回した。bash 5 と bash 3.2 の両方で PASS=1 FAIL=17 になり、4つの場合のどれも、take の出力に「lease … の generation を N に進めた」と「board の宣言を自分へ張り替えた」が出ていた。落ちた理由は「take が lease を進めた」で、試験が新しい関門を見ていることを確かめた。変更のあとのコードでは 18件が通る。
 - `test_multi_supervisor.sh` の (d) の「大文字と小文字だけ違うパス」は、`-ef` で同じファイルになるときだけ回し、区別するファイルシステムでは SKIP と出す。隔離の中（APFS の既定）では回った。
 - take の終了コード 12（lib がロックの中で退任の申告の消去か書き直しを見つけた）を「済んでいないこと」の文にする分岐は、試験で通していない。写しを取ってからロックを取るまでのあいだに別の書き込みを決まった順で入れる方法が無いためで、lib の側の競合の4つの場合（`test_lease.sh` の (6b)）で 12 を返すことを見ている。
+
+## GATE I1: 変更の前後の試験・shellcheck・本物の状態（2026-12-09）
+
+- I1-3 の commit `9a18193` を `git archive` でリポジトリの外に展開し、engine の試験 61本（変更の前の 60本と、新しい `test_handoff_take_declaration.sh`）を bash 5 と bash 3.2 の両方で回した（16分）。各試験の最初の行の `bash --version` は、lane ごとに 5.2.37 と 3.2.57 の1種類だけだった。
+- 変更の前（`b98c13a`）と比べて終了コードか最後の PASS の行が違ったのは、件数が増えた次の5本だけで、両方の lane で同じだった: `test_handoff_prepare.sh`（81→144）・`test_lease_handoff.sh`（97→157）・`test_lease.sh`（192→250）・`test_multi_supervisor.sh`（55→88）・`test_handoff_take_declaration.sh`（新しく 18）。落ちた行（`FAIL:` の行）の一覧は、lease の ID と一時ディレクトリのパスを伏せると、両方の lane で前後が同じだった（GATE I1-0 の結果の節に書いた、隔離のやり方から来る落ち方と、bash 3.2 の既存の1件）。PATH の `tmux` の偽物が記録した呼び出しも、前後で同じ 32行だった。
+- shellcheck: 変えたシェルのファイル 13本は、変更の前も後も、engine のディレクトリから `shellcheck -x` で指摘が無かった。途中で `test_handoff_prepare.sh` に出た新しい指摘（使っていない変数2つ・subshell の中の変数の注意）は、I1-3 の commit の前に直した。
+- 足したコードに `HOME` の下を読み書きする箇所が無いことを、`bin`・`lib`・`scripts`・`schemas` の足した行を `HOME`・`~/`・`.claude` で grep して確かめた（0件）。
+- 本物の状態: GATE I1-0 で写したハッシュと比べると、本物の lease の記録のうち2つのファイルが変わっていた（統括の lease 1つと、その統括の子の委譲の lease 1つ）。変わった時刻は 19:47Z（UTC）で、本物の交代のイベントの記録には、同じ分に、別のワークスペースの名前のある統括の計画的な交代（server の番号は本物の tmux server の番号）があった。試験は偽物の server の番号（4242・900）を使い、`OE_LEASE_DIR` を一時ディレクトリに向けて回したので、試験が書いたものではないと判断した。席の宣言と引き継ぎ文書のハッシュは変わっていなかった。
+
+## I1-4: 配る文書と注記（2026-12-09）
+
+- `bin/README.md` の oe-handoff の節に「退任の申告（#710）」の段落を足し、書く・有効・文書の流れ・take が止まったときの次の手・take の打ち直し・交代をやめたとき・範囲の外を書いた。走るセッションの表の prepare と take の行、止めるものの一覧、#671 の段落の take の既定の文、oe-lease の節の記録の説明も直した。
+- `canonical/skills/doc-flow-guardrail/SKILL.md` の ④ の手順1・4・5・6 と後継の段落、③ の手順5 を、plan の DJ-10 のとおり直した。手順6 の「申告を直す」は retire が照らす自己申告の表のことなので、「自己申告を直す」と書き、退任の申告と分けた。
+- `bin/oe-handoff` の冒頭の注記と usage（take の `--handoff` を必須の形にした・`OE_HANDOFF_FILE` を take が読まないこと・`OE_LEASE_DECLARATION_TTL_SEC`）、`lib/lease.sh` の冒頭（記録の形・期限の env・戻り値 12）を直した。
+- 配る文書の足した行で「申告」が「退任の申告」か「自己申告」の形でしか出ないことを grep で確かめた。シェルのファイル（注記と usage）を触ったので、plan のとおり GATE I1 をもう一度通す。

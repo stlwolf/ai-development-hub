@@ -2,10 +2,13 @@
 # oe-handoff — 統括の計画的な交代（前任が応答できる場合）の verb（#390）
 #
 # 交代は4工程で、走るセッションが違う。
-#   prepare  前任のセッション。機械で取れる状態を引き継ぎ文書へ書く（他は何も書き換えない）
+#   prepare  前任のセッション。機械で取れる状態を引き継ぎ文書へ書き、最後に自分の lease のいまの generation へ
+#            退任の申告を書く（#710。ほかは何も書き換えない）
 #   start    前任のセッション。後継のペインを起こして引き継ぎ文書のパスを送る（PR-2）
 #   take     後継のセッション。席を取りに行く（PR-2）。#577 PR-4 から、統括の lease の generation を進める
-#            1回の書き込みを commit point にし、registry・board・event はそのあとに書く派生の記録にする
+#            1回の書き込みを commit point にし、registry・board・event はそのあとに書く派生の記録にする。
+#            #710 から、前任の lease のいまの generation に有効な退任の申告があり、それが --handoff の文書を
+#            指すときだけ進める。前任の lease は作らない
 #   retire   後継のセッション。前任を閉じてよいかを判定し、`--execute` で閉じる。#577 PR-4 から、閉じてよいかは
 #            lease の記録（前の generation の binding）とペインのフォアグラウンドのプロセスで判定し、
 #            引き継ぎ文書の機械の節は読まない（owner の答え Q84）
@@ -16,7 +19,7 @@
 # usage:
 #   oe-handoff prepare [-w <workspace>] [--out <path>] [--predecessor <%pane>]
 #   oe-handoff start   [-w <workspace>] [--handoff <path>] [--dry-run]
-#   oe-handoff take    [-w <workspace>] [--board <path>] [--handoff <path>]
+#   oe-handoff take    [-w <workspace>] [--board <path>] --handoff <path>
 #                      [--generation <N>] [--predecessor <%pane>] [--reason <r>]
 #   oe-handoff retire  [-w <workspace>] [--board <path>] [--handoff <path>] [--execute]
 #   oe-handoff -h | --help
@@ -156,18 +159,20 @@ usage() {
 usage:
   oe-handoff prepare [-w <workspace>] [--out <path>] [--predecessor <%pane>]
   oe-handoff start   [-w <workspace>] [--handoff <path>] [--dry-run]
-  oe-handoff take    [-w <workspace>] [--board <path>] [--handoff <path>]
+  oe-handoff take    [-w <workspace>] [--board <path>] --handoff <path>
                      [--generation <N>] [--predecessor <%pane>] [--reason <r>]
   oe-handoff retire  [-w <workspace>] [--board <path>] [--handoff <path>] [--execute]
 
   prepare — 前任のセッションで走らせる。機械で取れる状態を引き継ぎ文書へ書き出し、
-            人が書く節は空枠のまま残す。引き継ぎ文書以外は何も書き換えない。
+            人が書く節は空枠のまま残す。最後に自分の lease のいまの generation へ退任の申告を書く。
+            書くのは引き継ぎ文書と、自分の lease の退任の申告だけ。
   start   — 前任のセッションで走らせる。後継のペインを起こして引き継ぎ文書のパスを送る。
             起こすペインは**登記の子にしない**（PARENT_TMUX_PANE も渡さない）。
   take    — 後継のセッションで走らせる。前提を全部確かめてから席を取りに行く。
             統括の lease の generation を進める書き込みが先で、登記・board・event はそのあとに書く。
+            前任の有効な退任の申告が --handoff の文書を指していなければ、lease を進めずに止まる。
             確かめるものが先、書き換えるものが後。何度実行しても同じ結果になる。
-  retire  — 後継のセッションで走らせる。機械の検査をやり直して前任の申告と突き合わせ、
+  retire  — 後継のセッションで走らせる。機械の検査をやり直して前任の自己申告と突き合わせ、
             停止してよいかを判定する。**引数なしは下見で、何も停止しない。**
             前任が誰かは統括の lease の記録（前の generation の binding）で決め、前任のペインの
             フォアグラウンドのプロセスがその binding であることを確かめる。引き継ぎ文書の機械の節は読まない。
@@ -176,7 +181,8 @@ usage:
   -w <workspace>      作業ディレクトリ（既定: git のトップレベル、無ければ cwd）
   --out <path>        prepare: 引き継ぎ文書の置き場（既定: <workspace>/.oe/handoff.md。名前のある統括は
                       <workspace>/.oe/supervisors/<名前>/handoff.md）
-  --handoff <path>    start/take/retire: 引き継ぎ文書の場所（既定は上と同じ）
+  --handoff <path>    start/retire: 引き継ぎ文書の場所（既定は上と同じ）
+                      take: 必須。start から受け取った引き継ぎ文書のパス（既定も OE_HANDOFF_FILE も使わない）
   --board <path>      take: board の場所（既定: $OE_BOARD_FILE）
   --generation <N>    take: 後継が何代目か（省略時は board から読もうとする）
   --predecessor <%N>  前任のペイン（prepare の既定は $TMUX_PANE / take の既定は board の宣言）
@@ -185,7 +191,8 @@ usage:
   --execute           retire: 検査をやり直してから前任のペインを閉じる（打つのは後継）
 
   環境変数:
-    OE_HANDOFF_FILE       引き継ぎ文書の既定を上書きする
+    OE_HANDOFF_FILE       引き継ぎ文書の既定を上書きする（prepare・start・retire。take は読まない）
+    OE_LEASE_DECLARATION_TTL_SEC  退任の申告の期限（秒・既定 7200）。正の整数でなければ prepare は exit 2
     OE_BOARD_FILE         board の既定
     OE_DELEGATE_STATE_DIR 登記の置き場
     OE_HEARTBEAT_DIR      拍動 sidecar の置き場

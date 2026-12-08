@@ -17,12 +17,14 @@
 #   { format, lease_id, kind, label, workspace, parent_lease_id, state, created_at, closed_at, epoch,
 #     current_generation, generations: [ { generation, state, started_at, retired_at, successor,
 #                                          session_ids: [...], binding: { pid, started, comm, bound_at } | null,
-#                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意） } ] }
+#                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意）,
+#                                          retire_declaration: { declared_at, expires_at, pid, started, handoff }（任意） } ] }
 #   rebinds は、同じ generation の中で binding を別のプロセスに張り替えたときに、張り替える前の binding を
 #   張り替えと同じ1回の書き込みで足していく並びである（#355・復帰の verb が、張り替えたあとに止まっても
 #   前の binding を引けるようにするため）。張り替えが無ければ項目ごと無い。
 #   supervisor_name（任意・#671）は、統括の lease に付けた統括の名前である。名前の無い統括の lease は項目ごと無い。
 #   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
+#   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
@@ -36,6 +38,7 @@
 #   - 保証するのは「正本の binding が1つになる」までである。同じ会話の2つ目のプロセスが起きること自体は防がない。
 #
 # 置き場の env: OE_LEASE_DIR（既定 ~/.claude/state/oe-lease）
+# 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
 # 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
 #
 # 戻り値の決まり（関数に共通）:
@@ -43,6 +46,7 @@
 #   4 ロックが取れない / 5 張り替えを断った（前の binding が生きている・分からない・本人でない）
 #   6 コマンドが許す名前（claude・codex）でない / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
 #   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
+#   12 有効な退任の申告が無い・退任の申告の引き継ぎ文書が渡されたパスと違う（oe_lease_advance の planned・#710）
 
 _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=supervisor-dir.sh
