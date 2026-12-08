@@ -3,7 +3,7 @@ id: "01M9BEBY9AS39786E0898NYX3X"
 title: "#710 oe handoff take が、前任がいまの generation で退任を申告したことを確かめてから lease を進める"
 date: 2026-12-09
 type: plan
-status: draft
+status: stable   # 実装を終えた（2026-12-09）。ゲート3 承認は 001f444 の版（2026-12-09・owner）。承認のあとの修正は「ゲート3 のあとの変更」節（補正と記録だけで、変更は無い）
 so:
   design: strong
   impl: strong

@@ -3,7 +3,7 @@ id: "01M9BEBY839BAN44DQ5R82H4SV"
 title: "#710 oe handoff take が、前任がいまの generation で退任を申告したことを確かめてから lease を進める"
 date: 2026-12-09
 type: episode
-status: draft
+status: in-development
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/710"

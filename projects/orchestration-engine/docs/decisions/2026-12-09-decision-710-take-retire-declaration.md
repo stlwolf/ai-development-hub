@@ -3,7 +3,7 @@ id: "01M9BMZY755C7G85Q95GYYK757"
 title: "take は前任の有効な退任の申告が --handoff の文書を指すときだけ統括の lease を進め、退任の申告は lease の記録に置いて binding 本人だけが prepare で書く"
 date: 2026-12-09
 type: decision
-status: draft
+status: stable
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/710"
