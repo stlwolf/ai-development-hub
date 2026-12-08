@@ -14,6 +14,7 @@ import html.parser
 import importlib.util
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -3665,12 +3666,17 @@ class BrowserLayout(unittest.TestCase):
             html_text = _RUN_SCRIPT_RE.sub("", html_text)
         targets = ["stop-rules"] if key == "map-tabs" else jump_targets(cls.pages[key])
         spec = {"targets": [] if hash_target else targets, "hash": hash_target, "scroll": not nojs and not hash_target}
+        if hash_target and "</main>" in html_text:
+            # URL の # で開くときは、ページが開く前に送りが決まる。ページの終わりで送りが止まって崩れを見逃さないよう、
+            # 測るための空き（ページの中のリンクで飛ぶときに足すものと同じ）を本文のすぐあとに置いておく
+            html_text = html_text.replace("</main>", '</main>\n<div id="hp-measure-pad" style="height:200vh"></div>', 1)
         html_text = html_text.replace("</body>", MEASURE_JS.replace("__SPEC__", json.dumps(spec)) + "</body>", 1)
         d = tempfile.mkdtemp(dir=cls.tmp)
         p = os.path.join(d, "page.html")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(html_text)
-        url = "file://" + p + ("#" + hash_target if hash_target else "")
+        # パスに # などが入っていても開けるよう、URI に変えてから # を付ける
+        url = pathlib.Path(p).as_uri() + ("#" + hash_target if hash_target else "")
         args = [cls.chrome, "--headless", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--user-data-dir=" + os.path.join(d, "prof"),
                 "--host-resolver-rules=MAP * ~NOTFOUND", "--window-size=%d,800" % width, "--virtual-time-budget=30000",
                 "--run-all-compositor-stages-before-draw", "--dump-dom", url]
@@ -3685,6 +3691,9 @@ class BrowserLayout(unittest.TestCase):
             self.fail("見本 %s を描けない（遮蔽の再現ではない）: %s" % (key, self.render_errors[key]))
         out = self.results[(key, width, nojs, hash_target)]
         self.assertNotIn("error", out, out.get("error"))
+        # Chrome が画面の大きさを指定どおりに使ったか（560px と 561px が別の CSS の分岐を測っているか）
+        lay = out["layout"]
+        self.assertEqual((lay["vw"], lay["vh"]), (width, 800), "画面の大きさが指定（%dx800）と違う: %sx%s" % (width, lay["vw"], lay["vh"]))
         return out
 
     def assert_clear(self, j, where):
@@ -3753,6 +3762,9 @@ class BrowserLayout(unittest.TestCase):
                                 self.assertEqual(round(r["dd_text_h"] / r["lh"]), 1, "%s の値が1行に収まらない" % r["k"])
                             if r["dt"]["width"] + r["gap"] + r["dd_nat"] <= r["inner"]:
                                 self.assertAlmostEqual(r["dd"]["top"], r["dt"]["top"], delta=1, msg="%s の値が項目名の横に無い" % r["k"])
+                            else:
+                                # 横に1行で収まらない値は、項目名の下に回る（横に置いたまま狭く折り返さない）
+                                self.assertGreaterEqual(r["dd"]["top"], r["dt"]["bottom"] - 1, "%s の値が項目名の下に回っていない" % r["k"])
 
     def test_bar_ratio(self):
         # 4: 幅 400px・高さ 800px で、帯が画面の 40% 以下
