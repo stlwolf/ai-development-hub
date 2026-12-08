@@ -2,7 +2,10 @@
 # oe-vitals — 統括の vital 監視 consumer（#239 段階1 PR-B・read-only・cron 可）
 #
 # usage:
-#   oe-vitals [--window <sec>] [--threshold <pct>]
+#   oe-vitals [--window <sec>] [--threshold <pct>]                      1人を見る走査（OE_BOARD_FILE か OE_VITALS_LEASE_ID）
+#   oe-vitals --all [--write-latest] [--window <sec>] [--threshold <pct>] 開いている統括の lease の全員を見る走査（#726）
+#   oe-vitals --install                                                  見張りの launchd job を正本のひな形から置き直す（#726）
+#   oe-vitals --probe                                                    作りを示す文字列を出すだけ（置き直しの先の確かめが使う）
 #   oe-vitals -h | --help
 #
 # 目的（mode1 context 肥大死 / プロセス死の機械化）: statusLine 拍動 producer（PR-A・
@@ -101,7 +104,7 @@ _SANITIZE_LIB="${BIN_DIR}/../lib/sanitize.sh"
 # shellcheck source=../lib/sanitize.sh
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
-# 見張りの launchd job を置き直す lib（#726）。--install と --probe の作りの印、--all の置き直しの記録の名前に使う。
+# 見張りの launchd job を置き直す lib（#726）。--install と --probe の作りを示す文字列、--all の置き直しの記録の名前に使う。
 # shellcheck source=../lib/launchd-job.sh
 source "${BIN_DIR}/../lib/launchd-job.sh"
 
@@ -111,8 +114,17 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   oe-vitals [--window <sec>] [--threshold <pct>]   統括の拍動鮮度 + context% を判定し owner に ping
-  oe-vitals --probe                                作りの印を出すだけ（何も読まず何も書かない・#726）
+  oe-vitals --all [--write-latest] [--window <sec>] [--threshold <pct>]
+                                                   開いている統括の lease を全員判定する（ワークスペースを問わない・#726）
+  oe-vitals --install                              見張りの launchd job を正本のひな形から置き直す（冪等・#726）
+  oe-vitals --probe                                作りを示す文字列を出すだけ（何も読まず何も書かない）
   oe-vitals -h | --help
+
+  --all               開いている統括の lease をすべて列挙し、統括ごとに判定する。lease の経路だけで判定し、
+                      席の宣言（board）のペインでは判定しない。launchd の job はこれを15分ごとに打つ。
+  --write-latest      --all と組でだけ受け付ける。launchd から動いた走査（XPC_SERVICE_NAME が job の label）だけが
+                      ${OE_EVENT_DIR}/oe-vitals/latest.json を書き、置き直しの知らせ（reinstall-pending.json）を受け持つ。
+                      拍動が見つからない状態が続いた統括の記録（blind-since）もこの走査が書く。
 
   --window <sec>      拍動 staleness 窓 W（秒）。既定 1800（30分・producer の beat 間隔 ≪ W）。
                       環境変数 OE_VITALS_WINDOW_SEC でも指定可（--window が優先）。
@@ -132,11 +144,15 @@ DEFAULT_WINDOW=1800
 DEFAULT_THRESHOLD=85
 WINDOW="${OE_VITALS_WINDOW_SEC:-$DEFAULT_WINDOW}"
 THRESHOLD="${OE_VITALS_CONTEXT_THRESHOLD:-$DEFAULT_THRESHOLD}"
+ALL=0; WRITE_LATEST=0; INSTALL=0
 
 while [[ "${1:-}" == -* ]]; do
   case "$1" in
-    # 作りの印だけを出す（何も読まず何も書かない）。古い oe-vitals は知らない引数として終了コード2で止まる（#726 DJ-3）。
+    # 作りを示す文字列だけを出す（何も読まず何も書かない）。古い oe-vitals は知らない引数として終了コード2で止まる（#726 DJ-3）。
     --probe) printf '%s\n' "$OE_LJ_PROBE_TOKEN"; exit 0 ;;
+    --all) ALL=1; shift ;;
+    --write-latest) WRITE_LATEST=1; shift ;;
+    --install) INSTALL=1; shift ;;
     --window)
       shift
       [[ -n "${1:-}" ]] || { err "--window は秒数（正の整数）が必要です"; usage; exit 2; }
@@ -153,6 +169,14 @@ while [[ "${1:-}" == -* ]]; do
   esac
 done
 [[ $# -eq 0 ]] || { err "unexpected argument: $1"; usage; exit 2; }
+if [[ "$INSTALL" == "1" ]]; then
+  [[ "$ALL" == "0" && "$WRITE_LATEST" == "0" ]] || { err "--install はほかの引数と組めません"; usage; exit 2; }
+  # 置き直しは lease の記録を読んで積み残しを決める（lib/lease.sh は上で読んでいる）。
+  rc=0; oe_lj_install || rc=$?
+  exit "$rc"
+fi
+# --write-latest は --all と組でだけ受け付ける（手で打った1人を見る走査が記録を書かないように・#726 DJ-1）。
+[[ "$WRITE_LATEST" == "0" || "$ALL" == "1" ]] || { err "--write-latest は --all と組でだけ使えます"; usage; exit 2; }
 
 # window は正の整数（秒）
 [[ "$WINDOW" =~ ^[0-9]+$ && "$WINDOW" -gt 0 ]] || { err "window は正の整数（秒）: got [$WINDOW]"; usage; exit 2; }
@@ -255,12 +279,324 @@ resolve_succession() {
   printf '%s' "$val"
 }
 
+# --- 統括1人分の判定（1人を見る走査と全員を見る走査が同じ規則を使う・#726）---
+# vitals_judge <plive> <拍動の ts（無ければ -1）> <context_pct> <拍動の古さ（秒）>
+#   is_fresh（拍動が窓の中）・over_threshold（context% が閾値を超えた）・flag_kind（death / context / 空）を埋める。
+#   規則は下の「2 検知器」の注記のとおり: death は plive が確定 gone のときだけ、context は fresh かつ閾値を超えたとき。
+vitals_judge() {
+  local pl="$1" ts="$2" ctx="$3" ag="$4"
+  is_fresh=0; over_threshold=0; flag_kind=""
+  if [[ "$ts" -ge 0 && "$ag" -le "$WINDOW" ]]; then is_fresh=1; fi
+  # context_pct は float でありうる（producer は数値化して書く）。bash の -gt は整数専用ゆえ awk で比較。
+  if awk -v c="$ctx" -v t="$THRESHOLD" 'BEGIN{ exit !((c+0) > (t+0)) }' 2>/dev/null; then
+    over_threshold=1
+  fi
+  if [[ "$pl" == "gone" ]]; then
+    flag_kind="death"
+  elif [[ "$is_fresh" -eq 1 && "$over_threshold" -eq 1 ]]; then
+    flag_kind="context"
+  fi
+  return 0
+}
+
+# ディレクトリの物理のパス（無ければ失敗）。1人を見る走査の lease 探しと、全員を見る走査の表示の名前が使う。
+_real_dir() { (cd "$1" 2>/dev/null && pwd -P); }
+
+# --- 全員を見る走査（--all・#726）---
+# 開いている統括の lease を、ワークスペースを問わずすべて列挙し、統括ごとに判定する。判定は lease の経路だけで行い、
+# 席の宣言（board）のペインで判定する逃げ道は使わない（ペインの番号だけで本人とみなす経路を全員に広げない・#506）。
+# 判定は統括ごとに次のどれか: healthy（健全）・context（閾値を超えた）・death（binding のプロセスが無いと確かめた）・
+#   stale（プロセスは生きているが拍動が窓より古い・知らせない）・heartbeat-not-found（理由つき）・undetermined（binding が無い）。
+# 書くもの（OE_VITALS_NOTIFY=0 ならどれも書かない）:
+#   seen                知らせが届いた（wez notify が終了コード0を返した）ときだけ、その知らせのキーを足す。
+#   blind-since         --write-latest の走査だけが書く。拍動が見つからなかった最初の時刻（lease と generation の組ごと）。
+#   latest.json         --write-latest で、かつ launchd から動いた走査（XPC_SERVICE_NAME が job の label）だけが書く。
+#   reinstall-pending.json を消す  同じ走査が受け持って「置き直した」を知らせ、届いたときだけ消す。
+fmt_epoch() { date -r "$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || printf '%s' "$1"; }
+# wez notify はタイトルと本文に `|` と制御文字を許さない（projects/wezterm-ai-mode/lib/notify.sh）。
+notify_text() { oe_sanitize_conversation "$1" | tr '|' '/' | tr -d '\000-\037'; }
+squeeze() { printf '%s' "$1" | tr -s ' '; }
+# cut_text <バイト数> <文> — 文をそのバイト数までに切り、途中で切れた文字（UTF-8 の一部）を落とす。
+# launchd から動くときはロケールが C になり、${var:0:n} がバイトで切って文字を壊すため、バイトで切ってから直す。
+# バイトで n 以下なら、文字でも n 以下である（wez notify の上限の判定はどちらのロケールでも超えない）。
+cut_text() {
+  if command -v iconv >/dev/null 2>&1; then
+    printf '%s' "$2" | head -c "$1" | { iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true; }
+  else
+    printf '%s' "$2" | head -c "$1"
+  fi
+}
+
+run_all() {
+  local scan_start from_launchd=0 notify=1 do_latest=0 lookup_now snap snap_rc
+  local -a L_ID=() L_WS=() L_NM=() L_GEN=() L_PID=() L_ST=() L_SIDS=() L_DISP=()
+  local -a V_VERDICT=() V_REASON=() V_CTX=() V_AGE=() V_PANE=() V_SID=() V_FOUND=()
+  local i n row lid ws nm gen pid st sids base parent j pending_file pending_json="" pending_id="" backlog_keys=" "
+  scan_start="$NOW_EPOCH"
+  [[ "${XPC_SERVICE_NAME:-}" == "$OE_LJ_LABEL" ]] && from_launchd=1
+  [[ "${OE_VITALS_NOTIFY:-1}" == "0" ]] && notify=0
+  [[ "$WRITE_LATEST" == "1" && "$from_launchd" == "1" && "$notify" == "1" ]] && do_latest=1
+  printf 'oe-vitals: --all の走査を始めた %s（window=%ss · threshold=%s%%%s）\n' "$(fmt_epoch "$scan_start")" "$WINDOW" "$THRESHOLD" \
+    "$( [[ "$from_launchd" == "1" ]] && echo ' · launchd から' )"
+  if [[ "$WRITE_LATEST" == "1" && "$from_launchd" == "0" ]]; then
+    echo "oe-vitals: note: launchd から動いた走査ではないので、latest.json を書かず、置き直しの知らせ（reinstall-pending.json）も受け持たない。"
+  fi
+
+  # 置き直しの知らせ（reinstall-pending.json）は、走査を始めた時点で既にあるものだけを受け持つ（あとから書かれたものは次の走査）。
+  pending_file="${SEEN_DIR}/reinstall-pending.json"
+  if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" && -r "$pending_file" ]]; then
+    pending_json="$(jq -c 'select(type=="object" and (.id|type)=="string")' "$pending_file" 2>/dev/null || true)"
+    if [[ -n "$pending_json" ]]; then
+      pending_id="$(printf '%s' "$pending_json" | jq -r '.id')"
+      while IFS= read -r row; do [[ -n "$row" ]] && backlog_keys="${backlog_keys}${row} "; done \
+        < <(printf '%s' "$pending_json" | jq -r '.backlog[]? | "\(.lease_id)/\(.generation)/\(.pid)/\(.started | gsub(" +"; " "))"' | tr ' ' '_')
+    fi
+  fi
+
+  # --- 統括の lease を列挙する ---
+  if declare -F oe_lease_open_supervisors >/dev/null 2>&1; then
+    while IFS=$'\037' read -r lid ws nm gen pid st sids; do
+      [[ -n "$lid" ]] || continue
+      L_ID+=("$lid"); L_WS+=("$ws"); L_NM+=("$nm"); L_GEN+=("$gen"); L_PID+=("$pid"); L_ST+=("$st"); L_SIDS+=("$sids")
+    done < <(oe_lease_open_supervisors 2>/dev/null || true)
+  fi
+  n="${#L_ID[@]}"
+  # 表示の名前: ワークスペースのパスの最後の部分/統括の名前。同じ名前のワークスペースが2つあれば親のフォルダの名前を前に足す。
+  for ((i = 0; i < n; i++)); do
+    base="$(basename "${L_WS[$i]:-?}")"
+    for ((j = 0; j < n; j++)); do
+      if [[ "$j" -ne "$i" && "$(basename "${L_WS[$j]:-?}")" == "$base" && "$(_real_dir "${L_WS[$j]}" || echo "${L_WS[$j]}")" != "$(_real_dir "${L_WS[$i]}" || echo "${L_WS[$i]}")" ]]; then
+        parent="$(basename "$(dirname "${L_WS[$i]}")")"; base="${parent}/${base}"; break
+      fi
+    done
+    L_DISP+=("${base}/${L_NM[$i]:-名前なし}")
+  done
+
+  # --- 拍動を1回だけ読み、読み終えたあとの時刻で探す（#726 DJ-1）---
+  snap=""; snap_rc=0
+  if [[ -n "$OE_HEARTBEAT_DIR" ]]; then snap="$(oe_hb_snapshot 2>/dev/null)" || snap_rc=$?; else snap_rc=1; fi
+  lookup_now="${OE_VITALS_LOOKUP_NOW_EPOCH:-$(date +%s)}"
+  [[ "$lookup_now" =~ ^[0-9]+$ ]] || lookup_now="$(date +%s)"
+
+  echo "oe-vitals: 開いている統括 ${n} 人（lease の記録: ${OE_LEASE_DIR:-決まらない}）"
+  local plive pick prc ts ctx pane spid sid age kind reason verdict
+  local -a sid_arr
+  for ((i = 0; i < n; i++)); do
+    verdict=""; reason=""; ctx=""; age=""; pane=""; sid=""
+    if [[ -z "${L_PID[$i]}" || -z "${L_ST[$i]}" ]]; then
+      verdict="undetermined"; reason="binding が無い"
+    else
+      case "$(oe_tpi_proc_state "${L_PID[$i]}" "${L_ST[$i]}")" in
+        alive) plive="alive" ;; dead) plive="gone" ;; *) plive="?" ;;
+      esac
+      sid_arr=()
+      if [[ -n "${L_SIDS[$i]}" ]]; then IFS=',' read -r -a sid_arr <<< "${L_SIDS[$i]}"; fi
+      prc=0
+      if [[ "$snap_rc" -eq 0 ]]; then
+        pick="$(printf '%s\n' "$snap" | oe_hb_pick_for_lease "$lookup_now" "${L_ID[$i]}" "${L_GEN[$i]}" ${sid_arr[@]+"${sid_arr[@]}"})" || prc=$?
+      else
+        pick=""; prc=1
+      fi
+      if [[ "$prc" -eq 0 ]]; then
+        IFS=$'\t' read -r ts ctx pane spid sid <<< "$pick"
+        [[ "$ts" =~ ^[0-9]+$ ]] || ts=0
+        age=$(( lookup_now - ts )); [[ "$age" -lt 0 ]] && age=0
+      else
+        ts=-1; ctx="0"; age=0
+      fi
+      vitals_judge "$plive" "$ts" "${ctx:-0}" "$age"
+      if [[ "$flag_kind" == "death" ]]; then verdict="death"; reason="binding のプロセスが無い"
+      elif [[ "$prc" -ne 0 ]]; then
+        verdict="heartbeat-not-found"
+        case "$prc" in
+          3) reason="同じ時刻で別のペインに分かれた" ;;
+          4) reason="拍動を書いた tmux サーバが生きていない" ;;
+          *) reason="候補が無い" ;;
+        esac
+        [[ "$snap_rc" -eq 0 ]] || reason="拍動の置き場を読めない"
+        ctx=""; age=""
+      elif [[ "$flag_kind" == "context" ]]; then verdict="context"
+      elif [[ "$is_fresh" -eq 1 ]]; then verdict="healthy"
+      else verdict="stale"; reason="プロセスは生きているが拍動が窓より古い（入力待ちなど・知らせない）"
+      fi
+    fi
+    V_VERDICT+=("$verdict"); V_REASON+=("$reason"); V_CTX+=("$ctx"); V_AGE+=("$age"); V_PANE+=("$pane"); V_SID+=("$sid")
+    if [[ "$verdict" == "heartbeat-not-found" ]]; then V_FOUND+=(0); else V_FOUND+=(1); fi
+    printf '  %-28s %-20s ctx=%s%% beat=%s pane=%s gen=%s lease=…%s%s\n' "$(oe_sanitize_conversation "${L_DISP[$i]}")" "$verdict" \
+      "${ctx:--}" "$( [[ -n "$age" ]] && fmt_age "$age" || echo - )" "${pane:--}" "${L_GEN[$i]}" "${L_ID[$i]: -6}" \
+      "$( [[ -n "$reason" ]] && printf ' · %s' "$reason" )"
+  done
+
+  # --- blind（拍動が見つからない状態が窓より長く続いた統括）---
+  local blind_file="${SEEN_DIR}/blind-since" blind_new="" first k
+  local -a N_KIND=() N_KEY=() N_LINE=() N_IDX=() N_DISP=()
+  if [[ "$WRITE_LATEST" == "1" && "$notify" == "1" && -n "$OE_EVENT_DIR" ]]; then
+    for ((i = 0; i < n; i++)); do
+      [[ "${V_VERDICT[$i]}" == "heartbeat-not-found" ]] || continue
+      first="$(grep -m1 "^${L_ID[$i]}|${L_GEN[$i]}|" "$blind_file" 2>/dev/null | cut -d'|' -f3)" || first=""
+      [[ "$first" =~ ^[0-9]+$ ]] || first="$scan_start"
+      blind_new="${blind_new}${L_ID[$i]}|${L_GEN[$i]}|${first}"$'\n'
+      if [[ $(( scan_start - first )) -gt "$WINDOW" ]]; then
+        k="blind|${L_ID[$i]}|${L_GEN[$i]}"
+        if ! seen_has "$k"; then
+          N_KIND+=("blind"); N_KEY+=("$k"); N_IDX+=("$i"); N_DISP+=("${L_DISP[$i]}")
+          N_LINE+=("blind ${L_DISP[$i]}（拍動が $(fmt_age $(( scan_start - first ))) 見つからない・${V_REASON[$i]}・gen ${L_GEN[$i]}・lease …${L_ID[$i]: -6}）")
+        fi
+      fi
+    done
+    if mkdir -p "$SEEN_DIR" 2>/dev/null; then
+      if ! { printf '%s' "$blind_new" > "${blind_file}.tmp.$$" && mv -f "${blind_file}.tmp.$$" "$blind_file"; } 2>/dev/null; then
+        rm -f "${blind_file}.tmp.$$" 2>/dev/null; err "blind-since を書けませんでした（${blind_file}）"
+      fi
+    fi
+  fi
+
+  # --- 新しく知らせること（context と death）---
+  local bkey backlog_disp="" backlog_n=0
+  for ((i = 0; i < n; i++)); do
+    case "${V_VERDICT[$i]}" in
+      context)
+        k="context|${V_SID[$i]}"
+        seen_has "$k" && continue
+        N_KIND+=("context"); N_KEY+=("$k"); N_IDX+=("$i"); N_DISP+=("${L_DISP[$i]}")
+        N_LINE+=("context ${L_DISP[$i]}（ctx=${V_CTX[$i]}% > ${THRESHOLD}%・pane ${V_PANE[$i]:-?}・gen ${L_GEN[$i]}・拍動 $(fmt_age "${V_AGE[$i]}") 前・lease …${L_ID[$i]: -6}）") ;;
+      death)
+        k="death|${L_ID[$i]}|${L_GEN[$i]}|${L_PID[$i]}|$(squeeze "${L_ST[$i]}")"
+        bkey="${L_ID[$i]}/${L_GEN[$i]}/${L_PID[$i]}/$(squeeze "${L_ST[$i]}" | tr ' ' '_')"
+        # 置き直しの直後の最初の走査では、reinstall-pending.json を書いた時点で落ちていた binding（積み残し）を個別に知らせず、「置き直した」に人数で載せる。
+        if [[ -n "$pending_id" && "$backlog_keys" == *" ${bkey} "* ]]; then
+          backlog_n=$((backlog_n + 1))
+          [[ "$backlog_n" -le 5 ]] && backlog_disp="${backlog_disp}${backlog_disp:+, }${L_DISP[$i]}"
+          continue
+        fi
+        seen_has "$k" && continue
+        N_KIND+=("death"); N_KEY+=("$k"); N_IDX+=("$i"); N_DISP+=("${L_DISP[$i]}")
+        N_LINE+=("death ${L_DISP[$i]}（binding のプロセス ${L_PID[$i]} が無い・gen ${L_GEN[$i]}・lease …${L_ID[$i]: -6}）") ;;
+    esac
+  done
+  # 積み残しのうち、もう開いていない lease の分も人数に入れる（reinstall-pending.json を書いたあとに閉じられた lease）。
+  if [[ -n "$pending_id" ]]; then
+    local pb; pb="$(printf '%s' "$pending_json" | jq -r '.backlog | length' 2>/dev/null || echo 0)"
+    [[ "$pb" =~ ^[0-9]+$ && "$pb" -gt "$backlog_n" ]] && backlog_n="$pb"
+  fi
+
+  # --- 知らせる ---
+  local last_title="" last_rc="" last_at="" title body m cnt
+  local -a SENT_KEYS=()
+  if [[ "$notify" == "1" ]] && command -v wez >/dev/null 2>&1; then
+    if [[ -n "$pending_id" ]]; then
+      title="oe watchdog: 見張りを置き直した"
+      body="統括 ${n} 人を見ている · 開いたまま落ちている統括 ${backlog_n} 人${backlog_disp:+（${backlog_disp}$( [[ "$backlog_n" -gt 5 ]] && printf ' ほか %s 人' $((backlog_n - 5)) )）} · 識別子 ${pending_id}"
+      title="$(notify_text "$title")"; body="$(notify_text "$body")"
+      title="$(cut_text 200 "$title")"; body="$(cut_text 1900 "$body")"
+      m=0; wez notify "$title" "$body" 2>/dev/null || m=$?
+      last_title="$title"; last_rc="$m"; last_at="$(date +%s)"
+      echo "oe-vitals: 置き直しの知らせ（識別子 ${pending_id}）: wez notify rc=${m}"
+      if [[ "$m" -eq 0 ]]; then
+        # 積み残しの binding を seen に入れ、以後は個別に知らせない。reinstall-pending.json は、同じ識別子のままなら消す。
+        while IFS= read -r k; do [[ -n "$k" ]] && SENT_KEYS+=("$k"); done < <(printf '%s' "$pending_json" | jq -r '.backlog[]? | "death|\(.lease_id)|\(.generation)|\(.pid)|\(.started | gsub(" +"; " "))"')
+        SENT_KEYS+=("reinstall|${pending_id}")
+        if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
+      fi
+    fi
+    # death は送る直前に lease を読み直し、まだ開いていて generation と binding が同じものだけを残す（交代の途中の取り違えを避ける）。
+    local -a K2=() L2=() T2=() D2=()
+    for ((j = 0; j < ${#N_KEY[@]}; j++)); do
+      if [[ "${N_KIND[$j]}" == "death" ]]; then
+        i="${N_IDX[$j]}"
+        row="$(oe_lease_get "${L_ID[$i]}" 2>/dev/null | jq -r --argjson g "${L_GEN[$i]}" 'select(.state=="open" and .current_generation==$g)
+          | (.generations[] | select(.generation==$g) | "\(.binding.pid // "")|\(.binding.started // "")")' 2>/dev/null || true)"
+        if [[ "$row" != "${L_PID[$i]}|${L_ST[$i]}" ]]; then
+          echo "oe-vitals: ${L_DISP[$i]} の lease が走査のあいだに変わった（交代か閉じた）ので death を知らせない。"
+          continue
+        fi
+      fi
+      K2+=("${N_KEY[$j]}"); L2+=("${N_LINE[$j]}"); T2+=("${N_KIND[$j]}"); D2+=("${N_DISP[$j]}")
+    done
+    cnt="${#K2[@]}"
+    if [[ "$cnt" -gt 0 ]]; then
+      if [[ "$cnt" -eq 1 ]]; then
+        case "${T2[0]}" in
+          context) title="oe watchdog: context high · ${D2[0]}" ;;
+          death)   title="oe watchdog: process death · ${D2[0]}" ;;
+          *)       title="oe watchdog: blind · ${D2[0]}" ;;
+        esac
+        body="${L2[0]}"
+      else
+        title="oe watchdog: ${cnt} 件 · ${T2[0]} ${D2[0]} ほか"
+        body=""
+        for ((j = 0; j < cnt && j < 5; j++)); do body="${body}${body:+ / }${L2[$j]}"; done
+        if [[ "$cnt" -gt 5 ]]; then
+          body="${body} / ほか $((cnt - 5)) 件$( [[ "$do_latest" == "1" ]] && printf '（全件は latest.json にある）' )"
+        fi
+      fi
+      title="$(notify_text "$title")"; body="$(notify_text "$body")"
+      title="$(cut_text 200 "$title")"; body="$(cut_text 1900 "$body")"
+      m=0; wez notify "$title" "$body" 2>/dev/null || m=$?
+      last_title="$title"; last_rc="$m"; last_at="$(date +%s)"
+      echo "oe-vitals: FLAG ${cnt} 件 → wez notify rc=${m}"
+      for ((j = 0; j < cnt; j++)); do echo "  FLAG ${L2[$j]}"; done
+      # 届いたとき（終了コード0）だけ seen を書く。失敗した回は書かず、次の走査で送り直す。
+      if [[ "$m" -eq 0 ]]; then for ((j = 0; j < cnt; j++)); do SENT_KEYS+=("${K2[$j]}"); done; fi
+    fi
+  elif [[ "${#N_KEY[@]}" -gt 0 ]]; then
+    for ((j = 0; j < ${#N_KEY[@]}; j++)); do echo "  FLAG ${N_LINE[$j]}（知らせていない: $( [[ "$notify" == "0" ]] && echo 'OE_VITALS_NOTIFY=0' || echo 'wez が無い' )）"; done
+  fi
+  if [[ "${#SENT_KEYS[@]}" -gt 0 && -n "$OE_EVENT_DIR" ]]; then
+    if mkdir -p "$SEEN_DIR" 2>/dev/null; then printf '%s\n' "${SENT_KEYS[@]}" >> "$SEEN_FILE" 2>/dev/null || true
+    else err "seen cache dir を作成できませんでした（${SEEN_DIR}）— 二重通知抑止は無効・検知は継続"; fi
+  fi
+
+  # --- latest.json（launchd から動いた --write-latest の走査だけ）---
+  if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" ]] && mkdir -p "$SEEN_DIR" 2>/dev/null; then
+    local latest="${SEEN_DIR}/latest.json" prev="{}" sup_json="[]" commit tmpf horizon
+    [[ -r "$latest" ]] && prev="$(jq -c 'select(type=="object")' "$latest" 2>/dev/null || echo '{}')"
+    [[ -n "$prev" ]] || prev="{}"
+    horizon=$(( scan_start - 7200 ))
+    for ((i = 0; i < n; i++)); do
+      sup_json="$(printf '%s' "$sup_json" | jq -c --argjson prev "$prev" --argjson h "$horizon" --argjson now "$scan_start" \
+        --arg lid "${L_ID[$i]}" --arg ws "${L_WS[$i]}" --arg nm "${L_NM[$i]}" --arg disp "${L_DISP[$i]}" --argjson gen "${L_GEN[$i]}" \
+        --arg pid "${L_PID[$i]}" --arg st "${L_ST[$i]}" --arg v "${V_VERDICT[$i]}" --arg r "${V_REASON[$i]}" \
+        --arg ctx "${V_CTX[$i]}" --arg age "${V_AGE[$i]}" --arg pane "${V_PANE[$i]}" --argjson found "${V_FOUND[$i]}" '
+        ( [ ($prev.supervisors // [])[] | select(.lease_id == $lid and .generation == $gen) | (.recent // [])[] | select(.[0] >= $h) ]
+          + [[ $now, $found ]] ) as $rec
+        | . + [ { lease_id: $lid, workspace: $ws, supervisor_name: $nm, display: $disp, generation: $gen,
+                  binding: { pid: $pid, started: $st }, verdict: $v, reason: $r,
+                  context_pct: (if $ctx == "" then null else ($ctx | tonumber? // $ctx) end),
+                  beat_age_sec: (if $age == "" then null else ($age | tonumber) end), pane: $pane,
+                  recent: $rec, recent_scans: ($rec | length), recent_misses: ([ $rec[] | select(.[1] == 0) ] | length) } ]' 2>/dev/null || printf '%s' "$sup_json")"
+    done
+    commit="$(git -C "$BIN_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    tmpf="$(mktemp "${SEEN_DIR}/latest.json.XXXXXX" 2>/dev/null)" || tmpf=""
+    if [[ -n "$tmpf" ]] && jq -n --argjson prev "$prev" --argjson s "$scan_start" --argjson f "$(date +%s)" --arg commit "$commit" \
+         --arg dir "$(cd "${BIN_DIR}/.." && pwd -P)" --arg xpc "${XPC_SERVICE_NAME:-}" --arg rid "$pending_id" --argjson sups "$sup_json" \
+         --arg lt "$last_title" --arg lrc "$last_rc" --arg lat "$last_at" --argjson w "$WINDOW" --argjson t "$THRESHOLD" '
+         { format: 1, scan_started_at_epoch: $s, scan_finished_at_epoch: $f, engine_commit: $commit, engine_dir: $dir,
+           from_launchd: true, xpc_service_name: $xpc, window_sec: $w, threshold_pct: $t,
+           last_reinstall_id: (if $rid != "" then $rid else ($prev.last_reinstall_id // null) end),
+           reinstall_handled_this_scan: ($rid != ""),
+           open_supervisors: ($sups | length), supervisors: $sups,
+           last_notification: (if $lrc != "" then { at_epoch: ($lat | tonumber), title: $lt, rc: ($lrc | tonumber) } else ($prev.last_notification // null) end) }' \
+         > "$tmpf" 2>/dev/null && mv -f "$tmpf" "$latest" 2>/dev/null; then
+      echo "oe-vitals: latest.json を書いた（${latest}）"
+    else
+      [[ -z "$tmpf" ]] || rm -f "$tmpf" 2>/dev/null
+      err "latest.json を書けませんでした（${latest}）"
+    fi
+  fi
+  return 0
+}
+
+if [[ "$ALL" == "1" ]]; then
+  run_all || true
+  exit 0
+fi
+
 SUP="$(resolve_supervisor_pane "$OE_BOARD_FILE")"
 
 # --- 統括の lease を探す（#577 PR-4）---
 # 出力は lease_id（決まらなければ空）。決まらなかった理由は LEASE_NOTE に入れる（表示だけ）。
 LEASE_NOTE=""
-_real_dir() { (cd "$1" 2>/dev/null && pwd -P); }
 resolve_supervisor_lease() {
   declare -F oe_lease_get >/dev/null 2>&1 || return 0
   [[ -n "${OE_LEASE_DIR:-}" && -d "$OE_LEASE_DIR" ]] || return 0
@@ -405,13 +741,7 @@ age=$(( NOW_EPOCH - sup_ts ))
 # lease で決めたときは、plive は binding のプロセスの生死（上で決めた）。board で決めたときはペインの生死。
 [[ -n "$LEASE_LABEL" ]] || plive="$(liveness_of "$sup_pane")"
 
-is_fresh=0
-[[ "$sup_ts" -ge 0 && "$age" -le "$WINDOW" ]] && is_fresh=1
-over_threshold=0
-# context_pct は float でありうる（producer は数値化して書く）。bash の -gt は整数専用ゆえ awk で比較。
-if awk -v c="$sup_ctx" -v t="$THRESHOLD" 'BEGIN{ exit !((c+0) > (t+0)) }' 2>/dev/null; then
-  over_threshold=1
-fi
+vitals_judge "$plive" "$sup_ts" "$sup_ctx" "$age"
 
 # 2 検知器（設計SO の反証を反映して改訂）:
 #   death   : pane が tmux で **確定 gone**（`plive=="gone"`）のときのみ。beat 鮮度に依存しない。
@@ -423,12 +753,6 @@ fi
 #   context : fresh（beat 新鮮＝ctx 値が信頼可）かつ pane が gone でない（alive or ?）かつ ctx>T（mode1 中核）。
 #             ? でも fresh beat は「直近まで書けていた＝実質 alive」ゆえ context は degrade して動く。
 #   alive×stale / ?×stale は no-op（生存/不明を death に化かさない・hang 誤検知を実装しない）。
-flag_kind=""
-if [[ "$plive" == "gone" ]]; then
-  flag_kind="death"
-elif [[ "$is_fresh" -eq 1 && "$over_threshold" -eq 1 ]]; then
-  flag_kind="context"
-fi
 
 if [[ -z "$flag_kind" ]]; then
   if [[ "$is_fresh" -eq 1 ]]; then
