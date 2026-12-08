@@ -8,7 +8,11 @@ prediction: "SO の指摘をすべて手当てすると、現実にはまず起�
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-11-18-episode-509-oe-view-viewer-identity.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-09
+    ref: "#710"
+    state: followed
+    note: "設計SO の指摘を、起きるまでに要る出来事を数えて振り分け、plan の『手当てしない経路』に理由と一緒に書いた。1回目は『2人が同じ置き場を選ぶ』を2つの出来事と数えたが、片方が1回 --out を使うだけで起きたので、手当てする側に移した（1つの文書を指す有効な退任の申告を1つにする）。2つの prepare の重なりの競合は、設計SO で合意しなかった must だったので、残った差異として GATE 3 で owner に見せ、手当てしないと決まった。実装SO の4回目が挙げた重なりの窓も同じ経路に残した"
 ---
 SO の指摘は、手当てする前に「実際に起きる場面で、安全が変わるか」で振り分ける。指摘が成り立つのに、複数のことが数ミリ秒や1秒の窓に重なる必要があるなら、その経路は手当てせず、plan に「手当てしない経路」として理由と一緒に書く。owner への承認の問いにはしない。
 
