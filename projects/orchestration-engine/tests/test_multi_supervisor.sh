@@ -11,7 +11,7 @@ set -euo pipefail
 #   M1 互いの文書（引き継ぎ文書・席の宣言・判断ボードのデータと台帳）を書き換えた数が 0
 #   M2 B の操作の前後で A の lease の epoch・generation・席の宣言の現統括が変わらない
 #   M3 セッション名の要求が A と B で別の値で、B の交代のあとは代つき
-#   M4 合わせたページが build.py check を通り、各タブに自分のカードだけがある。key を重ねると E-C1 で止まる
+#   M4 合わせたページが build.py check を通り、統括ごとのタブに自分の部品だけが元の並びで入る。key を重ねると E-C1 で止まる
 #   M5 oe-vitals が統括ごとの席の宣言から自分の統括の lease を選び、A が死んでも B へ乗り換えない
 #   M6 負の場合がすべて止まり、lease・登記・席の宣言が増えも変わりもしない。同時の同じ名前は1つだけ通る
 #   M7 ほかの統括の key を自分の台帳に回収しようとすると断られる（誤回収 0）
@@ -137,9 +137,11 @@ ck  "M8: 2人の番号は重ならない" "yes" "$([ "$QA" != "$QB" ] && echo ye
 rc=0; python3 "$MERGE_PY" merge "$WS" --header "" >"$_TMP_DIR/m1.out" 2>"$_TMP_DIR/m1.err" || rc=$?; [ -z "${DEBUG_671:-}" ] || cat "$_TMP_DIR/m1.out" "$_TMP_DIR/m1.err" >&2
 ck  "M4: 合わせたページは build.py check を通る" "0" "$rc"
 MG="$WS/.oe/board-merged.json"
-ck  "M4: タブは2段・統括ごと" "d1,d2,r1,r2" "$(jq -r '[.tabs[].key] | join(",")' "$MG")"
-ck  "M4: A のタブには A のカードだけ" "i901_rollback_window" "$(jq -r '[.sections[] | select(.tab=="d1") | .cards[]?.key] | join(",")' "$MG")"
-ck  "M4: B のタブには B のカードだけ" "sup_beta_rollback_window" "$(jq -r '[.sections[] | select(.tab=="d2") | .cards[]?.key] | join(",")' "$MG")"
+ck  "M4: タブは統括ごとに1つ・段は1つ（#724）" "s0,sbeta" "$(jq -r '[.tabs[] | .key + (if has("row") then "!row" else "" end)] | join(",")' "$MG")"
+ck  "M4: A のタブには A のカードだけ" "i901_rollback_window" "$(jq -r '[.sections[] | select(.tab=="s0") | .cards[]?.key] | join(",")' "$MG")"
+ck  "M4: B のタブには B のカードだけ" "sup_beta_rollback_window" "$(jq -r '[.sections[] | select(.tab=="sbeta") | .cards[]?.key] | join(",")' "$MG")"
+ck  "M4: A のタブには A の部品が元の並びで入る（表も A のもの）" "decisions,table:i901_ の作業" "$(jq -r '[.sections[] | select(.tab=="s0") | .type + (if .type == "table" then ":" + ([.rows[].what] | join("/")) else "" end)] | join(",")' "$MG")"
+ck  "M4: B のタブには B の部品が元の並びで入る（表も B のもの）" "decisions,table:sup_beta_ の作業" "$(jq -r '[.sections[] | select(.tab=="sbeta") | .type + (if .type == "table" then ":" + ([.rows[].what] | join("/")) else "" end)] | join(",")' "$MG")"
 B0="$(hashes "${B_DOCS[@]}")"
 LA_EPOCH0="$(jq -r '.epoch' "$OE_LEASE_DIR/$LA.json")"; LA_GEN0="$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
 

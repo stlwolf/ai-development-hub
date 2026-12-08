@@ -11,9 +11,9 @@
 サブコマンド:
   merge        全員のデータを読んで1つのデータに合わせる（既定の置き場は、出し直す統括〔--header〕の置き場の
                board-merged.json。2人がほぼ同時に合わせても、互いの合わせたデータを上書きしない）。データが1つなら元と同じ
-               中身をそのまま写す（タブを足さない）。2つ以上なら「いま決めること」と「記録」の2段に統括ごとのタブを
-               置く（1段目に判定カードの節と選ぶ表、2段目にそれ以外の表）。合わせたあと、隣のスキル html-one-pager の
-               build.py check を通す（カードの key と Q・候補 の番号の統括どうしの重なりは、そこで止まる）。
+               中身をそのまま写す（タブを足さない）。2つ以上なら、部品のある統括ごとにタブを1つ置き（段は1つ）、その
+               統括の部品を元の並びのまま入れる。部品のある統括が1人だけならタブを置かない。合わせたあと、隣のスキル
+               html-one-pager の build.py check を通す（カードの key と Q・候補 の番号の統括どうしの重なりは、そこで止まる）。
   next-number  問いの番号（Q<数字>）か選ぶ表の候補の番号（候補<数字>）を、全員で共有のカウンタ（.oe/board-numbers.json）
                からロックの中で振る。全員のデータと台帳で使った最大の番号より小さい番号は振らない。
   latest-url   全員の台帳の published のうち、時刻が最も新しいものの URL と版を出す（読むだけ）。統括が1人なら、
@@ -26,6 +26,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -40,9 +41,8 @@ RESERVED_RE = re.compile(r"cockpit|i[0-9]+")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 Q_RE = re.compile(r"^Q([1-9][0-9]*)$")
 ROW_RE = re.compile(r"^候補([1-9][0-9]*)$")
-ROW_DECIDE = "いま決めること"
-ROW_RECORD = "記録"
 MAX_TABS_PER_ROW = 6
+PLAIN_TAB_NAME_RE = re.compile(r"[a-z][a-z0-9]{0,18}")
 LOCK_RETRY = 50
 LOCK_STALE_SEC = 600
 
@@ -163,27 +163,15 @@ def tab_label(name):
     return "統括 %s" % name if name else "統括（名前なし）"
 
 
-def selected_tables(sections):
-    names = set()
-    for s in sections:
-        if isinstance(s, dict) and s.get("type") == "decisions":
-            for c in s.get("cards") or []:
-                if isinstance(c, dict) and isinstance(c.get("select"), dict):
-                    for t in c["select"].get("tables") or []:
-                        names.add(t)
-    return names
-
-
-def split_sections(sections):
-    """判定カードの節と選ぶ表（元の並びのまま）と、それ以外の表に分ける。"""
-    picked = selected_tables(sections)
-    decide, record = [], []
-    for s in sections:
-        if isinstance(s, dict) and (s.get("type") == "decisions" or (s.get("type") == "table" and s.get("key") in picked)):
-            decide.append(s)
-        else:
-            record.append(s)
-    return decide, record
+def tab_key(name):
+    """統括のタブの key。並びの位置でなく名前から作るので、統括が増えても前からいる統括の key は変わらない（#724）。
+    タブの key の形（英小文字で始まり英小文字と数字だけ・20文字まで）は名前の形より狭いので、3つに分けて作る。
+    名前なしは s0、- を含まず19文字までの名前は s＋名前、それ以外は h＋名前の SHA-1 の先頭8文字。"""
+    if not name:
+        return "s0"
+    if PLAIN_TAB_NAME_RE.fullmatch(name):
+        return "s" + name
+    return "h" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
 
 
 def rekey_tables(sections, prefix):
@@ -231,23 +219,32 @@ def merge(ws, header_name=None):
         raise Bad("ヘッダーを取る統括「%s」のデータが無い" % (header_name or "名前なし"))
     base = next(d for n, _, d in datas if n == (header_name if header_name is not None else names[0]))
     out = {k: v for k, v in base.items() if k not in ("sections", "tabs", "answers")}
-    decide_tabs, record_tabs, decide_secs, record_secs = [], [], [], []
+    # 部品のある統括ごとに1つのタブを置き、その統括の部品を元の並びのまま入れる（#724）。表の key の前置きの順は、
+    # 部品の有無にかかわらずデータの並びの位置にする。ヘッダーは部品の有無にかかわらず --header の統括から取る。
+    filled = []
     for i, (name, _, d) in enumerate(datas, 1):
         secs = json.loads(json.dumps(d["sections"]))
         rekey_tables(secs, "t%d_" % i)
-        dec, rec = split_sections(secs)
-        if dec:
-            decide_tabs.append({"key": "d%d" % i, "label": tab_label(name), "row": ROW_DECIDE})
-            for s in dec:
-                s["tab"] = "d%d" % i
-                decide_secs.append(s)
-        if rec:
-            record_tabs.append({"key": "r%d" % i, "label": tab_label(name), "row": ROW_RECORD})
-            for s in rec:
-                s["tab"] = "r%d" % i
-                record_secs.append(s)
-    out["tabs"] = decide_tabs + record_tabs
-    out["sections"] = decide_secs + record_secs
+        if secs:
+            filled.append((name, secs))
+    if not filled:
+        raise Bad("部品のある統括が1人もいない（どの統括のデータも sections が空）")
+    if len(filled) == 1:
+        # 部品のある統括が1人だけなら、タブを置かない（1つだけのタブは何も分けない）
+        out["sections"] = filled[0][1]
+        return json.dumps(out, ensure_ascii=False, indent=2) + "\n", names
+    tabs, secs_out, seen = [], [], {}
+    for name, secs in filled:
+        key = tab_key(name)
+        if key in seen:
+            raise Bad("統括「%s」と「%s」のタブの key が重なる: %s" % (seen[key] or "名前なし", name or "名前なし", key))
+        seen[key] = name
+        tabs.append({"key": key, "label": tab_label(name)})
+        for s in secs:
+            s["tab"] = key
+            secs_out.append(s)
+    out["tabs"] = tabs
+    out["sections"] = secs_out
     return json.dumps(out, ensure_ascii=False, indent=2) + "\n", names
 
 

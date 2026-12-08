@@ -5,8 +5,10 @@
 
 見るもの:
   - データが1つなら、合わせた結果は元と同じ中身（統括が1人のときのページを変えない）
-  - 2つ以上なら「いま決めること」と「記録」の2段に統括ごとのタブを置き、build.py check を通る
-  - タブの key は位置から作る・表の key は前置きを付けて付け直す・カードの key は付け直さない
+  - 2つ以上なら、部品のある統括ごとにタブを1つ置き（段は1つ）、その統括の部品を元の並びのまま入れ、build.py check を通る（#724）
+  - 部品のある統括が1人だけならタブを置かない・1人もいなければ止まる・ヘッダーは --header の統括から取る
+  - タブの key は名前から作り、形に収まって重ならず、統括を足しても変わらない・表の key は前置きを付けて付け直す・
+    カードの key は付け直さない
   - カードの key と Q の番号が統括どうしで重なれば止まる
   - やめた統括（board.closed.json）は合わせない
   - 番号は共有のカウンタからロックの中で振り、使った番号より小さい番号を振らない・同時に振っても重ならない
@@ -22,12 +24,16 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(TESTS)
 MERGE_PY = os.path.join(SKILL, "merge.py")
 EXAMPLE = os.path.join(os.path.dirname(SKILL), "html-one-pager", "examples", "board.json")
 BUILD_PY = os.path.join(os.path.dirname(SKILL), "html-one-pager", "build.py")
+sys.path.insert(0, SKILL)
+import merge as merge_mod  # noqa: E402
+TAB_KEY_RE = re.compile(r"[a-z][a-z0-9]{0,19}")  # html-one-pager の build.py の TAB_KEY_RE と同じ形
 
 
 def run(*args):
@@ -123,20 +129,24 @@ class TestMerge(unittest.TestCase):
         with open(p, encoding="utf-8") as f, open(os.path.join(self.w.ws, ".oe", "board-merged.json"), encoding="utf-8") as g:
             self.assertEqual(f.read(), g.read())
 
-    def test_two_supervisors_two_rows(self):
-        self.w.put("", example())
-        self.w.put("beta", shifted(example(), "sup_beta_", 100))
+    def test_two_supervisors_one_tab_each(self):
+        a = example()
+        b = shifted(example(), "sup_beta_", 100)
+        self.w.put("", a)
+        self.w.put("beta", b)
         rc, _, err = run("merge", self.w.ws)
         self.assertEqual(rc, 0, err)
         m = self.w.merged()
-        self.assertEqual([t["key"] for t in m["tabs"]], ["d1", "d2", "r1", "r2"])
-        self.assertEqual([t["row"] for t in m["tabs"]], ["いま決めること"] * 2 + ["記録"] * 2)
-        self.assertEqual([t["label"] for t in m["tabs"]], ["統括（名前なし）", "統括 beta"] * 2)
-        # 1段目のタブには判定カードと選ぶ表だけ、2段目には残りの表だけ
-        for s in m["sections"]:
-            if s["tab"].startswith("r"):
-                self.assertEqual(s["type"], "table")
-                self.assertFalse(s.get("key", "").endswith("trial_shops"))
+        # 段は1つ（row を書かない）で、統括ごとにタブが1つ。key は名前から作る（#724）
+        self.assertEqual(m["tabs"], [{"key": "s0", "label": "統括（名前なし）"}, {"key": "sbeta", "label": "統括 beta"}])
+        # 各タブには、その統括の部品（判定カードの節と表）が元の並びのまま入る
+        def shape(secs, prefix=""):
+            return [(s["type"], s.get("title"), s.get("key") and s["key"][len(prefix):]) for s in secs]
+        for key, prefix, src in (("s0", "t1_", a), ("sbeta", "t2_", b)):
+            got = [s for s in m["sections"] if s["tab"] == key]
+            self.assertTrue(all(s["key"].startswith(prefix) for s in got if s.get("key")))
+            self.assertEqual(shape(got, prefix), shape(src["sections"]))
+        self.assertEqual([s["tab"] for s in m["sections"]], ["s0"] * len(a["sections"]) + ["sbeta"] * len(b["sections"]))
         # カードの key は付け直さない・表の key は位置の前置き・選び方の tables も同じに直す
         keys = [c["key"] for s in m["sections"] if s["type"] == "decisions" for c in s["cards"]]
         self.assertIn("rollback_window", keys)
@@ -147,6 +157,63 @@ class TestMerge(unittest.TestCase):
         sel = [c["select"]["tables"] for s in m["sections"] if s["type"] == "decisions" for c in s["cards"] if "select" in c]
         self.assertIn(["t1_trial_shops"], sel)
         self.assertIn(["t2_sup_beta_trial_shops"], sel)
+
+    def test_only_one_with_parts_has_no_tabs(self):
+        empty = example()
+        empty["sections"] = []
+        empty["title"] = "部品の無い統括の判断ボード"
+        b = shifted(example(), "sup_beta_", 100)
+        self.w.put("", empty)
+        self.w.put("beta", b)
+        rc, _, err = run("merge", self.w.ws)          # build.py check まで通る
+        self.assertEqual(rc, 0, err)
+        m = self.w.merged()
+        self.assertNotIn("tabs", m)
+        self.assertFalse(any("tab" in s for s in m["sections"]))
+        # ヘッダーは部品が0でも --header の統括（既定は先頭の名前なし）から取る。表の key の前置きはデータの並びの位置
+        self.assertEqual(m["title"], "部品の無い統括の判断ボード")
+        self.assertIn("t2_sup_beta_trial_shops", [s.get("key") for s in m["sections"] if s["type"] == "table"])
+        self.assertEqual(len(m["sections"]), len(b["sections"]))
+
+    def test_none_with_parts_stops(self):
+        for name in ("", "beta"):
+            d = example()
+            d["sections"] = []
+            self.w.put(name, d)
+        rc, _, err = run("merge", self.w.ws, "--no-check")
+        self.assertEqual(rc, 1)
+        self.assertIn("1人もいない", err)
+
+    def test_tab_keys_fit_and_do_not_collide(self):
+        names = ["", "pages", "a" * 19, "a" * 20, "b" * 24, "a-b", "ab", "x-" + "y" * 22]
+        keys = [merge_mod.tab_key(n) for n in names]
+        for n, k in zip(names, keys):
+            self.assertTrue(TAB_KEY_RE.fullmatch(k), (n, k))
+            self.assertTrue(merge_mod.valid_name(n) or n == "", n)
+        self.assertEqual(len(set(keys)), len(keys))
+        self.assertEqual(keys[:3], ["s0", "spages", "s" + "a" * 19])
+
+    def test_tab_keys_do_not_move_when_a_supervisor_is_added(self):
+        self.w.put("", example())
+        self.w.put("pages", shifted(example(), "sup_pages_", 100))
+        rc, _, err = run("merge", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        before = {t["label"]: t["key"] for t in self.w.merged()["tabs"]}
+        self.w.put("docs", shifted(example(), "sup_docs_", 200))   # 名前の並びで pages より前に入る
+        rc, _, err = run("merge", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        after = {t["label"]: t["key"] for t in self.w.merged()["tabs"]}
+        self.assertEqual(len(after), 3)
+        for label, key in before.items():
+            self.assertEqual(after[label], key)
+
+    def test_tab_key_overlap_stops(self):
+        self.w.put("", example())
+        self.w.put("beta", shifted(example(), "sup_beta_", 100))
+        with mock.patch.object(merge_mod, "tab_key", lambda name: "same"):
+            with self.assertRaises(merge_mod.Bad) as cm:
+                merge_mod.merge(self.w.ws)
+        self.assertIn("重なる", str(cm.exception))
 
     def test_header_from_named(self):
         a = example()

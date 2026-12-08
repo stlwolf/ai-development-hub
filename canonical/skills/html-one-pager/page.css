@@ -1,4 +1,4 @@
-/* layout: 1列。上から、送り元・版と状態・タイトル・なぜ・関連リンクのヘッダー、答え方の帯、部品、返答の文 */
+/* layout: 1列。上から、送り元・版と状態・タイトル・なぜ・関連リンクのヘッダー、答え方の案内（貼り付かない）、タブの帯（タブのあるページだけ・JS が動くと上に貼り付く）、部品、返答の文 */
 :root {
   --bg: #f5f6f4;
   --surface: #ffffff;
@@ -110,24 +110,26 @@ code {
 
 .hp { display: grid; gap: 18px; min-width: 0; }
 .hp-head { display: grid; gap: 4px; min-width: 0; }
-/* ヘッダーと group の送り元: 左に項目名・右に値の表。幅の広い画面では2列に並べ、狭い画面では縦に積む */
+/* ヘッダーと group の送り元: 左に項目名・右に値の表。表の幅が 24em の列を2つ取れるときだけ2列に並べ（2列まで）、
+   取れなければ縦に積む（#724）。2列の幅は 50% から列のあいだ（24px）の半分を引いたもの */
 .hp-meta {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(24em, calc(50% - 12px))), 1fr));
   column-gap: 24px;
   border-top: 1px solid var(--line);
 }
+/* 値が項目名の横に1行で収まらない行だけ、値を項目名の下に回す（値を語の途中で折り返さない・#724） */
 .hp-meta-row {
-  display: grid;
-  grid-template-columns: 6.5em minmax(0, 1fr);
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
   padding: 5px 2px;
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
-.hp-meta dt { color: var(--muted); }
-.hp-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.hp-meta dt { color: var(--muted); flex: 0 0 6.5em; }
+.hp-meta dd { margin: 0; flex: 1 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .hp-title {
   font-size: 28px;
   font-weight: 700;
@@ -160,9 +162,9 @@ code {
 }
 .hp-links li { min-width: 0; overflow-wrap: anywhere; }
 
+/* タブの帯を入れる箱。上に貼り付くのは、tabs.js が動いて帯に data-on を付けたときだけである。JS が動かない表示では、
+   帯は上に置いた目次になり、飛んだ先を隠さない（#724） */
 .hp-bar {
-  position: sticky;
-  top: env(safe-area-inset-top, 0px);
   z-index: 2;
   background: var(--bg);
   padding-block: 8px;
@@ -170,6 +172,9 @@ code {
   gap: 2px;
   border-bottom: 1px solid var(--line);
 }
+.hp-bar:has(.hp-tabbar[data-on]) { position: sticky; top: env(safe-area-inset-top, 0px); }
+/* 全部推奨どおりの案内と保存の状態。貼り付かず、目的の文と同じく本文の流れに置く（#724） */
+.hp-guide { display: grid; gap: 2px; }
 .hp-allrec { margin: 0; font-size: 16px; max-width: 68ch; }
 .hp-store { margin: 0; font-size: 15px; color: var(--muted); min-height: 1.4em; }
 .hp-store.is-bad { color: var(--bad); }
@@ -412,25 +417,27 @@ code {
   outline-offset: 2px;
 }
 
-/* ページの中のアンカー（本文の Q2・候補4 のリンク）で飛んだ先のカードと行。上に余白を取り、枠の色で示す。 */
+/* ページの中のアンカー（本文の Q2・候補4 のリンク）で飛んだ先のカードと行。上に余白を取り、枠の色で示す。
+   余白には上端の安全域を足す（安全域を覆う body::before に上端を隠させない・#724）。 */
 .hp-card:target, .hp-table tr:target {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  scroll-margin-top: 16px;
+  scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 16px);
 }
-/* 答える部品のあるページでは、上に貼り付く帯（.hp-bar）が飛んだ先の上端を隠さないよう、帯の高さのぶん余白を足す。
-   帯の高さは、保存できない表示の長い文のとき、幅 600px 以上で 84px、それより狭いと 128px だった（実測）。 */
-.hp:has(.hp-bar) .hp-card:target, .hp:has(.hp-bar) .hp-table tr:target { scroll-margin-top: 104px; }
 
 @media (max-width: 560px) {
-  .hp:has(.hp-bar) .hp-card:target, .hp:has(.hp-bar) .hp-table tr:target { scroll-margin-top: 148px; }
   .hp-title { font-size: 23px; }
   .hp-meta { grid-template-columns: minmax(0, 1fr); }
   .hp-card { padding: 14px; }
   .hp-table, .hp-table thead, .hp-table tbody, .hp-table tr, .hp-table td { display: block; width: 100%; }
   .hp-table thead { display: none; }
   .hp-table tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
-  .hp-table td { border: 0; padding: 3px 0; }
+  .hp-table td { border: 0; padding: 3px 0; overflow-wrap: anywhere; }
+  /* 行を縦に積む幅では、表を包む箱を横送りの箱にしない。箱がスクロールの箱だと、行へ飛んだときに行の上の余白
+     （scroll-margin-top）が効かず、行が上に貼り付く帯の下に隠れる（#724・Chrome で測った）。横送りが無くなるので、
+     表の中の折り返さない指定も外す */
+  .hp-table-wrap { overflow-x: visible; }
+  .hp-table th, .hp-table td.hp-no, .hp-table .hp-refs a, .hp-table .hp-chip, .hp-table .hp-tag { white-space: normal; overflow-wrap: anywhere; }
   .hp-table td::before { content: attr(data-label); display: block; font-size: 14px; color: var(--muted); }
   /* 素の表には data-label が無いので行を積まず、表の中だけを横に送る（ページは揺れない） */
   :where(.hp-main table:not([class])) { display: block; overflow-x: auto; }
@@ -440,11 +447,12 @@ code {
 }
 
 /* タブ（#558）。ここから下の規則は、タブのあるページの要素（hp-tab で始まる class・帯を持つページ）にだけ当たる。
-   帯（.hp-tabbar）は上に貼り付く箱（.hp-bar）の中にあり、段ごとに1行で、左に段の名前、段の中だけを横に送る。 */
+   帯（.hp-tabbar）は上に貼り付く箱（.hp-bar）の中にあり、段ごとに1行で、左に段の名前、段の中だけを横に送る。
+   段の名前は段の幅の 40% までにし、長い名前は末尾を … にする（タブの並びの幅を残す・全文は title・#724）。 */
 .hp-bar:has(.hp-tabbar) { padding-bottom: 0; }
 .hp-tabbar, .hp-tabset { display: grid; min-width: 0; }
 .hp-tabrow { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.hp-tabrow:has(> .hp-tabrow-name) { grid-template-columns: auto minmax(0, 1fr); }
+.hp-tabrow:has(> .hp-tabrow-name) { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
 .hp-tabrow + .hp-tabrow { border-top: 1px solid var(--line); }
 .hp-tabrow-name {
   align-self: center;
@@ -455,6 +463,8 @@ code {
   font-weight: 700;
   letter-spacing: .03em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hp-tabrow-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .hp-tab {
@@ -493,12 +503,16 @@ code {
 /* JS が動かない表示では、すべてのパネルを縦に並べ、あいだに区切りの線を引く */
 .hp-main:has(> .hp-tabpanel) { gap: 36px; }
 .hp:not(:has(.hp-tabbar[data-on])) .hp-tabpanel + .hp-tabpanel { border-top: 1px solid var(--line); padding-top: 36px; }
-/* ページの中のリンクで飛ぶ先（パネル・カード・表の行・本文の id）が、貼り付く箱に隠れないようにする。
-   --hp-bar-h は tabs.js が測った箱の高さで、JS が動かない表示では見込みの値を使う。上の :target の規則に勝たせるため、
-   カードと表の行は、上の規則（.hp:has(.hp-bar) .hp-table tr:target は詳細度 0,4,1）より詳細度の高い選び方を足す */
+/* ページの中のリンクで飛ぶ先（パネル・カード・表の行・本文の id）の上の余白。2つの層にする（#724）。
+   基本の余白（上端の安全域＋16px）は、タブのあるページのすべての飛ぶ先に当てる（JS が動かない表示でも本文の id が余白を持つ）。
+   帯が貼り付いているとき（帯に data-on）だけ、tabs.js が測った箱の高さ（--hp-bar-h）を足す。見込みの値は持たない。
+   カードと表の行は、上の :target の規則（詳細度 0,2,0 と 0,2,1）より詳細度の高い選び方を足す。data-on の規則は基本の規則より詳細度が高い */
 .hp:has(.hp-tabbar) .hp-main [id],
 .hp:has(.hp-tabbar) .hp-main .hp-card[id]:target,
-.hp:has(.hp-tabbar) .hp-main .hp-table tr[id]:target { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 160px) + 16px); }
+.hp:has(.hp-tabbar) .hp-main .hp-table tr[id]:target { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 16px); }
+.hp:has(.hp-tabbar[data-on]) .hp-main [id],
+.hp:has(.hp-tabbar[data-on]) .hp-main .hp-card[id]:target,
+.hp:has(.hp-tabbar[data-on]) .hp-main .hp-table tr[id]:target { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px); }
 @media (max-width: 560px) {
   .hp-tabrow-name { min-width: 0; padding-right: 8px; font-size: 13.5px; }
   .hp-tab { padding: 6px 10px; }
