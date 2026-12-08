@@ -200,3 +200,13 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 - `canonical/skills/doc-flow-guardrail/SKILL.md` の ④ の手順1・4・5・6 と後継の段落、③ の手順5 を、plan の DJ-10 のとおり直した。手順6 の「申告を直す」は retire が照らす自己申告の表のことなので、「自己申告を直す」と書き、退任の申告と分けた。
 - `bin/oe-handoff` の冒頭の注記と usage（take の `--handoff` を必須の形にした・`OE_HANDOFF_FILE` を take が読まないこと・`OE_LEASE_DECLARATION_TTL_SEC`）、`lib/lease.sh` の冒頭（記録の形・期限の env・戻り値 12）を直した。
 - 配る文書の足した行で「申告」が「退任の申告」か「自己申告」の形でしか出ないことを grep で確かめた。シェルのファイル（注記と usage）を触ったので、plan のとおり GATE I1 をもう一度通す。
+
+## GATE I1 をもう一度（I1-4 のあと・2026-12-09）
+
+- I1-4 で `bin/oe-handoff` と `lib/lease.sh` の注記と usage を触ったので、I1-4 の commit `5952874` の写しで engine の試験 61本を両方の lane でもう一度回した（16分）。各試験の終了コードと最後の PASS の行、落ちた行の一覧は、I1-3 の commit の回とまったく同じだった。shellcheck は2つのファイルとも指摘が無かった。
+- 本物の状態: 1回目の GATE I1 のあとに写したハッシュと比べると、同じ2つの lease の記録のファイルがまた変わっていた。別のワークスペースの名前のある統括の lease が、20:28Z（UTC）に generation 2 から 3 に進んでいて、子の委譲の lease の epoch も同じ分に増えていた。本物の統括の計画的な交代で、試験は一時ディレクトリの lease だけを使うので、試験が書いたものではない。席の宣言と引き継ぎ文書のハッシュは変わっていなかった。この統括の交代は、修正の前の engine（本体のチェックアウトの `~/bin/oe`）で行われたので、lease に退任の申告は無い。
+
+## I2-1: engine の decision（2026-12-09）
+
+- `docs/decisions/2026-12-09-decision-710-take-retire-declaration.md` を置いた。決定は、take が前任の有効な退任の申告と `--handoff` の文書を照らすこと・退任の申告を lease の記録に置き binding 本人だけが prepare で書くこと・期限・`--handoff` を必須にすること・1つの文書を指す有効な退任の申告を1つにすること・take が前任の lease を作らないこと・修正の前に prepare した交代に例外を作らないこと・ひな形の置き方の8つである。決めていないことに、2つの統括の prepare が重なったときの競合・席の宣言と文書の両方の取り違え・codex で動く統括の交代・#495 との関係を書いた。
+- decision の中の lib と oe-handoff についての記述（期限の検査が `CLAUDE_PID` の確かめより先・退任の申告を書いても消しても epoch を増やさない・同じ文書かを文字列か `-ef` で決める・ひな形を noclobber で置く）は、`lib/lease.sh` と `bin/oe-handoff` を読んで合わせた。status は draft にし、PR を ready にするときに plan・episode とそろえる。
