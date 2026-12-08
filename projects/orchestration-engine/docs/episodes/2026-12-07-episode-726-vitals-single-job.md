@@ -280,3 +280,10 @@ follow-up の候補（起票はしない。統括への報告に書く）:
 - 偽物の `launchctl` の記録で、試験ファイル自身が記録の置き場を決めていない呼び出しは100件で、すべて `print gui/<uid>/com.stlwolf.oe-vitals`（`register root` と `take` の表示の読み出し）だった。書き換える呼び出しは無かった。
 - 偽物を渡していない53の試験ファイルに、外から偽物と記録の置き場を渡して回した。`launchctl` を呼んだのは `test_oe_entry_identity.sh` の5件だけで、これは偽物を渡すファイル（`test_handoff_take.sh` など）を入口越しに回し直す試験である。偽物を渡していないファイルが、新しく足した `launchctl` の呼び出しに届く経路は無かった。
 - `latest.json` を書く試験は、どれも `OE_EVENT_DIR` を一時ディレクトリにしている（`test_oe_vitals.sh` の `runall`・`test_launchd_job.sh`・`test_handoff_take.sh` の [40]〜[42]）。plist を書く試験は、どれも `HOME` を一時ディレクトリにしている。本物の見張りの記録の置き場には `cron.log` と `seen` のほかのファイルが無い。
+
+## I1-6: マージの前の実物の確かめ（何も書かない・2026-12-08）
+
+- worktree の `oe-vitals` を、`OE_VITALS_NOTIFY=0` で、本物の lease の記録に `--all` と `--all --write-latest` の2回当てた（`OE_EVENT_DIR` は既定のまま・`--install` は付けない）。どちらも終了コード0だった。
+- 開いている統括7人が全員判定された。この Mac のほかのリポジトリの統括と、hub の名前の無い統括と、2人目の統括 pages を含む。pages は、いまの job では見張られていなかった統括である。判定は、健全5人・閾値を超えた統括（context）1人・death 1人だった。death の1人は、binding のプロセスが無いまま開いている lease で、移行のときは積み残しとして「見張りを置き直した」の知らせに人数で載る分である。拍動が見つからない統括と、拍動が古い統括は0人だった。拍動が見つからない回が減ったかは、この1回では言えない（#735 で調べる）。
+- `--write-latest` の回は、launchd から動いた走査ではないので `latest.json` を書かないと出し、書かなかった。
+- 回す直前と直後に、見張りの記録の置き場のファイルの一覧と要約値を取った。ファイルは `cron.log` と `seen` の2つのままで、`seen` の要約値も `cron.log` の要約値も変わらなかった（あいだにいまの job は動いていない）。新しい名前のファイルは無かった。出力は本体のチェックアウトの `tmp/726-vitals-single-job/impl/i1-6/` にある（ほかのリポジトリの名前を含むので commit しない）。
