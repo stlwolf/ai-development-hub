@@ -225,3 +225,58 @@ follow-up の候補（起票はしない。統括への報告に書く）:
 - `cron.log` が大きくなり続ける件。
 - `oe-confirm` のひな形がまだ古い `launchctl load` を使っている件（「人が手で打つ」手順の一覧にも載せる）。
 - 今の `oe_hs_watchdogs` が本物の `launchctl list` を直に読み、試験の出力が手元の Mac の状態で変わりうる件。
+
+## I: 実装に着手（2026-12-08）
+
+- owner が 2026-12-08 に plan を承認した（承認した版は commit `62e3a6d`・draft PR #729 の head）。plan を書いた子は文脈の使用量が 90% に届いたので、実装は別の子が同じ worktree とブランチで引き継いだ。範囲は plan の GATE I1-0 から I4 までで、マージ・移行（本物の環境での `oe vitals --install`）・sync・issue を閉じることは含まない。
+- 統括から2つの補足を受けた。1つ目は、拍動が見つからない原因の残りを #735 として起票済みであること（follow-up の行き先にする）。2つ目は、plan で置き直しの記録を「印」、知らせの見出しを「題」と呼んでいたが、どちらも登録された用語ではないので、コードの注記・試験名・知らせの文・decision・README では使わないこと。置き直しの記録はファイルの名前 `reinstall-pending.json` で呼び、知らせの見出しは「タイトル」と書く。plan の文の置き換えは「ゲート3 のあとの変更」節で補正として申告する。
+
+## GATE I1-0: 試験を回す前の本物の状態と件数（2026-12-08）
+
+- 本物の状態を、本体のチェックアウトの `tmp/726-vitals-single-job/impl/gate-i1-0/real-state-before.txt` に写した（読むだけのコマンドで取った）。中身は、`~/Library/LaunchAgents/com.stlwolf.*.plist` の2つのファイルの sha256、`launchctl print` の `com.stlwolf.oe-vitals` と `com.stlwolf.oe-confirm` の `program` と `arguments`、見張りの記録の置き場のファイル名（`cron.log` と `seen` の2つだけ）である。いまの job は、本体のチェックアウトの `bin/oe-vitals` を引数なしで動かしている。
+- 変更の前の engine の試験は 58 ファイルで、bash 5.2.37 と bash 3.2.57 のどちらでも 57 ファイルが通り、`test_prompt_receipt.sh` の [8] の1件（「ok を名乗った検査は 0 件」が 1 件になる）だけが落ちた。この1件は変更の前から落ちている。`oe-selfcheck` のどれかの検査が、この Mac では ok を返すためで、この issue の変更とは関係しない（変更のあとも同じ件数で落ちるかを GATE I1 で見る）。
+
+## I1-1 から I1-3: 偽物の launchctl・置き直しの lib・全員を見る走査（2026-12-08）
+
+- I1-1（`7bda9b3`）: 偽物の `launchctl` を足し、plan の DJ-3「試験の側の守り」の一覧の6つの試験のファイルの冒頭で渡した。偽物は既定で何もせず終了コード1を返す。
+- I1-2（`500092c`）: `lib/launchd-job.sh`、ひな形、`--probe`、`tests/test_launchd_job.sh`（115件）。plan の step に名前が無いものを1つ足した。積み残し（前の job を外した時点で binding のプロセスが無い統括）を記録するために、開いている統括の lease を全部出す関数を `lib/lease.sh` に足した（`oe_lease_open_supervisors`）。試験が1つの誤りを見つけた。`plutil -extract … raw` は値のあとに改行を付けるので、読み込まれている job の引数と正本の引数の比べ方がずれ、置いた直後の確かめが必ず「確かめられない」になっていた。
+- I1-3（`2da388f`）: `--all`・`--write-latest`・`--install` と、拍動を探す2つの関数（`oe_hb_snapshot`・`oe_hb_pick_for_lease`）。`tests/test_oe_vitals.sh` に 81件を足した（[27]〜[43]）。plan が決めていない細部は次のように決めた。
+  - 積み残しの binding は、seen に今の death のキーの形（`death|<lease>|<generation>|<pid>|<開始時刻>`）で入れ、置き直しの識別子も `reinstall|<識別子>` で入れる。「見張りを置き直した」の知らせは、まとめた知らせとは別の1件として出す。
+  - 拍動の sidecar は1回の走査で1回だけ読み、全員の判定に使う。
+  - 知らせのタイトルと本文は、バイトで切ってから `iconv -c` で途中で切れた文字を落とす。launchd から動くとロケールが C になり、`${var:0:200}` がバイトで切って日本語の文字を壊すためである。バイトで 200 以下なら文字でも 200 以下になる。
+  - `blind` の記録（`blind-since`）は、plan の「`--write-latest` の無い `--all` は書かない」のとおり、`--write-latest` の走査が書く。手で `--write-latest` を付けた走査も書くが、`latest.json` は launchd から動いた走査だけが書く。
+- 陽性対照を2つ確かめた。
+  - 統括が2人いるワークスペースと別のワークスペースの1人という同じ足場に、変更の前のコード（`660bac7`）をいまの job と同じ打ち方（`OE_BOARD_FILE` に名前の無い統括の席の宣言）で当てた。出力は「現統括 %21は健全（… ctx=40% …）→ 検知なし。」の1行だけで、閾値を超えた pages（ctx 91%）は判定されず、知らせは0件だった。変更のあとのコードの `--all` は3人を判定し、pages だけを「oe watchdog: context high · alpha-repo/pages」で知らせた。試験そのもの（[27]）を変更の前のコードに当てると、`--all` を知らない引数として終了コード2で止まるので、落ちる理由が「2人目を見ていない」ことにならない。そのため、いまの job の打ち方で当てて確かめた。足場と結果は本体のチェックアウトの `tmp/726-vitals-single-job/impl/positive-control/` にある。
+  - 走査を始めたあとに書き直された sidecar: 同じ足場で、拍動を探す時刻を走査の始めにすると見つからず（[31] の陽性対照）、変更していない1人を見る走査も見つけない。拍動の時刻を走査の始めより前にすると1人を見る走査も見つけるので、見つからなかった理由は時刻だけである。
+- 試験が壊れた実装を落とすかを、3か所を一時的に壊して確かめた（拍動を探す時刻を走査の始めにする・death の直前の読み直しを外す・知らせが失敗しても seen を書く）。それぞれ [31]・[35]・[36] が落ち、元に戻すと 165件すべて通った。
+
+## GATE I1-3: 試験の一式と本物の状態（2026-12-08）
+
+- engine の試験を、bash 5.2.37 と bash 3.2.57 のどちらでも 59 ファイル回した。GATE I1-0 の件数と違ったのは、新しい `test_launchd_job.sh`（115件）と、`test_oe_vitals.sh` が 84件から 165件に増えたことだけだった。`test_prompt_receipt.sh` の [8] は bash 5 の回では変更の前と同じく落ち、bash 3.2 の回では通った。この Mac の `oe-selfcheck` の検査の結果で変わる件で、回によって違う。
+- 本物の状態を取り直し、GATE I1-0 の写しと同じだった。試験の外から偽物の `launchctl` を呼んだ記録は0件だった。
+
+## 直したこと: 走査を始めたあとに書かれた reinstall-pending.json（2026-12-08）
+
+- plan の「「知らせが届く」を何で確かめるか」節（DJ-5）は、走査を始めた時刻より前に書かれた `reinstall-pending.json` だけを受け持つと決めている。I1-3 の実装はこの条件を見ておらず、走査の途中で置き直しが書いた記録を、その走査が受け持ちうる形だった。`written_at_epoch` が数で、走査を始めた時刻以下のときだけ受け持つように直し、試験 [37b] を足した（`5d73519`）。書いた時刻が走査より後なら知らせず、記録を残し、次の走査が受け持つ。
+- 置き直しの lib の注記と試験名から「印」を外した（`18ca1dd`・振る舞いは変えていない）。
+
+## I1-4: selfcheck・take・register root（2026-12-08・`ba30dce`）
+
+- `oe-selfcheck` に `vitals-freshness` を足した（上限 2700 秒・`OE_SELFCHECK_VITALS_MAX_AGE_SEC`）。新しい試験ファイル `tests/test_oe_selfcheck.sh`（17件）に置いた。
+- `oe handoff take` の見張りの段は、「oe-vitals の最終走査は確かめられない」の代わりに `vitals-freshness` を出し、古ければ `launchctl print` の材料を並べる。成功で終わるすべての出口（席の宣言が既に自分を指して早く終わる出口を含む）で `oe-vitals --install` を呼び、結果を「済んだこと」か「済んでいないこと」に入れる。置き直しに失敗しても終了コードは変えない。`--install` を呼ぶ先は `OE_HANDOFF_VITALS` で差し替えられる（ほかの差し替えの口と同じ形）。`tests/test_handoff_take.sh` に [38]〜[43] を足した（143件から 169件）。
+- `oe register root` は置き直さず、job の状態・鮮度・自分の lease が見張りの対象かを標準エラーに出す。`tests/test_oe_register.sh` に [18] を足した（67件から 79件）。試験の中で、偽物の `launchctl` に渡したのが `print` だけで、plist が書かれていないことも見る。
+- take と register root の出力を試験の外で写して読み、文の形を確かめた（置き直した・何もしない・守りに当たった・失敗の4つの場合）。
+
+## I1-5: README と oe-vitals の注記（2026-12-08・`02ae7d8`）
+
+- `bin/README.md` の oe-vitals の節に、`--all`・`--install`・`--probe` の使い方、`--all` が書く記録、job の置き方と、戻し方（緊急の回避）を書き、「owner が cron / launchd に登録する」配線の項を消した。take の「確かめられないこと」の oe-vitals の項と、`oe-selfcheck` の表と、環境変数の表を直した。
+- `oe-vitals` の冒頭の注記の #671 の段落（統括ごとに job を1本ずつ）は、1人を見る走査の選び方として残し、#726 で1本の job に置き換えたことを書いた。
+
+## GATE I1: 試験・shellcheck・本物の状態（2026-12-08）
+
+- engine の試験を、bash 5.2.37 と bash 3.2.57 のどちらでも 60 ファイル回し、すべて通った。GATE I1-0 の件数と違うのは新しい場合だけである: `test_launchd_job.sh`（新しく 115件）・`test_oe_selfcheck.sh`（新しく 17件）・`test_oe_vitals.sh`（84件から 170件）・`test_handoff_take.sh`（143件から 169件）・`test_oe_register.sh`（67件から 79件）。`test_prompt_receipt.sh` の [8] は今回どちらの bash でも通った（GATE I1-3 の記録のとおり、この Mac の状態で変わる件）。
+- 変えたスクリプトと足したスクリプトの `shellcheck` の警告は、engine のフォルダから回して、変更の前後ともに0件だった。
+- 本物の状態を取り直し、GATE I1-0 の写しと同じだった（`~/Library/LaunchAgents` の plist の要約値・`launchctl print` の引数・見張りの記録の置き場のファイル名）。
+- 偽物の `launchctl` の記録で、試験ファイル自身が記録の置き場を決めていない呼び出しは100件で、すべて `print gui/<uid>/com.stlwolf.oe-vitals`（`register root` と `take` の表示の読み出し）だった。書き換える呼び出しは無かった。
+- 偽物を渡していない53の試験ファイルに、外から偽物と記録の置き場を渡して回した。`launchctl` を呼んだのは `test_oe_entry_identity.sh` の5件だけで、これは偽物を渡すファイル（`test_handoff_take.sh` など）を入口越しに回し直す試験である。偽物を渡していないファイルが、新しく足した `launchctl` の呼び出しに届く経路は無かった。
+- `latest.json` を書く試験は、どれも `OE_EVENT_DIR` を一時ディレクトリにしている（`test_oe_vitals.sh` の `runall`・`test_launchd_job.sh`・`test_handoff_take.sh` の [40]〜[42]）。plist を書く試験は、どれも `HOME` を一時ディレクトリにしている。本物の見張りの記録の置き場には `cron.log` と `seen` のほかのファイルが無い。
