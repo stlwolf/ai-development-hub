@@ -48,7 +48,7 @@ source "${BIN_DIR}/../lib/event-bus.sh" || true
 # セッション名の要求（#576）。root で label が cockpit のときだけ書く。
 # shellcheck source=../lib/session-title.sh
 source "${BIN_DIR}/../lib/session-title.sh" || true
-# 統括の見張り oe-vitals の job の状態と鮮度を読む（#726）。root で出すだけで、置き直さない。
+# 統括の見張り oe-vitals の job の状態と鮮度を読む（#726）。root で出すだけで、再インストールしない。
 # shellcheck source=../lib/launchd-job.sh
 source "${BIN_DIR}/../lib/launchd-job.sh" || true
 
@@ -158,8 +158,8 @@ warn_unnamed_peer() {
   done
 }
 
-# root: 統括の見張り oe-vitals（#726）の状態を標準エラーに出す。置き直さない（置き直すのは oe handoff take の最後と
-# oe vitals --install）。出すのは、job が読み込まれているか・最終走査の記録（latest.json）の鮮度・自分の lease が
+# root: 統括の見張り oe-vitals（#726）の状態を標準エラーに出す。再インストールしない（再インストールするのは oe handoff take の最後と
+# oe vitals --install）。出すのは、job がロードされているか・最終走査の記録（latest.json）の鮮度・自分の lease が
 # 見張りの対象か（開いた統括の lease の、いまの generation の binding が自分のプロセスか）である。終了コードは変えない。
 # lease の無い統括は、全員を見る走査に出てこないので「この統括は見張られない」と出す。
 vitals_status_root_best_effort() {
@@ -179,7 +179,7 @@ vitals_status_root_best_effort() {
     if [[ "$verdict" != "ok" ]]; then
       printf '%s\n' "$mat" | sed -n '2,$p' | sed 's/^/oe-register:   /' >&2
       if [[ "$prc" -eq 0 ]]; then
-        echo "oe-register:   job は読み込まれていて記録が古い。見張りが黙っている疑いがある（置き直さない）" >&2
+        echo "oe-register:   job はロードされていて記録が古い。見張りが黙っている疑いがある（再インストールしない）" >&2
       fi
     fi
   fi

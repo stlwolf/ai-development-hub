@@ -13,7 +13,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # #726: launchctl は HOME に関係なく本物のユーザーの launchd を書き換えるので、この試験では偽物を渡す。
-# 偽物は既定で何もせず終了コード1を返す（偽物を渡すファイルの一覧の正本は #726 の plan の DJ-3「試験の側の守り」）。
+# 偽物は既定で何もせず終了コード1を返す（偽物を渡すファイルの一覧の正本は #726 の plan の DJ-3「試験の側のガード」）。
 export OE_LAUNCHCTL="$PROJECT_DIR/tests/fixtures/fake-launchctl.sh"
 OE_REGISTER="$PROJECT_DIR/bin/oe-register"
 
@@ -266,7 +266,7 @@ reg17 1010 sid-u2 %10 root --label cockpit -w "$WS17U"
 ck "2人目の名前の無い root も止めない"       "0"            "$RC"
 ck "2人目の名前の無い root には警告が出る"   "yes"          "$(grep -q '名前の無い統括' "$_TMP_DIR/r17.err" && echo yes || echo no)"
 
-echo "[18] #726: root は見張りの job の状態と鮮度と、自分が見張りの対象かを出すだけで、置き直さない"
+echo "[18] #726: root は見張りの job の状態と鮮度と、自分が見張りの対象かを出すだけで、再インストールしない"
 L18="$_TMP_DIR/lc18.log"; : > "$L18"
 reg18() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r18.err（偽物の launchctl の呼び出しは $L18）
   local pid="$1" sid="$2" pane="$3"; shift 3
@@ -288,7 +288,7 @@ RC=0; FAKE_LAUNCHCTL_STATE="$_TMP_DIR/lc18" FAKE_LAUNCHCTL_LOG="$L18" CLAUDE_PID
 ck "job が無くても exit 0"                       "0"   "$RC"
 # shellcheck disable=SC2016  # backtick は出力の文の一部で、展開させない
 ck "job が無いと出し、打つコマンドを添える"     "yes" "$(grep -q 'job（com.stlwolf.oe-vitals）が無い。`oe vitals --install` を打つと置かれる' "$_TMP_DIR/r18b.err" && echo yes || echo no)"
-ck "job が無くても置き直さない（bootstrap を呼ばない）" "0" "$(grep -c '^bootstrap' "$L18" | tr -d ' ')"
+ck "job が無くても再インストールしない（bootstrap を呼ばない）" "0" "$(grep -c '^bootstrap' "$L18" | tr -d ' ')"
 # lease の無い統括は見張られない（CLAUDE_PID と session_id が無いと lease を作らない）
 reset_state; export MOCK_LIVE_PANES="%10"
 RC=0; FAKE_LAUNCHCTL_LOG="$L18" TMUX_PANE=%10 bash "$OE_REGISTER" root >/dev/null 2>"$_TMP_DIR/r18c.err" || RC=$?

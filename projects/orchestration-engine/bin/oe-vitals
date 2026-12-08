@@ -4,8 +4,8 @@
 # usage:
 #   oe-vitals [--window <sec>] [--threshold <pct>]                      1人を見る走査（OE_BOARD_FILE か OE_VITALS_LEASE_ID）
 #   oe-vitals --all [--write-latest] [--window <sec>] [--threshold <pct>] 開いている統括の lease の全員を見る走査（#726）
-#   oe-vitals --install                                                  見張りの launchd job を正本のひな形から置き直す（#726）
-#   oe-vitals --probe                                                    作りを示す文字列を出すだけ（置き直しの先の確かめが使う）
+#   oe-vitals --install                                                  見張りの launchd job を正本のひな形から再インストールする（#726）
+#   oe-vitals --probe                                                    作りを示す文字列を出すだけ（再インストールの事前の確認が使う）
 #   oe-vitals -h | --help
 #
 # 目的（mode1 context 肥大死 / プロセス死の機械化）: statusLine 拍動 producer（PR-A・
@@ -60,7 +60,7 @@
 #   verb 固有 seen cache（${OE_EVENT_DIR}/oe-vitals/seen・キー "<kind>|<session_id>"・通知成功時のみ
 #   追記）で二重通知を抑止する。cache は verb 自身の bookkeeping で engine state ではない。
 # exit code: 常に 0（observer）。usage エラーのみ 2 / sidecar 投影失敗は個別 skip。
-#   --install だけは置き直しの結果を返す（lib/launchd-job.sh の oe_lj_install の rc・0 何もしない・置き直した）。
+#   --install だけは再インストールの結果を返す（lib/launchd-job.sh の oe_lj_install の rc・0 何もしない・再インストールした）。
 #
 # 全員を見る走査（--all・#726）:
 #   見張りの launchd job（com.stlwolf.oe-vitals）は1本で、`~/bin/oe vitals --all --write-latest` を15分ごとに打つ。
@@ -69,8 +69,8 @@
 #   統括を足すと lease が開いて次の走査から見張られ、lease を閉じれば外れる。launchd は触らない。
 #   --all が書くもの（OE_VITALS_NOTIFY=0 ならどれも書かない）: 知らせが届いたときの seen・--write-latest の走査の
 #   blind-since（拍動が見つからない状態が始まった時刻）・launchd から動いた --write-latest の走査だけの latest.json
-#   （oe-selfcheck の vitals-freshness が古さを読む）。置き直しのあとの reinstall-pending.json は同じ走査が受け持って
-#   「見張りを置き直した」を知らせ、届いて seen に書けたら消す。job の置き方と戻し方は bin/README.md の oe-vitals の節にある。
+#   （oe-selfcheck の vitals-freshness が古さを読む）。再インストールのあとの reinstall-pending.json は同じ走査が処理して
+#   「見張りを再インストールした」を知らせ、届いて seen に書けたら消す。job の置き方と戻し方は bin/README.md の oe-vitals の節にある。
 #
 # 既知の制約（新規導入でなく producer 契約 / 環境由来・開示）:
 #   - board 突合は sidecar の `pane` が埋まっている前提。producer は pane=${TMUX_PANE:-} を書くため、
@@ -116,7 +116,7 @@ _SANITIZE_LIB="${BIN_DIR}/../lib/sanitize.sh"
 # shellcheck source=../lib/sanitize.sh
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
-# 見張りの launchd job を置き直す lib（#726）。--install と --probe の作りを示す文字列、--all の置き直しの記録の名前に使う。
+# 見張りの launchd job を再インストールする lib（#726）。--install と --probe の作りを示す文字列、--all の再インストールの記録の名前に使う。
 # shellcheck source=../lib/launchd-job.sh
 source "${BIN_DIR}/../lib/launchd-job.sh"
 
@@ -128,14 +128,14 @@ usage:
   oe-vitals [--window <sec>] [--threshold <pct>]   統括の拍動鮮度 + context% を判定し owner に ping
   oe-vitals --all [--write-latest] [--window <sec>] [--threshold <pct>]
                                                    開いている統括の lease を全員判定する（ワークスペースを問わない・#726）
-  oe-vitals --install                              見張りの launchd job を正本のひな形から置き直す（冪等・#726）
+  oe-vitals --install                              見張りの launchd job を正本のひな形から再インストールする（冪等・#726）
   oe-vitals --probe                                作りを示す文字列を出すだけ（何も読まず何も書かない）
   oe-vitals -h | --help
 
   --all               開いている統括の lease をすべて列挙し、統括ごとに判定する。lease の経路だけで判定し、
                       席の宣言（board）のペインでは判定しない。launchd の job はこれを15分ごとに打つ。
   --write-latest      --all と組でだけ受け付ける。launchd から動いた走査（XPC_SERVICE_NAME が job の label）だけが
-                      ${OE_EVENT_DIR}/oe-vitals/latest.json を書き、置き直しの知らせ（reinstall-pending.json）を受け持つ。
+                      ${OE_EVENT_DIR}/oe-vitals/latest.json を書き、再インストールの知らせ（reinstall-pending.json）を処理する。
                       拍動が見つからない状態が続いた統括の記録（blind-since）もこの走査が書く。
 
   --window <sec>      拍動 staleness 窓 W（秒）。既定 1800（30分・producer の beat 間隔 ≪ W）。
@@ -148,7 +148,7 @@ statusLine 拍動 producer（PR-A）が書く sidecar を読み、board（OE_BOA
 統括 session だけを対象化する。read-only: sidecar / board / tmux ペイン存在のみを読む（capture・engine
 state 変更・sidecar 掃除はしない）。owner ping は wez notify（best-effort）。二重通知は verb 固有の
 seen cache で抑止する。
-見張りの job は1本で、oe vitals --install と oe handoff take が置き直す（人が手で置かない・#726）。
+見張りの job は1本で、oe vitals --install と oe handoff take が再インストールする（人が手で置かない・#726）。
 job の置き方と戻し方は projects/orchestration-engine/bin/README.md の oe-vitals の節にある。
 EOF
 }
@@ -184,7 +184,7 @@ done
 [[ $# -eq 0 ]] || { err "unexpected argument: $1"; usage; exit 2; }
 if [[ "$INSTALL" == "1" ]]; then
   [[ "$ALL" == "0" && "$WRITE_LATEST" == "0" ]] || { err "--install はほかの引数と組めません"; usage; exit 2; }
-  # 置き直しは lease の記録を読んで積み残しを決める（lib/lease.sh は上で読んでいる）。
+  # 再インストールは lease の記録を読んで未通知の分を決める（lib/lease.sh は上で読んでいる）。
   rc=0; oe_lj_install || rc=$?
   exit "$rc"
 fi
@@ -324,7 +324,7 @@ _real_dir() { (cd "$1" 2>/dev/null && pwd -P); }
 #   seen                知らせが届いた（wez notify が終了コード0を返した）ときだけ、その知らせのキーを足す。
 #   blind-since         --write-latest の走査だけが書く。拍動が見つからなかった最初の時刻（lease と generation の組ごと）。
 #   latest.json         --write-latest で、かつ launchd から動いた走査（XPC_SERVICE_NAME が job の label）だけが書く。
-#   reinstall-pending.json を消す  同じ走査が受け持って「置き直した」を知らせ、届いたときだけ消す。
+#   reinstall-pending.json を消す  同じ走査が処理して「再インストールした」を知らせ、届いたときだけ消す。
 fmt_epoch() { date -r "$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || printf '%s' "$1"; }
 # wez notify はタイトルと本文に `|` と制御文字を許さない（projects/wezterm-ai-mode/lib/notify.sh）。
 notify_text() { oe_sanitize_conversation "$1" | tr '|' '/' | tr -d '\000-\037'; }
@@ -352,24 +352,24 @@ run_all() {
   printf 'oe-vitals: --all の走査を始めた %s（window=%ss · threshold=%s%%%s）\n' "$(fmt_epoch "$scan_start")" "$WINDOW" "$THRESHOLD" \
     "$( [[ "$from_launchd" == "1" ]] && echo ' · launchd から' )"
   if [[ "$WRITE_LATEST" == "1" && "$from_launchd" == "0" ]]; then
-    echo "oe-vitals: note: launchd から動いた走査ではないので、latest.json を書かず、置き直しの知らせ（reinstall-pending.json）も受け持たない。"
+    echo "oe-vitals: note: launchd から動いた走査ではないので、latest.json を書かず、再インストールの知らせ（reinstall-pending.json）も処理しない。"
   fi
 
-  # 置き直しの知らせ（reinstall-pending.json）は、走査を始めた時刻より前に書かれたものだけを受け持つ（DJ-5）。
-  # 走っている途中の走査が、あとから書かれたものを受け持たないようにする（あとから書かれたものは次の走査が受け持つ）。
+  # 再インストールの知らせ（reinstall-pending.json）は、走査を始めた時刻より前に書かれたものだけを処理する（DJ-5）。
+  # 走っている途中の走査が、あとから書かれたものを処理しないようにする（あとから書かれたものは次の走査が処理する）。
   pending_file="${SEEN_DIR}/reinstall-pending.json"
   if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" && -r "$pending_file" ]]; then
     pending_json="$(jq -c --argjson s "$scan_start" 'select(type=="object" and (.id|type)=="string"
       and (.written_at_epoch|type)=="number" and .written_at_epoch <= $s)' "$pending_file" 2>/dev/null || true)"
     if [[ -z "$pending_json" ]]; then
-      echo "oe-vitals: note: reinstall-pending.json は走査を始めたあとに書かれたか読めないので、この走査では受け持たない（次の走査で受け持つ）。"
+      echo "oe-vitals: note: reinstall-pending.json は走査を始めたあとに書かれたか読めないので、この走査では処理しない（次の走査で処理する）。"
     fi
     if [[ -n "$pending_json" ]]; then
       pending_id="$(printf '%s' "$pending_json" | jq -r '.id')"
       if seen_has "reinstall|${pending_id}"; then
-        # 前の走査が知らせて seen に書いたが、reinstall-pending.json を消せなかった場合。二度は知らせず、積み残しの
+        # 前の走査が知らせて seen に書いたが、reinstall-pending.json を消せなかった場合。二度は知らせず、未通知の分の
         # 振り分けにも使わない（使うと、そのあとで本当に落ちた binding を知らせなくなる・実装SO の3回目の指摘）。消し直す。
-        echo "oe-vitals: 置き直しの知らせ（識別子 ${pending_id}）は seen にあるので、知らせず積み残しにも使わない。reinstall-pending.json を消し直す。"
+        echo "oe-vitals: 再インストールの知らせ（識別子 ${pending_id}）は seen にあるので、知らせず未通知の分にも使わない。reinstall-pending.json を消し直す。"
         if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
         pending_id=""; pending_json=""
       else
@@ -491,7 +491,7 @@ run_all() {
       death)
         k="death|${L_ID[$i]}|${L_GEN[$i]}|${L_PID[$i]}|$(squeeze "${L_ST[$i]}")"
         bkey="${L_ID[$i]}/${L_GEN[$i]}/${L_PID[$i]}/$(squeeze "${L_ST[$i]}" | tr ' ' '_')"
-        # 置き直しの直後の最初の走査では、reinstall-pending.json を書いた時点で落ちていた binding（積み残し）を個別に知らせず、「置き直した」に人数で載せる。
+        # 再インストールの直後の最初の走査では、reinstall-pending.json を書いた時点で落ちていた binding（未通知の分）を個別に知らせず、「再インストールした」に人数で載せる。
         if [[ -n "$pending_id" && "$backlog_keys" == *" ${bkey} "* ]]; then
           B_SEEN+=("$k")
           backlog_n=$((backlog_n + 1))
@@ -503,8 +503,8 @@ run_all() {
         N_LINE+=("death ${L_DISP[$i]}（binding のプロセス ${L_PID[$i]} が無い・gen ${L_GEN[$i]}・lease …${L_ID[$i]: -6}）") ;;
     esac
   done
-  # 積み残しの人数と seen に入れるキーは、この走査も death と判定して突き合ったものだけにする。置き直した側が積み残しに
-  # 入れても、この走査で生きていると判定した binding（時間帯の違う端末から置き直した場合など）は seen に入れない。入れると、
+  # 未通知の分の人数と seen に入れるキーは、この走査も death と判定して突き合ったものだけにする。再インストールした側が未通知の分に
+  # 入れても、この走査で生きていると判定した binding（時間帯の違う端末から再インストールした場合など）は seen に入れない。入れると、
   # その binding がのちに本当に落ちたときの知らせを止めてしまう（実装SO の2回目の指摘）。閉じられた lease も数えない。
 
   # --- 知らせる ---
@@ -512,19 +512,19 @@ run_all() {
   local -a SENT_KEYS=()
   if [[ "$notify" == "1" ]] && command -v wez >/dev/null 2>&1; then
     if [[ -n "$pending_id" ]]; then
-      title="oe watchdog: 見張りを置き直した"
+      title="oe watchdog: 見張りを再インストールした"
       body="統括 ${n} 人を見ている · 開いたまま落ちている統括 ${backlog_n} 人${backlog_disp:+（${backlog_disp}$( [[ "$backlog_n" -gt 5 ]] && printf ' ほか %s 人' $((backlog_n - 5)) )）} · 識別子 ${pending_id}"
       title="$(notify_text "$title")"; body="$(notify_text "$body")"
       title="$(cut_text 200 "$title")"; body="$(cut_text 1900 "$body")"
       m=0; wez notify "$title" "$body" 2>/dev/null || m=$?
       last_title="$title"; last_rc="$m"; last_at="$(date +%s)"
-      echo "oe-vitals: 置き直しの知らせ（識別子 ${pending_id}）: wez notify rc=${m}"
+      echo "oe-vitals: 再インストールの知らせ（識別子 ${pending_id}）: wez notify rc=${m}"
       if [[ "$m" -eq 0 ]]; then
-        # この走査が積み残しと突き合わせた death を seen に入れ、以後は個別に知らせない。
+        # この走査が未通知の分と突き合わせた death を seen に入れ、以後は個別に知らせない。
         for ((j = 0; j < ${#B_SEEN[@]}; j++)); do SENT_KEYS+=("${B_SEEN[$j]}"); done
         SENT_KEYS+=("reinstall|${pending_id}")
-        # reinstall-pending.json は、積み残しのキーを seen に書けたと確かめてから消す（下の seen の書き込みのあと）。
-        # 先に消すと、seen を書けなかったときに次の走査が積み残しを個別の death として知らせる（実装SO の指摘）。
+        # reinstall-pending.json は、未通知の分のキーを seen に書けたと確かめてから消す（下の seen の書き込みのあと）。
+        # 先に消すと、seen を書けなかったときに次の走査が未通知の分を個別の death として知らせる（実装SO の指摘）。
         pending_consumed=1
       fi
     fi
@@ -582,7 +582,7 @@ run_all() {
     if [[ "$seen_ok" == "1" ]]; then
       if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
     else
-      echo "oe-vitals: seen を書けなかったので reinstall-pending.json を残す（次の走査がもう一度「置き直した」を知らせうる）。"
+      echo "oe-vitals: seen を書けなかったので reinstall-pending.json を残す（次の走査がもう一度「再インストールした」を知らせうる）。"
     fi
   fi
 

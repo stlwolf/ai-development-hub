@@ -27,7 +27,7 @@
 #
 set -uo pipefail
 
-# 見張り oe-vitals の最終走査の鮮度の判定（#726）。job の置き直しと同じ lib にある。
+# 見張り oe-vitals の最終走査の鮮度の判定（#726）。job の再インストールと同じ lib にある。
 _SC_BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../lib/launchd-job.sh
 if [[ -r "${_SC_BIN_DIR}/../lib/launchd-job.sh" ]]; then source "${_SC_BIN_DIR}/../lib/launchd-job.sh"; fi

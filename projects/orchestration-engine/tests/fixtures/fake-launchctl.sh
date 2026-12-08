@@ -9,11 +9,11 @@
 # 振る舞い:
 #   - 呼ばれた引数を FAKE_LAUNCHCTL_LOG に1行ずつ足す（無ければ記録しない）。FAKE_LAUNCHCTL_WATCH は下の注記。
 #   - FAKE_LAUNCHCTL_STATE（ディレクトリ）が無ければ、どの呼び出しにも終了コード1を返す（既定）。
-#   - FAKE_LAUNCHCTL_STATE があれば、読み込まれている job を <state>/loaded.<label>.plist に持つ launchd のように振る舞う:
-#       print gui/<uid>/<label>      読み込まれていれば 0 と、本物に似た形の program・arguments・last exit code を出す。
-#                                    読み込まれていなければ 113（本物で job が無いときの終了コード）。
-#       bootout gui/<uid>/<label>    読み込まれていれば外して 0。無ければ 113。
-#       bootstrap gui/<uid> <plist>  plist の Label で読み込んで 0。もう読み込まれていれば 37（本物の「既にある」に当たる）。
+#   - FAKE_LAUNCHCTL_STATE があれば、ロードされている job を <state>/loaded.<label>.plist に持つ launchd のように振る舞う:
+#       print gui/<uid>/<label>      ロードされていれば 0 と、本物に似た形の program・arguments・last exit code を出す。
+#                                    ロードされていなければ 113（本物で job が無いときの終了コード）。
+#       bootout gui/<uid>/<label>    ロードされていれば外して 0。無ければ 113。
+#       bootstrap gui/<uid> <plist>  plist の Label でロードして 0。もうロードされていれば 37（本物の「既にある」に当たる）。
 #   - 筋書きのファイル FAKE_LAUNCHCTL_SCRIPT（任意・1行に `<名前>=<値>`）で場合を組む:
 #       print_rc=<n>            print の終了コードを <n> にする（出力は空）。
 #       print_garbage=1         print が 0 を返し、program と arguments の無い出力を出す（読めない出力の場合）。
@@ -25,14 +25,14 @@
 #       print_after_bootstrap_rc=<n>
 #                               bootstrap が成功したあとの print の終了コードを <n> にする（確かめだけが失敗する場合）。
 #       last_exit=<n>           print の last exit code に出す値（既定 0）。
-#       bootout_hold=<path>     bootout の始めに <path>.in を作り、<path> ができるまで（30秒まで）待つ（置き直しの本体の途中で
-#                               ほかの置き直しを動かす場合）。
+#       bootout_hold=<path>     bootout の始めに <path>.in を作り、<path> ができるまで（30秒まで）待つ（再インストールの本体の途中で
+#                               ほかの再インストールを動かす場合）。
 set -u
 
 log="${FAKE_LAUNCHCTL_LOG:-}"
 [ -z "$log" ] || printf '%s\n' "$*" >> "$log"
 # FAKE_LAUNCHCTL_WATCH（任意・ファイルのパス）: 呼ばれた時点でそのファイルがあったかを `watch <サブコマンド> <exists|absent>` で記録する
-# （reinstall-pending.json を前の job を外したあと、読み込ませる前に書いたかを確かめるため）。
+# （reinstall-pending.json を前の job を外したあと、ロードする前に書いたかを確かめるため）。
 w="${FAKE_LAUNCHCTL_WATCH:-}"
 if [ -n "$log" ] && [ -n "$w" ]; then
   if [ -e "$w" ]; then printf 'watch %s exists\n' "${1:-}" >> "$log"; else printf 'watch %s absent\n' "${1:-}" >> "$log"; fi

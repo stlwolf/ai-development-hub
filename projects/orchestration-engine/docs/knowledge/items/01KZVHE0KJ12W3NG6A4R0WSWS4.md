@@ -20,7 +20,7 @@ observations:
   - date: 2026-12-09
     ref: "#726"
     state: followed
-    note: "見張りの job が止まったことは job 自身に言わせず、launchd から動いた走査だけが書く latest.json の古さを oe-selfcheck の vitals-freshness・oe handoff take・oe register root の3つの主体が読む形にした（plan の DJ-4・decision の6番）。手で打った走査が latest.json を新しくして止まった job を ok に見せる穴も、設計SO の指摘で塞いだ"
+    note: "見張りの job が止まったことは job 自身に言わせず、launchd から動いた走査だけが書く latest.json の古さを oe-selfcheck の vitals-freshness・oe handoff take・oe register root の3つの主体が読む形にした（plan の DJ-4・decision の6番）。手で打った走査が latest.json を新しくして止まった job を ok に見せる不具合も、設計SO の指摘で塞いだ"
 ---
 
 **停止を報告する主体を、停止しうる当人に置いてはならない。** 別の主体に置き、片方が死ねばもう片方が言う形にする。

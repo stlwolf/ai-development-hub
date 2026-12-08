@@ -19,7 +19,7 @@
 #       "<pane>\t<session_id>" を出す（同じ時刻で分かれたペインは session_id を "?" にする）。すでに sidecar を
 #       読んである読む側（oe-threads）が、ペインごとに置き場を読み直さずに同じ規則を当てるための口である。
 #   oe_hb_snapshot / oe_hb_pick_for_lease <now> <lease_id> <generation> [<session_id>...]
-#       oe-vitals --all（#726）が統括の全員を1回の走査で判定するための口。規則の違いは関数の前の注記にある。
+#       oe-vitals --all（#726）が統括の全員を1回の走査で判定するための関数。規則の違いは関数の前の注記にある。
 #
 # どちらも候補を選ぶための手がかりである。使う前には必ず lib/tmux-pane-identity.sh の oe_tpi_verify_pane で
 # ペインのフォアグラウンドのプロセスを binding と照らす（DJ-6）。sidecar は session_id の登録の根拠にしない（DJ-18）。
