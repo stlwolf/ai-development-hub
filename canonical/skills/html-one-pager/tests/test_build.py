@@ -3587,14 +3587,19 @@ _RUN_SCRIPT_RE = re.compile(r"<script>(?:(?!</script>).)*</script>", re.S)
 
 
 def jump_targets(page):
-    """飛ぶ先: 最初と最後のカード、本文の中の最初と最後の表の行（id のあるもの）。"""
+    """飛ぶ先: 最初と最後のカード、各表の最初の行、本文の中の最後の表の行（id のあるもの）。
+    表の最初の行は、表を包む箱が行の余白を切る形で崩れやすいので、どの表のものも見る（#724 の実装SO の指摘）。"""
     cards = re.findall(r'<article class="hp-card[^"]*" id="([^"]+)"', page)
     rows = re.findall(r'<tr id="([^"]+)"', page)
+    firsts = []
+    for body in re.findall(r"<table\b.*?</table>", page, re.S):
+        m = re.search(r'<tr id="([^"]+)"', body)
+        if m:
+            firsts.append(m.group(1))
     out = []
-    for group in (cards, rows):
-        for t in group[:1] + group[-1:]:
-            if t not in out:
-                out.append(t)
+    for t in cards[:1] + cards[-1:] + firsts + rows[-1:]:
+        if t not in out:
+            out.append(t)
     return out
 
 
