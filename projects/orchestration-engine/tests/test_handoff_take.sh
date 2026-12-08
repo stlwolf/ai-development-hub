@@ -579,6 +579,90 @@ HD="$_TMP_DIR/handoff-explicit.md"; mk_board "$HD"
 oe_seat_rewrite "$HD" "%11" 15 "2026-11-08" "%10" "%10" handoff >/dev/null 2>&1 || true
 ckc "handoff を明示すると、いままでの註を書く" "$(grep -m1 -- '現統括:' "$HD")" "前任 \`%10\` は退任申告済み・停止待ち"
 
+echo "[38] #726: 見張りの段は oe-vitals の最終走査を vitals-freshness で読み、古ければ launchctl print の材料を並べる"
+mk_board "$BOARD"
+cat > "$STUB/selfcheck" <<'EOF'
+#!/usr/bin/env bash
+printf '[{"check":"watchdog-freshness","verdict":"ok","detail":"最終走査は 100 秒前"},{"check":"vitals-freshness","verdict":"broken","detail":"oe-vitals の最終走査から 4000 秒（上限 2700 秒）— 見張りが黙っている疑い"}]\n'
+exit 1
+EOF
+chmod +x "$STUB/selfcheck"
+out38="$("$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)" || true
+ckc "vitals-freshness の行を出す" "$out38" "見張り（vitals-freshness）: broken"
+ckc "済んでいないことに入れる" "$out38" "見張り（oe-vitals）の最終走査が新しいことを確かめられていない（vitals-freshness=broken）"
+ckc "launchctl print の材料を並べる（偽物は既定で読めない）" "$out38" "の状態を読めない（launchctl print rc=1）"
+nck "「確かめられていない（登録の有無しか分からない）」の行はもう出さない" "$out38" "登録の有無しか分からない"
+# vitals-freshness が ok の足場に戻す（以降の場合が使う）
+cat > "$STUB/selfcheck" <<'EOF'
+#!/usr/bin/env bash
+printf '[{"check":"watchdog-freshness","verdict":"ok","detail":"最終走査は 100 秒前"},{"check":"vitals-freshness","verdict":"ok","detail":"oe-vitals の最終走査は 100 秒前（上限 2700 秒）・統括 2 人を見ている"}]\n'
+exit 1
+EOF
+chmod +x "$STUB/selfcheck"
+
+echo "[39] #726: 試験の家のままの take は、置き直しの守りに当たって何も書かない（成功の出口で呼ぶ・終了コードは変えない）"
+mk_board "$BOARD"
+L39="$_TMP_DIR/lc39.log"; : > "$L39"
+set +e
+out39="$(FAKE_LAUNCHCTL_LOG="$L39" "$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc39=$?
+set -e
+ck  "take は 0 で終わる" "0" "$rc39"
+ckc "見張りの行が ok" "$out39" "見張り（vitals-freshness）: ok"
+ckc "席を取り終えた最後の出口で置き直しを呼ぶ" "$out39" "見張りの job の置き直し: oe-vitals install: refused"
+ckc "置けなかったことを済んでいないことに入れる" "$out39" "見張りの job（oe-vitals）を置き直せていない（rc=3"
+ck  "launchctl を呼ばない" "" "$(cat "$L39")"
+ck  "plist を書かない" "0" "$(find "$HOME" -name 'com.stlwolf.oe-vitals.plist*' 2>/dev/null | grep -c . | tr -d ' ')"
+
+echo "[40] #726: 一時ディレクトリの家と偽物の launchctl では、take の最後と早く終わる出口で job を置き、2回目は何もしない"
+VH="$_TMP_DIR/vhome"; mkdir -p "$VH/bin" "$_TMP_DIR/vlc"
+ln -s "$PROJECT_DIR/bin/oe" "$VH/bin/oe"
+printf '#!/bin/sh\nexit 0\n' > "$VH/bin/wez"; chmod +x "$VH/bin/wez"
+VLOG="$_TMP_DIR/vlc.log"; : > "$VLOG"
+VPLIST="$VH/Library/LaunchAgents/com.stlwolf.oe-vitals.plist"
+# 家と見張りの記録の置き場を同じ一時ディレクトリの下に置く（試験の形の守りを通す）。席の処理の記録の置き場も同じにする。
+take_v() { HOME="$VH" OE_EVENT_DIR="$VH/.claude/state" OE_LJ_RETRY_SLEEP=0 FAKE_LAUNCHCTL_STATE="${VSTATE:-$_TMP_DIR/vlc}" \
+  FAKE_LAUNCHCTL_LOG="$VLOG" FAKE_LAUNCHCTL_SCRIPT="${VSCRIPT:-}" "$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1; }
+mk_board "$BOARD"
+set +e
+out40="$(take_v)"; rc40=$?
+set -e
+ck  "take は 0 で終わる" "0" "$rc40"
+ckc "席を取った" "$out40" "board の宣言を自分（%11）へ張り替えた"
+ckc "最後の出口で job を置いた" "$out40" "見張りの job の置き直し: oe-vitals install: installed"
+ckc "済んだことに入れる" "$out40" "見張りの job（oe-vitals）を確かめた（installed"
+ckc "置いた plist は全員を見る走査を打つ" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$VPLIST" 2>/dev/null)" '"vitals","--all","--write-latest"'
+set +e
+out40b="$(take_v)"; rc40b=$?
+set -e
+ck  "2回目（早く終わる出口）も 0" "0" "$rc40b"
+ckc "早く終わる出口を通った" "$out40b" "席は既に自分"
+ckc "早く終わる出口でも置き直しを呼び、何もしない" "$out40b" "見張りの job の置き直し: oe-vitals install: unchanged"
+ck  "bootstrap は1回だけ" "1" "$(grep -c '^bootstrap' "$VLOG" | tr -d ' ')"
+
+echo "[41] #726: job が消えていれば、早く終わる出口の take が置き直す"
+rm -f "$_TMP_DIR/vlc/loaded.com.stlwolf.oe-vitals.plist"
+out41="$(take_v)" || true
+ckc "早く終わる出口を通った" "$out41" "席は既に自分"
+ckc "読み込まれていない job を置き直す" "$out41" "見張りの job の置き直し: oe-vitals install: installed"
+
+echo "[42] #726: 置き直しに失敗しても席を取ることは止めず、打ち直した take（早く終わる出口）が置き直す"
+VS42="$_TMP_DIR/vlc42"; mkdir -p "$VS42"; printf 'bootstrap_fail=2\n' > "$_TMP_DIR/script42"
+set +e
+out42="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)"; rc42=$?
+set -e
+ck  "置き直しに失敗しても take は 0" "0" "$rc42"
+ckc "失敗を済んでいないことに入れる" "$out42" "見張りの job（oe-vitals）を置き直せていない（rc=1"
+: > "$_TMP_DIR/script42"
+out42b="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)" || true
+ckc "打ち直した take が置き直す" "$out42b" "見張りの job の置き直し: oe-vitals install: installed"
+
+echo "[43] #726: 置き直しの verb が無くても take は止まらない（差し替えの口 OE_HANDOFF_VITALS）"
+set +e
+out43="$(OE_HANDOFF_VITALS="$_TMP_DIR/no-such-vitals" "$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc43=$?
+set -e
+ck  "take は 0 で終わる" "0" "$rc43"
+ckc "置き直せなかったことを出す" "$out43" "見張りの job（oe-vitals）を置き直せていない（rc=127"
+
 if [ "${OE_TEST_VIA_ENTRY:-}" = "1" ]; then
   echo "=== 入口越しに呼んだ（#605 の T-9） ==="
   ck "verb を入口越しに呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"

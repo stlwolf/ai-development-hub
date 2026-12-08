@@ -27,6 +27,11 @@
 #
 set -uo pipefail
 
+# 見張り oe-vitals の最終走査の鮮度の判定（#726）。job の置き直しと同じ lib にある。
+_SC_BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/launchd-job.sh
+if [[ -r "${_SC_BIN_DIR}/../lib/launchd-job.sh" ]]; then source "${_SC_BIN_DIR}/../lib/launchd-job.sh"; fi
+
 # HOME を暗黙の既定パスに使ってよいかを決める（#322・全箇所で byte 一致させる）。
 # 非空だけでは足りない: HOME=/ は //.claude/... ＝ root 直下を掴み、相対 HOME は cwd 配下へ
 # state を散らす。先例（canonical/hooks/scripts/cc-lint.sh:39-41）が -n で済むのは、あちらが
@@ -362,6 +367,26 @@ check_watchdog_freshness() {
   fi
 }
 
+# --- 7. 統括の見張り oe-vitals が黙っていないか（#726）---
+# 見張りの job（launchd から動いた `oe vitals --all --write-latest`）だけが latest.json を書く。job が止まったことを
+# job 自身は言えないので、ここで別の主体が古さを読む（watchdog-freshness と同じ3値）。上限は 2700 秒（15分の走査の3回分）。
+# 拍動が見つからない統括と、直近2時間で半分以上の回に見つからなかった統括がいれば、ok でもその数を詳細に出す。
+check_vitals_freshness() {
+  local max now row
+  max="${OE_SELFCHECK_VITALS_MAX_AGE_SEC:-2700}"
+  case "$max" in ''|*[!0-9]*) max=2700 ;; esac
+  if [[ -z "$EVENT_DIR" ]]; then
+    add "vitals-freshness" "indeterminate" "状態の置き場が決まらないので見張り（oe-vitals）の鮮度を見られない"; return
+  fi
+  if ! declare -F oe_lj_vitals_freshness >/dev/null 2>&1; then
+    add "vitals-freshness" "indeterminate" "lib/launchd-job.sh を読めないので見張り（oe-vitals）の鮮度を見られない"; return
+  fi
+  now="${OE_SELFCHECK_NOW_EPOCH:-$(date +%s)}"
+  case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
+  row="$(oe_lj_vitals_freshness "${EVENT_DIR}/oe-vitals/latest.json" "$now" "$max")"
+  add "vitals-freshness" "${row%%$'\037'*}" "${row#*$'\037'}"
+}
+
 scan_transcripts
 check_marker_window
 check_hook_contract
@@ -369,6 +394,7 @@ check_transcript_format
 check_pane_bridge
 check_retention_horizon
 check_watchdog_freshness
+check_vitals_freshness
 
 if [[ "$JSON" -eq 1 ]]; then
   printf '%s\n' "${ROWS[@]}" \
