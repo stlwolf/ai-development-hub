@@ -208,6 +208,15 @@ ck  "(3) 1 で終わる" "1" "$rc"
 ckc "(3) workspace が違うと言う" "$out" "workspace（"
 ck  "(3) 別の workspace の lease を進めない" "3" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$P.json")"
 ck  "(3) board を変えない" "$before" "$(cat "$BOARD")"
+# (3b) 前任の lease の workspace は WS だが、-w に symlink の直後の .. を渡すと、実のディレクトリは別のもの（実装SO の3回目）
+rm -rf "$OE_LEASE_DIR"; mkdir -p "$OE_LEASE_DIR" "$_TMP_DIR/other-ws/sub"; ln -s "$_TMP_DIR/other-ws/sub" "$WS/link3b"
+P="$(lib oe_lease_create supervisor cockpit "$WS" "" 3)"; lib oe_lease_bind "$P" 0 910 "$S910" claude
+set +e; out="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" take -w "$WS/link3b/.." --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc=$?; set -e
+rm -f "$WS/link3b"
+ck  "(3b) 1 で終わる" "1" "$rc"
+ckc "(3b) workspace が違うと言う（実のディレクトリで比べる）" "$out" "この交代の workspace（${WS}/link3b/..）と違います"
+ck  "(3b) lease を進めない" "3" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$P.json")"
+ck  "(3b) board を変えない" "$before" "$(cat "$BOARD")"
 
 echo "=== (D) M1: 統括のプロセスが新しいプロセスで戻っても、子の lease の記録は書き換わらない ==="
 # 統括の lease に記録に無い session_id で戻るのは owner の確かめが要る（--owner-confirmed・PR-1 の決まり）。

@@ -84,6 +84,11 @@ _lease_retired_by_proc() {
 }
 
 _realdir() { (cd "$1" 2>/dev/null && pwd -P); }
+# 2つの workspace が同じディレクトリなら 0（#710・実装SO の指摘）。`-ef` は実のディレクトリで比べるので、symlink の直後の
+# `..` を文字の上で解いて別のディレクトリを同じと読むことがない。どちらかが無ければ 1。
+_same_dir() { [ -d "${1:-}" ] && [ -d "${2:-}" ] && [ "$1" -ef "$2" ]; }
+# シェルにそのまま貼れるように、単引用符で囲む（中の ' は '\'' にする）。
+_shq() { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
 
 # ペインのフォアグラウンドのプロセスから、そのプロセスを binding に持つ lease を引く（#577 PR-4）。
 # 出力は "<lease_id>\t<pid>\t<started>"（lease が無いときは lease_id が空）。
@@ -347,7 +352,7 @@ cmd_prepare() {
   # 自分の lease の workspace と、この prepare の workspace が違えば止まる（実装SO の指摘）。Bash の cwd が worktree に
   # 移ったまま -w 無しで打つと、文書と退任の申告が worktree の置き場を指し、後継の take が workspace の照合で止まる。
   me_lws="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.workspace // ""' 2>/dev/null)" || me_lws=""
-  if [ -n "$me_lws" ] && [ "$(_realdir "$me_lws")" != "$(_realdir "$WORKSPACE")" ]; then
+  if [ -n "$me_lws" ] && ! _same_dir "$me_lws" "$WORKSPACE"; then
     err "自分の lease（${me_lid}）の workspace（${me_lws}）が、この prepare の workspace（${WORKSPACE}）と違います。何も書いていません"
     err "-w に統括のワークスペースを渡してください（-w が無いと、Bash の cwd のリポジトリになります）"
     exit 1
@@ -369,7 +374,7 @@ cmd_prepare() {
     exit 1
   fi
   HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
-    err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、ファイルのパスではありません）。何も書いていません"
+    err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れないか、ファイルのパスではありません）。何も書いていません"
     exit 2; }
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
@@ -591,6 +596,23 @@ cmd_prepare() {
     err "引き継ぎ文書は書きましたが、そのパスを正規化できないので、退任の申告を lease ${me_lid} に書けませんでした"
     err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
     exit 1; }
+  # 置いた文書と同じファイルを指す、ほかの統括の有効な退任の申告をもう一度探す（実装SO の3回目）。置き場を作る前は
+  # ファイルが無いので `-ef` で確かめられず、無い部分の `..` の先の symlink や、ファイルシステムが同じ名前と読む
+  # 別の綴り（Unicode の正規化の違いなど）を、文字の上の照合では見落とす。文書を置いたあとなら `-ef` で確かめられる。
+  # 見つかれば退任の申告を書かずに止まり、この prepare が作った文書なら消す（その統括の退任の申告が、こちらの文書を
+  # 指したまま残らないように）。
+  others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
+  if [ -n "$others" ]; then
+    err "引き継ぎ文書を置いたあとで、別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、同じ文書（${HANDOFF_ABS}）を指していると分かりました。退任の申告は書いていません"
+    if [ "$CREATED" -eq 1 ]; then
+      rm -f "$OUT"
+      err "この prepare が作った文書は消しました"
+    else
+      err "文書は前から在ったので残しています（機械の節は書き換えました）"
+    fi
+    err "別の置き場を --out で渡して prepare を打ち直してください"
+    exit 1
+  fi
   drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" || drc=$?
   if [ "$drc" -ne 0 ]; then
     err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
@@ -615,7 +637,7 @@ cmd_prepare() {
   printf '次にやること:\n'
   printf '  1. %s の「人が書く」節を埋める（機械の節は触らない）\n' "$OUT"
   printf '     とくに「渡らないもの」と自己申告の残余は、ここでしか書けません。\n'
-  printf '  2. oe-handoff start --handoff %s で後継のペインを起こす\n' "$HANDOFF_ABS"
+  printf '  2. oe-handoff start -w %s --handoff %s で後継のペインを起こす\n' "$(_shq "$WORKSPACE")" "$(_shq "$HANDOFF_ABS")"
   printf '     後継の take は、start から受け取った文書のパスを --handoff で渡す。退任の申告の期限を過ぎると take は止まるので、\n'
   printf '     そのときは prepare を打ち直す（人が書いた節は消えない・退任の申告も書き直される）。\n'
   printf '     prepare が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、prepare を打ち直す。\n'
@@ -790,6 +812,14 @@ cmd_take() {
     err "引き継ぎ文書がありません: ${handoff}"
     note_undone "引き継ぎ文書が無いので席を動かしていない（先に前任のセッションで prepare を走らせる）"
     report_and_exit 1
+  fi
+  # #710: 文書の実のパスを、どの枝より先に一度だけ決める（DJ-9・実装SO の指摘）。文書の名前の照合と、退任の申告との
+  # 照合は、どちらもこの値を使う。
+  local hab
+  if ! hab="$(oe_handoff_path_abs "$handoff")"; then
+    err "引き継ぎ文書のパスを正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れません）"
+    note_undone "lease の記録も席も動かしていない。改行の無い置き場で prepare を打ち直してもらう"
+    report_and_exit 2
   fi
 
   local declared
@@ -981,7 +1011,7 @@ cmd_take() {
       note_undone "渡された席の宣言（${board}）が、lease ${lid} の統括のものではないので席を動かしていない"
       report_and_exit 1
     fi
-    if ! _handoff_matches_lease "$handoff" "$(oe_lease_get "$lid")"; then
+    if ! _handoff_matches_lease "$hab" "$(oe_lease_get "$lid")"; then
       note_undone "渡された引き継ぎ文書（${handoff}）が、lease ${lid} の統括のものではないので席を動かしていない"
       report_and_exit 1
     fi
@@ -1048,7 +1078,7 @@ cmd_take() {
       note_undone "渡された席の宣言（${board}）が、前任の lease ${lid} の統括のものではないので、lease の記録も席も動かしていない"
       report_and_exit 1
     fi
-    if ! _handoff_matches_lease "$handoff" "$snap"; then
+    if ! _handoff_matches_lease "$hab" "$snap"; then
       note_undone "渡された引き継ぎ文書（${handoff}）が、前任の lease ${lid} の統括のものではないので、lease の記録も席も動かしていない"
       report_and_exit 1
     fi
@@ -1060,7 +1090,7 @@ cmd_take() {
     fi
     # 別の workspace の統括の lease を進めない（ペイン番号は別のリポジトリの統括に使い回されうる・実装SO の指摘）。
     swsp="$(printf '%s' "$snap" | jq -r '.workspace // ""')"
-    if [ -n "$swsp" ] && [ "$(_realdir "$swsp")" != "$(_realdir "$WORKSPACE")" ]; then
+    if [ -n "$swsp" ] && ! _same_dir "$swsp" "$WORKSPACE"; then
       err "前任の lease ${lid} の workspace（${swsp}）が、この交代の workspace（${WORKSPACE}）と違います"
       note_undone "別のリポジトリの統括かもしれないので、lease の記録も席も動かしていない（-w を確かめる）"
       report_and_exit 1
@@ -1069,12 +1099,7 @@ cmd_take() {
     # 指していることを確かめる（DJ-1・DJ-9）。規則は lib の oe_lease_declaration_state の1か所にあり、ここでは写しで
     # 確かめて理由を出す。写しのあとに変わった分は、oe_lease_advance がロックの中で同じ規則で確かめる（DJ-3）。
     # 照らすのは、進める lease の退任の申告を先に、ほかの lease の走査をあとにする（止まる理由の文を1つに決めるため）。
-    local hab dst dgen dh others
-    if ! hab="$(oe_handoff_path_abs "$handoff")"; then
-      err "引き継ぎ文書のパスを正規化できません（たどった先の実のパスに改行があります）"
-      note_undone "lease の記録も席も動かしていない。改行の無い置き場で prepare を打ち直してもらう"
-      report_and_exit 2
-    fi
+    local dst dgen dh others
     dgen="$(printf '%s' "$snap" | jq -r '.current_generation')"
     dh="$(printf '%s' "$snap" | jq -r '.current_generation as $g | .generations[] | select(.generation == $g) | .retire_declaration.handoff // ""')"
     dst="$(oe_lease_declaration_state "$snap" "$hab")"

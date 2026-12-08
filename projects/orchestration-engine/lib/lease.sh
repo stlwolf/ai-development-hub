@@ -41,8 +41,8 @@
 # 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
 # 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
 #   OE_LEASE_NOW_EPOCH は、置き場が既定（HOME の下）のときは効かない（#710。本物の環境に残っても、退任の申告の期限と
-#   gc は実際の時刻で決まる）。既定かは、読み込んだときに既定を選んだか、明示した値が既定と同じディレクトリか（末尾の /
-#   や symlink の別表記も同じと読む）で決める。
+#   gc は実際の時刻で決まる）。既定かは、いまの置き場が、読み込んだときに既定として選んだ置き場か、いまの HOME の下の
+#   既定と同じディレクトリか（末尾の / や symlink の別表記も同じと読む）で決める。
 #
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
@@ -64,21 +64,28 @@ _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_OE_LEASE_LIB_DIR/agent.sh"
 
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
-_OE_LEASE_DIR_DEFAULTED="${_OE_LEASE_DIR_DEFAULTED:-0}"
+_OE_LEASE_DIR_DEFAULT="${_OE_LEASE_DIR_DEFAULT:-}"   # 読み込んだときに既定として選んだ置き場（選んでいなければ空）
 if   [ -n "${OE_LEASE_DIR+x}" ]; then :
-elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"; _OE_LEASE_DIR_DEFAULTED=1
+elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"; _OE_LEASE_DIR_DEFAULT="$OE_LEASE_DIR"
 else                       OE_LEASE_DIR=""
 fi
 
 _oe_lease_now_iso()   { printf '%s' "${OE_LEASE_NOW_ISO:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
-# 置き場が既定（HOME の下）かを見る（#710・実装SO の指摘）。読み込んだときに既定を選んだか、明示した値が既定と同じ
-# ディレクトリなら 0。読み込んだあとで HOME だけを変えても、既定を選んだことは変わらない。
+# 2つの置き場が同じディレクトリなら 0（末尾の / を落とした文字列が同じか、どちらもあって `-ef` で同じ）。
+_oe_lease_same_dir() {
+  local a="${1:-}" b="${2:-}"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  while [ "${a%/}" != "$a" ] && [ "$a" != / ]; do a="${a%/}"; done
+  while [ "${b%/}" != "$b" ] && [ "$b" != / ]; do b="${b%/}"; done
+  [ "$a" = "$b" ] && return 0
+  [ -d "$a" ] && [ -d "$b" ] && [ "$a" -ef "$b" ]
+}
+# 置き場が既定（HOME の下）かを見る（#710・実装SO の指摘）。いまの置き場が、読み込んだときに既定として選んだ置き場か、
+# いまの HOME の下の既定と同じディレクトリなら 0。読み込んだあとで HOME だけを変えても既定と読み、置き場を別の
+# ディレクトリに変えれば既定と読まない。
 _oe_lease_dir_is_default() {
-  local d="${HOME:-}/.claude/state/oe-lease" o="${OE_LEASE_DIR:-}"
-  [ "${_OE_LEASE_DIR_DEFAULTED:-0}" = 1 ] && return 0
-  while [ "${o%/}" != "$o" ] && [ "$o" != / ]; do o="${o%/}"; done
-  [ "$o" = "$d" ] && return 0
-  [ -d "$o" ] && [ -d "$d" ] && [ "$o" -ef "$d" ]
+  _oe_lease_same_dir "${OE_LEASE_DIR:-}" "${_OE_LEASE_DIR_DEFAULT:-}" && return 0
+  _oe_lease_same_dir "${OE_LEASE_DIR:-}" "${HOME:-}/.claude/state/oe-lease"
 }
 _oe_lease_now_epoch() {
   if [ -n "${OE_LEASE_NOW_EPOCH:-}" ] && [ -n "$OE_LEASE_DIR" ] && ! _oe_lease_dir_is_default; then

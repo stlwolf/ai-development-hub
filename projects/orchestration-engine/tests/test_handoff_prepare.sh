@@ -305,7 +305,7 @@ echo "[22] session_id が引けなくても「次は start」と言う（owner �
 OUT6="$WS/.oe/handoff6.md"
 rc6=0; out6="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT6" --predecessor '%11' 2>&1)" || rc6=$?
 ck "#710: プロセスとペインを確かめられれば 0 で終わる（[22]）" "0" "$rc6"
-ckc "start を勧める（--handoff を付ける・#710）" "$out6" "oe-handoff start --handoff "
+ckc "start を勧める（-w と --handoff を付ける・#710）" "$out6" "oe-handoff start -w '"
 ckc "引けないことも書く"     "$out6" "session_id は引けていません"
 nck "止める言い方をしない"   "$out6" "まだ交代できません"
 
@@ -576,7 +576,7 @@ LNA="$(lib oe_lease_create supervisor cockpit "$WSN" "" 1 "" alpha)"; lib oe_lea
 rc43=0; o43="$(CLAUDE_PID=915 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %15 2>&1)" || rc43=$?
 ck  "名前のある統括の prepare は --out が無くても 0 で終わる" "0" "$rc43"
 ckc "名前のある統括の prepare は退任の申告を書いたと言う" "$o43" "退任の申告を lease ${LNA} に書きました"
-ckc "start には --handoff を付けるよう案内する（start は既定を別の方法で決めるため・実装SO の2回目）" "$o43" "oe-handoff start --handoff $(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md"
+ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe-handoff start -w '${WSN}' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
 ck  "文書は名前のフォルダに置かれる" "present" "$([ -f "$WSN/.oe/supervisors/alpha/handoff.md" ] && echo present || echo absent)"
 ck  "退任の申告は名前のフォルダの文書を指す" "$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LNA.json")"
 rc43b=0; o43b="$(CLAUDE_PID=916 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %16b 2>&1)" || rc43b=$?
@@ -642,6 +642,48 @@ ck  "1 で止まる" "1" "$rc48"
 ckc "workspace が違うと言う" "$o48" "この prepare の workspace（${WSN}）と違います"
 ck  "文書を作らない" "absent" "$([ -e "$WSN/.oe/ws48.md" ] && echo present || echo absent)"
 ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before48" "$ME_FILE"; echo $?)"
+
+echo "[49] #710: 置いた文書が、ほかの統括の退任の申告の文書と同じファイルなら、退任の申告を書かず、作った文書を消す（実装SO の3回目）"
+# 無い部分の .. の先に symlink がある形。走査のときは文字の上で畳むので alias のパスになり、文書は symlink の先
+# （real）に置かれる。別の統括 X の退任の申告は、いまは無い real の文書を指している
+mkdir -p "$_TMP_DIR/w49/real"; ln -s "$_TMP_DIR/w49/real" "$_TMP_DIR/w49/alias"
+fake_proc_add 918 "$S916" claude ttys018 918
+LX9="$(lib oe_lease_create supervisor other-x9 "$WS" "" 1)"; lib oe_lease_bind "$LX9" 0 918 "$S916" claude
+lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/w49/real/handoff.md" >/dev/null
+rc49=0; o49="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/w49/missing/../alias/handoff.md" --predecessor %10 2>&1)" || rc49=$?
+ck  "1 で止まる" "1" "$rc49"
+ckc "置いたあとで別の統括の退任の申告が同じ文書を指すと分かったと言う" "$o49" "別の統括（lease ${LX9}）の有効な退任の申告が、同じ文書（${RT}/w49/real/handoff.md）を指していると分かりました"
+ckc "作った文書を消したと言う" "$o49" "この prepare が作った文書は消しました"
+ck  "作った文書は残っていない" "absent" "$([ -e "$_TMP_DIR/w49/real/handoff.md" ] && echo present || echo absent)"
+ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+ck  "X の退任の申告はそのまま" "$RT/w49/real/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LX9.json")"
+
+echo "[50] #710: ファイルシステムが同じ名前と読む別の綴り（Unicode の正規化の違い）でも、置いたあとで見つける（実装SO の3回目）"
+mkdir -p "$_TMP_DIR/u50"
+NFC="$(printf '\303\251')"; NFD="$(printf 'e\314\201')"
+: > "$_TMP_DIR/u50/probe-$NFD"
+if [ -e "$_TMP_DIR/u50/probe-$NFC" ]; then
+  rm -f "$_TMP_DIR/u50/probe-$NFD"
+  lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/u50/$NFC.md" >/dev/null
+  rc50=0; o50="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/u50/$NFD.md" --predecessor %10 2>&1)" || rc50=$?
+  ck  "1 で止まる" "1" "$rc50"
+  ckc "別の統括の退任の申告が同じ文書を指すと言う" "$o50" "別の統括（lease ${LX9}）の有効な退任の申告が、同じ文書"
+  ck  "作った文書は残っていない" "absent" "$([ -e "$_TMP_DIR/u50/$NFD.md" ] && echo present || echo absent)"
+  ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+else
+  echo "  SKIP: Unicode の正規化の違いを同じ名前と読まないファイルシステムなので回さない"
+fi
+lib oe_lease_close "$LX9"
+
+echo "[51] #710: workspace は実のディレクトリで比べる（symlink の直後の .. を文字の上で解かない・実装SO の3回目）"
+mkdir -p "$_TMP_DIR/other51/sub"; ln -s "$_TMP_DIR/other51/sub" "$WS/link51"
+cp "$ME_FILE" "$_TMP_DIR/me.before51"
+rc51=0; o51="$("$OE_HANDOFF" prepare -w "$WS/link51/.." --out "$_TMP_DIR/ws51.md" --predecessor %10 2>&1)" || rc51=$?
+rm -f "$WS/link51"
+ck  "1 で止まる" "1" "$rc51"
+ckc "workspace が違うと言う" "$o51" "この prepare の workspace（${WS}/link51/..）と違います"
+ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/ws51.md" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before51" "$ME_FILE"; echo $?)"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

@@ -363,14 +363,15 @@ fi
 oe_lease_close "$LCB"
 # 試験用の時刻は、置き場が既定（HOME の下）のときは効かない（実装SO の指摘・本物の環境に残っても期限が効く）
 ck "置き場を動かしていれば OE_LEASE_NOW_EPOCH が効く" "5" "$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"
-# now_with <HOME> <OE_LEASE_DIR> [<読み込んだときに既定を選んだか 1|0>] — 実際の時刻なら real、試験用の時刻ならその値
-now_with() { local HOME="$1" OE_LEASE_DIR="$2" _OE_LEASE_DIR_DEFAULTED="${3:-0}" t
+# now_with <HOME> <OE_LEASE_DIR> [<読み込んだときに既定として選んだ置き場>] — 実際の時刻なら real、試験用の時刻ならその値
+now_with() { local HOME="$1" OE_LEASE_DIR="$2" _OE_LEASE_DIR_DEFAULT="${3:-}" t
   t="$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"; if [ "$t" -gt 1000000000 ]; then echo real; else echo "$t"; fi; }
 ck "置き場が既定（HOME の下）なら OE_LEASE_NOW_EPOCH は効かない" "real" "$(now_with /no-such-home /no-such-home/.claude/state/oe-lease)"
 mkdir -p "$_TMP_DIR/h1/.claude/state/oe-lease"; ln -s "$_TMP_DIR/h1" "$_TMP_DIR/h1link"
 ck "既定の置き場を末尾の / 付きで明示しても効かない（実装SO の2回目）" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1/.claude/state/oe-lease/")"
 ck "既定の置き場を symlink の別表記で明示しても効かない" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1link/.claude/state/oe-lease")"
-ck "読み込んだときに既定を選んでいれば、あとで HOME だけ変えても効かない" "real" "$(now_with /no-such-home "$_TMP_DIR/h1/.claude/state/oe-lease" 1)"
+ck "読み込んだときに既定を選んでいれば、あとで HOME だけ変えても効かない" "real" "$(now_with /no-such-home "$_TMP_DIR/h1/.claude/state/oe-lease" "$_TMP_DIR/h1/.claude/state/oe-lease")"
+ck "読み込んだときに既定を選んでいても、置き場を別のディレクトリに変えれば効く（実装SO の3回目）" "5" "$(now_with /no-such-home "$_TMP_DIR/lease-elsewhere" "$_TMP_DIR/h1/.claude/state/oe-lease")"
 ck "既定と別のディレクトリなら効く" "5" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/lease-elsewhere")"
 # この節で作った lease を閉じる（あとの節は、開いた lease の binding から自分の lease を引くため）
 for _l in "$LS" "$R1" "$R2" "$R3" "$R4"; do oe_lease_close "$_l"; done
