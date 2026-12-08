@@ -348,11 +348,30 @@ oe_lease_declare_retire "$LCI" 601 "$S3" "$_TMP_DIR/ci-gone/handoff.md"
 ck "文書が無くても、大文字と小文字だけ違うパスは同じ文書と読む" "$LCI" "$(oe_lease_declarations_for "$_TMP_DIR/ci-gone/Handoff.md")"
 ck "英字のほかが違えば別の文書" "1" "$(rc_of oe_lease_declarations_for "$_TMP_DIR/ci-gone/handoff2.md")"
 oe_lease_close "$LCI"
+# 両方のファイルがあれば -ef の答えを使う（大文字と小文字だけの違いで止めすぎない・実装SO の2回目）
+printf '%s\n' "602|$S3|claude|ttys062|602" >> "$PS_TABLE"
+LCB="$(oe_lease_create supervisor 'cb' /ws "")"; oe_lease_bind "$LCB" 0 602 "$S3" claude
+mkdir -p "$_TMP_DIR/ci-both"; : > "$_TMP_DIR/ci-both/handoff.md"
+oe_lease_declare_retire "$LCB" 602 "$S3" "$_TMP_DIR/ci-both/handoff.md"
+if [ -e "$_TMP_DIR/ci-both/HANDOFF.md" ]; then
+  ck "大文字と小文字を区別しないファイルシステムでは、両方あれば同じファイル（-ef）なので同じ文書" "$LCB" "$(oe_lease_declarations_for "$_TMP_DIR/ci-both/HANDOFF.md")"
+  echo "  SKIP: 大文字と小文字を区別しないファイルシステムなので、両方あって別のファイルの場合は回さない"
+else
+  : > "$_TMP_DIR/ci-both/HANDOFF.md"
+  ck "両方あって別のファイルなら、大文字と小文字だけの違いでも別の文書" "1" "$(rc_of oe_lease_declarations_for "$_TMP_DIR/ci-both/HANDOFF.md")"
+fi
+oe_lease_close "$LCB"
 # 試験用の時刻は、置き場が既定（HOME の下）のときは効かない（実装SO の指摘・本物の環境に残っても期限が効く）
 ck "置き場を動かしていれば OE_LEASE_NOW_EPOCH が効く" "5" "$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"
-now_in_default_dir() { local HOME=/no-such-home OE_LEASE_DIR=/no-such-home/.claude/state/oe-lease t
+# now_with <HOME> <OE_LEASE_DIR> [<読み込んだときに既定を選んだか 1|0>] — 実際の時刻なら real、試験用の時刻ならその値
+now_with() { local HOME="$1" OE_LEASE_DIR="$2" _OE_LEASE_DIR_DEFAULTED="${3:-0}" t
   t="$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"; if [ "$t" -gt 1000000000 ]; then echo real; else echo "$t"; fi; }
-ck "置き場が既定（HOME の下）なら OE_LEASE_NOW_EPOCH は効かない" "real" "$(now_in_default_dir)"
+ck "置き場が既定（HOME の下）なら OE_LEASE_NOW_EPOCH は効かない" "real" "$(now_with /no-such-home /no-such-home/.claude/state/oe-lease)"
+mkdir -p "$_TMP_DIR/h1/.claude/state/oe-lease"; ln -s "$_TMP_DIR/h1" "$_TMP_DIR/h1link"
+ck "既定の置き場を末尾の / 付きで明示しても効かない（実装SO の2回目）" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1/.claude/state/oe-lease/")"
+ck "既定の置き場を symlink の別表記で明示しても効かない" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1link/.claude/state/oe-lease")"
+ck "読み込んだときに既定を選んでいれば、あとで HOME だけ変えても効かない" "real" "$(now_with /no-such-home "$_TMP_DIR/h1/.claude/state/oe-lease" 1)"
+ck "既定と別のディレクトリなら効く" "5" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/lease-elsewhere")"
 # この節で作った lease を閉じる（あとの節は、開いた lease の binding から自分の lease を引くため）
 for _l in "$LS" "$R1" "$R2" "$R3" "$R4"; do oe_lease_close "$_l"; done
 

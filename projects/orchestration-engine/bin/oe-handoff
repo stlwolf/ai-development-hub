@@ -102,7 +102,8 @@ _lease_of_pane() {
 # --- 引き継ぎ文書の既定と、統括の名前（#671 の DJ-6・DJ-8・DJ-16）---
 # 名前の無い統括の引き継ぎ文書は、いまの <workspace>/.oe/handoff.md。名前のある統括は
 # <workspace>/.oe/supervisors/<名前>/handoff.md。名前は verb ごとに決めた lease から取る。
-#   prepare・start・retire: 自分の lease（前任が打つ prepare と start、take のあとに後継が打つ retire）
+#   start・retire: 自分の lease（前任が打つ start と、take のあとに後継が打つ retire。oe lease whoami で引く）
+#   prepare: 自分のプロセスを binding に持つ lease（#710。退任の申告を書く lease と同じものから決める）
 #   take は既定を使わない（#710 の DJ-9）。start から受け取った引き継ぎ文書のパスを --handoff で必ず受け取る。
 # 名前を取れなかったときは、「名前が無い」と取り違えない。ワークスペースに名前のある統括がいなければいまの既定に
 # 落とす（統括が1人のときはいまと同じ）。いれば旧い既定に落とさずに止める（名前のある統括の交代で、名前の無い統括の
@@ -123,7 +124,7 @@ _supervisor_name_self() {
   me="$(oe_lease_whoami 2>/dev/null)" || return 1
   printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null
 }
-# 既定を決める（prepare・start・retire が使う・自分の lease の名前から）。決まらなければ理由を出して rc 1。
+# 既定を決める（start・retire が使う・自分の lease の名前から）。決まらなければ理由を出して rc 1。
 _handoff_default() {
   local name got=1
   name="$(_supervisor_name_self)" || got=0
@@ -132,8 +133,9 @@ _handoff_default() {
     return 1
   fi
 }
-# パスに改行があれば使わない（#710）。正規化（_oe_supervisor_abs）はコマンド置換で末尾の改行を落とすので、別のファイルが
-# 同じパスになる。rc: 0 改行が無い・1 改行がある
+# パスに改行があれば使わない（#710）。正規化はコマンド置換で末尾の改行を落とすので、別のファイルが同じパスになる。
+# 渡されたパスはここで見て、たどった先の実のパスは oe_handoff_path_abs（lib/supervisor-dir.sh）が見る。
+# rc: 0 改行が無い・1 改行がある
 _path_no_newline() { case "$1" in *$'\n'*) return 1 ;; esac; return 0; }
 # 統括の lease の名前と、席の宣言の置き場が合うかを確かめる（DJ-16）。合わなければ理由を stderr に出して rc 1。
 _board_matches_lease() { # <席の宣言> <lease の記録の JSON>
@@ -319,7 +321,7 @@ cmd_prepare() {
   # 退任の申告を書けるのは、いまの generation の binding 本人だけである（DJ-4）。期限の設定・自分のプロセス・自分の
   # 統括の lease・前任のペインのフォアグラウンドのプロセスが自分か・同じ文書を指すほかの統括の有効な退任の申告
   # （DJ-9）を、置き場を作る前に確かめる。外れたら、引き継ぎ文書も lease も書かずに止まる。
-  local me_pid me_st me_lid me_hits me_name fg fg_pid fg_st others drc
+  local me_pid me_st me_lid me_hits me_name me_lws fg fg_pid fg_st others drc
   oe_lease_declaration_ttl >/dev/null \
     || { err "OE_LEASE_DECLARATION_TTL_SEC が正の整数ではありません（${OE_LEASE_DECLARATION_TTL_SEC:-}）。何も書いていません"; exit 2; }
   me_pid="${CLAUDE_PID:-}"
@@ -342,6 +344,14 @@ cmd_prepare() {
     err "自分のプロセスを binding に持つ lease（${me_lid}）は統括の lease ではありません。prepare は統括のセッションで打ちます。何も書いていません"
     exit 1
   fi
+  # 自分の lease の workspace と、この prepare の workspace が違えば止まる（実装SO の指摘）。Bash の cwd が worktree に
+  # 移ったまま -w 無しで打つと、文書と退任の申告が worktree の置き場を指し、後継の take が workspace の照合で止まる。
+  me_lws="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.workspace // ""' 2>/dev/null)" || me_lws=""
+  if [ -n "$me_lws" ] && [ "$(_realdir "$me_lws")" != "$(_realdir "$WORKSPACE")" ]; then
+    err "自分の lease（${me_lid}）の workspace（${me_lws}）が、この prepare の workspace（${WORKSPACE}）と違います。何も書いていません"
+    err "-w に統括のワークスペースを渡してください（-w が無いと、Bash の cwd のリポジトリになります）"
+    exit 1
+  fi
   if [ -z "$OUT" ]; then
     me_name="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null)" \
       || { err "自分の lease（${me_lid}）を読めません。何も書いていません"; exit 1; }
@@ -358,7 +368,9 @@ cmd_prepare() {
     err "prepare は前任が自分のペインで打ちます（--predecessor に別のペインを渡さない）"
     exit 1
   fi
-  HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
+  HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
+    err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、ファイルのパスではありません）。何も書いていません"
+    exit 2; }
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
     err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。何も書いていません"
@@ -573,9 +585,12 @@ cmd_prepare() {
   rm -f "$MACHINE_FILE"
 
   # --- 最後のステップ: 自分の lease のいまの generation に退任の申告を書く（#710 の DJ-2・DJ-6・DJ-9） ---
-  # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作る前は親のディレクトリが無いことがあるので、
-  # ここで計算し直す）。後継の take は、start から受け取ったこのパスを --handoff で渡す。
-  HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
+  # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作ったあとの実のパスで計算し直す）。後継の take は、
+  # start から受け取ったこのパスを --handoff で渡す。
+  HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
+    err "引き継ぎ文書は書きましたが、そのパスを正規化できないので、退任の申告を lease ${me_lid} に書けませんでした"
+    err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
+    exit 1; }
   drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" || drc=$?
   if [ "$drc" -ne 0 ]; then
     err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
@@ -600,7 +615,7 @@ cmd_prepare() {
   printf '次にやること:\n'
   printf '  1. %s の「人が書く」節を埋める（機械の節は触らない）\n' "$OUT"
   printf '     とくに「渡らないもの」と自己申告の残余は、ここでしか書けません。\n'
-  printf '  2. oe-handoff start で後継のペインを起こす（文書を既定から動かしたなら --handoff %s を付ける）\n' "$HANDOFF_ABS"
+  printf '  2. oe-handoff start --handoff %s で後継のペインを起こす\n' "$HANDOFF_ABS"
   printf '     後継の take は、start から受け取った文書のパスを --handoff で渡す。退任の申告の期限を過ぎると take は止まるので、\n'
   printf '     そのときは prepare を打ち直す（人が書いた節は消えない・退任の申告も書き直される）。\n'
   printf '     prepare が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、prepare を打ち直す。\n'
@@ -648,7 +663,9 @@ cmd_start() {
   fi
   # #710: 後継へ送るパスは、正規化した絶対パスにする（DJ-9）。後継の take はこのパスを --handoff で渡し、前任の
   # 退任の申告が指す文書と文字列で照らす。後継のペインの cwd はワークスペースなので、相対のパスのままだと食い違う。
-  handoff="$(_oe_supervisor_abs "$handoff")"
+  handoff="$(oe_handoff_path_abs "$handoff")" || {
+    err "引き継ぎ文書のパスを正規化できません（たどった先の実のパスに改行があります）"
+    exit 2; }
 
   # 後継のペインは**前任のペインを割って**作る。-t を渡さない split-window は
   # 「フォーカスしているペイン」を割るので、前任が自分のペインを割るつもりで撃っても
@@ -1053,7 +1070,11 @@ cmd_take() {
     # 確かめて理由を出す。写しのあとに変わった分は、oe_lease_advance がロックの中で同じ規則で確かめる（DJ-3）。
     # 照らすのは、進める lease の退任の申告を先に、ほかの lease の走査をあとにする（止まる理由の文を1つに決めるため）。
     local hab dst dgen dh others
-    hab="$(_oe_supervisor_abs "$handoff")"
+    if ! hab="$(oe_handoff_path_abs "$handoff")"; then
+      err "引き継ぎ文書のパスを正規化できません（たどった先の実のパスに改行があります）"
+      note_undone "lease の記録も席も動かしていない。改行の無い置き場で prepare を打ち直してもらう"
+      report_and_exit 2
+    fi
     dgen="$(printf '%s' "$snap" | jq -r '.current_generation')"
     dh="$(printf '%s' "$snap" | jq -r '.current_generation as $g | .generations[] | select(.generation == $g) | .retire_declaration.handoff // ""')"
     dst="$(oe_lease_declaration_state "$snap" "$hab")"

@@ -41,7 +41,8 @@
 # 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
 # 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
 #   OE_LEASE_NOW_EPOCH は、置き場が既定（HOME の下）のときは効かない（#710。本物の環境に残っても、退任の申告の期限と
-#   gc は実際の時刻で決まる）。
+#   gc は実際の時刻で決まる）。既定かは、読み込んだときに既定を選んだか、明示した値が既定と同じディレクトリか（末尾の /
+#   や symlink の別表記も同じと読む）で決める。
 #
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
@@ -63,14 +64,24 @@ _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_OE_LEASE_LIB_DIR/agent.sh"
 
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
+_OE_LEASE_DIR_DEFAULTED="${_OE_LEASE_DIR_DEFAULTED:-0}"
 if   [ -n "${OE_LEASE_DIR+x}" ]; then :
-elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"
+elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"; _OE_LEASE_DIR_DEFAULTED=1
 else                       OE_LEASE_DIR=""
 fi
 
 _oe_lease_now_iso()   { printf '%s' "${OE_LEASE_NOW_ISO:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
+# 置き場が既定（HOME の下）かを見る（#710・実装SO の指摘）。読み込んだときに既定を選んだか、明示した値が既定と同じ
+# ディレクトリなら 0。読み込んだあとで HOME だけを変えても、既定を選んだことは変わらない。
+_oe_lease_dir_is_default() {
+  local d="${HOME:-}/.claude/state/oe-lease" o="${OE_LEASE_DIR:-}"
+  [ "${_OE_LEASE_DIR_DEFAULTED:-0}" = 1 ] && return 0
+  while [ "${o%/}" != "$o" ] && [ "$o" != / ]; do o="${o%/}"; done
+  [ "$o" = "$d" ] && return 0
+  [ -d "$o" ] && [ -d "$d" ] && [ "$o" -ef "$d" ]
+}
 _oe_lease_now_epoch() {
-  if [ -n "${OE_LEASE_NOW_EPOCH:-}" ] && [ -n "$OE_LEASE_DIR" ] && [ "$OE_LEASE_DIR" != "${HOME:-}/.claude/state/oe-lease" ]; then
+  if [ -n "${OE_LEASE_NOW_EPOCH:-}" ] && [ -n "$OE_LEASE_DIR" ] && ! _oe_lease_dir_is_default; then
     printf '%s' "$OE_LEASE_NOW_EPOCH"
   else
     printf '%s' "$(date +%s)"
@@ -510,9 +521,10 @@ oe_lease_clear_retire() {
 
 # oe_lease_declarations_for <handoff>
 #   開いている統括の lease のうち、いまの generation に、<handoff> と同じ文書を指す有効な退任の申告を持つものの lease_id を
-#   1行1件で出す。同じ文書かは、正規化したパスの文字列が同じか、`-ef`（同じファイル）か、英字の大文字と小文字だけが
-#   違うかで決める（大文字と小文字を区別しないファイルシステムでは文字列が違っても同じファイルになり、文書が消えていると
-#   `-ef` では確かめられないため。区別するファイルシステムでは、止まる側に倒れる）。ほかの lease のロックは取らない（読むだけ）。
+#   1行1件で出す。同じ文書かは、正規化したパスの文字列が同じか、`-ef`（同じファイル）か、どちらかのファイルが無く、
+#   英字の大文字と小文字だけが違うかで決める（大文字と小文字を区別しないファイルシステムでは文字列が違っても同じファイルに
+#   なり、文書が消えていると `-ef` では確かめられないため。両方のファイルがあれば `-ef` の答えを使う）。ほかの lease の
+#   ロックは取らない（読むだけ）。
 #   rc: 0 1件以上 / 1 無い / 2 呼び方の誤り
 oe_lease_declarations_for() {
   local want="${1:-}" f rec h out="" want_lc
@@ -527,7 +539,8 @@ oe_lease_declarations_for() {
       | [.generations[] | select(.generation == $g) | .retire_declaration.handoff // empty] | first // empty' 2>/dev/null)" || h=""
     [ -n "$h" ] || continue
     if [ "$h" = "$want" ] || [ "$h" -ef "$want" ] \
-       || [ "$(printf '%s' "$h" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$want_lc" ]; then
+       || { { [ ! -e "$h" ] || [ ! -e "$want" ]; } \
+            && [ "$(printf '%s' "$h" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$want_lc" ]; }; then
       oe_lease_declaration_state "$rec" >/dev/null || continue
       out="${out}$(printf '%s' "$rec" | jq -r '.lease_id')
 "

@@ -154,7 +154,9 @@ ck  "(c) A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/
 ck  "(c) A の席の宣言は1バイトも変わらない" "same" "$(same "$_TMP_DIR/sa.c" "$WS/.oe/START-HERE.md")"
 # 止まる理由が2つ重なるときは、前任の退任の申告との照合を先に言う（照らす順を逆にすると落ちる・実装SO の指摘）。
 # B の lease に BOUT を指す有効な申告を置き、A の後継が BOUT を渡す
-lib oe_lease_declare_retire "$LB" 920 "$ST" "$(cd -P "$WS/.oe/b-out" && pwd)/handoff.md" >/dev/null 2>&1 || true
+BOUT_ABS="$(cd -P "$WS/.oe/b-out" && pwd)/handoff.md"
+ck  "(c) 前提: B の lease に BOUT を指す申告を置けた" "0" "$(lib oe_lease_declare_retire "$LB" 920 "$ST" "$BOUT_ABS" >/dev/null 2>&1; echo $?)"
+ck  "(c) 前提: B の申告は BOUT を指す" "$BOUT_ABS" "$(decl_of "$LB")"
 rc=0; outc2="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$BOUT" 2>&1)" || rc=$?
 ck  "(c) 2つ重なっても 1 で止まる" "1" "$rc"
 ckc "(c) 2つ重なると、前任の退任の申告との食い違いを言う" "$outc2" "が、前任の退任の申告が指す文書（${HAB_A}）と違います"

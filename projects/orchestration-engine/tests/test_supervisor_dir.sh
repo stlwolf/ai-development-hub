@@ -8,6 +8,7 @@ set -euo pipefail
 #   (2) 統括の作業層の置き場（名前が無ければ <workspace>/.oe のまま・名前があれば .oe/supervisors/<名前>）
 #   (3) 席の宣言のパスから統括の名前と workspace を決める
 #   (4) 席の宣言の置き場と lease の名前の対応（plan の DJ-16）
+#   (6) 引き継ぎ文書のパスの正規化（#710。親が無いときと、たどった先に改行があるとき）
 #
 # ファイルを書かない関数だけなので、置き場は一時ディレクトリの文字の上で確かめる。
 
@@ -83,6 +84,20 @@ ck "別のワークスペースの同じ名前は通さない" "1" "$(rc_of oe_s
 ck "名前の無い統括どうしは、ワークスペースを照らさない（いまの使い方のまま）" "0" "$(rc_of oe_supervisor_board_matches "$TD/v/.oe/S.md" "" "$TD/w")"
 ck "名前のある lease に、別のワークスペースの .oe 直下の席の宣言は通さない" "1" "$(rc_of oe_supervisor_board_matches "$TD/v/.oe/S.md" beta "$TD/w")"
 ck "作業層の外の席の宣言は、ワークスペースを照らさない（いまの使い方のまま）" "0" "$(rc_of oe_supervisor_board_matches "$TD/notes/board.md" "" "$TD/w")"
+
+echo "=== (6) 引き継ぎ文書のパスの正規化（#710・実装SO の指摘） ==="
+RD="$(cd -P "$TD" && pwd)"
+mkdir -p "$TD/real"; ln -s "$TD/real" "$TD/lnk"
+ck "親があれば実のパスに直す" "$RD/real/handoff.md" "$(oe_handoff_path_abs "$TD/lnk/handoff.md")"
+ck "親が無ければ、在る祖先を実のパスに直して無い部分を足す" "$RD/real/gone/deep/handoff.md" "$(oe_handoff_path_abs "$TD/lnk/gone/deep/handoff.md")"
+ck "無い部分の .. は文字の上で畳む" "$RD/real/b/handoff.md" "$(oe_handoff_path_abs "$TD/lnk/a/../b/handoff.md")"
+ck "相対のパスは cwd を前に付ける" "$RD/real/handoff.md" "$(cd "$TD/lnk" && oe_handoff_path_abs handoff.md)"
+before="$(oe_handoff_path_abs "$TD/lnk/made/handoff.md")"; mkdir -p "$TD/lnk/made"
+ck "置き場を作る前と作ったあとで同じパスになる" "$before" "$(oe_handoff_path_abs "$TD/lnk/made/handoff.md")"
+mkdir "$TD/nl"$'\n'; ln -s "$TD/nl"$'\n' "$TD/nllink"
+ck "たどった先の実のパスに改行があれば rc 1" "1" "$(rc_of oe_handoff_path_abs "$TD/nllink/handoff.md")"
+ck "改行のあるパスは rc 1" "1" "$(rc_of oe_handoff_path_abs "$TD/real/handoff.md"$'\n')"
+ck "ファイルのパスでなければ rc 1" "1" "$(rc_of oe_handoff_path_abs "$TD/real/")"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="

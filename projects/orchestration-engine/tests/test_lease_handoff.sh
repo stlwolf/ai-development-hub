@@ -41,7 +41,7 @@ START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
 # shellcheck source=fixtures/via-entry.sh
 . "$SCRIPT_DIR/fixtures/via-entry.sh"
 OE_HANDOFF_VERB="$(via_entry_verb "$BIN/oe-handoff" "$_TMP_DIR")"
-unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION PARENT_TMUX_PANE OE_VITALS_LEASE_ID 2>/dev/null || true
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION PARENT_TMUX_PANE OE_VITALS_LEASE_ID OE_HANDOFF_FILE 2>/dev/null || true
 
 export OE_LEASE_DIR="$_TMP_DIR/lease" OE_DELEGATE_STATE_DIR="$_TMP_DIR/registry" OE_HEARTBEAT_DIR="$_TMP_DIR/heartbeat"
 export OE_EVENT_DIR="$_TMP_DIR/events" OE_TRANSCRIPT_DIR="$_TMP_DIR/transcripts" OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
