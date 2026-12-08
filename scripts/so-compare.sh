@@ -857,7 +857,7 @@ commit_meta() {
 # **同じ日に2回変えたら英字を足す。** バージョンは日付だけだと同日の2回目が前と同じ値になり、
 # 観測をバージョンで層別できなくなる（#303 がまさにこれを必要としている）。a は付けず、2回目を
 # b、3回目を c とする。
-SO_COMPARE_VERSION="2026-11-08b"
+SO_COMPARE_VERSION="2026-12-07"
 
 # --- CLI のバージョンの取得（#298） ---
 #
@@ -1219,9 +1219,14 @@ run_codex() {
     # argv で渡しているので stdin から読む必要はない。実測: 1+1 のプロンプトでも stdin 未固定
     # では exit 124 で 90 秒フル消費し、/dev/null を与えると即 exit 0 で返った。
     # 当たるとリトライ（上限 ×1.5）も同じ read で待つので、伸ばした分だけ無駄になる。
-    # claude / cursor レーンは同じ形だが本件では両方返っているため、ここでは変えない
-    # （各 CLI が stdin を読むかの実測を取ってから判断する）。
-    if timeout "$tool_timeout" "$CODEX_CMD" "${codex_args[@]}" "$PROMPT" \
+    # claude / cursor レーンは依頼文を here-string で stdin に渡すので、読み終わりが必ず来る（#713）。
+    #
+    # **依頼文の前に `--` を置く（#713）。** 置かないと、`-` で始まる依頼文（`-f` のファイルか
+    # 標準入力から届く）を CLI がオプションとして読み、起動の時点で止まる。実際に依頼文の先頭の
+    # `-w` で `error: unexpected argument '-w' found` になり、0 秒で全レーンの失敗になった
+    # （#686 の作業）。codex は `--` のあとを依頼文として読む（codex-cli 0.172.0 で実測）。
+    # claude と cursor は `--` では足りないことがあったので、stdin で渡している（run_claude の注釈）。
+    if timeout "$tool_timeout" "$CODEX_CMD" "${codex_args[@]}" -- "$PROMPT" \
         < /dev/null \
         > "$OUT_DIR/codex-events.jsonl" 2> "$OUT_DIR/codex-stderr.txt"; then
         exit_code=0
@@ -1309,7 +1314,21 @@ run_claude() {
         : > "$claude_errmeta"
     fi
 
-    if timeout "$tool_timeout" "$CLAUDE_CMD" "${claude_args[@]}" "$PROMPT" \
+    # **依頼文は引数でなく stdin で渡す（#713）。** 引数で渡すと、`-` で始まる依頼文を CLI が
+    # オプションとして読みうる。codex のように `--` を挟んでも足りないことがあった。#713 の作業で、
+    # claude（2.1.337）と cursor の agent（2026.12.02）が `--` のあとの `-w` で始まる依頼文を
+    # `--worktree` として拾い、依頼文の残りを worktree の名前にして止まった（名前が不正だったので
+    # 作られなかったが、正しい形の名前なら worktree を作ってから動く）。同じ claude をその後
+    # 走らせ直すと拾わず、agent は 2026.12.04 で拾わなくなった。**拾うかどうかが版や時によって
+    # 変わる**ので、引数に置かないのが確実である。
+    # 渡すのはこの実行の `$PROMPT` で、here-string なので末尾に改行が1つ付く（保存した prompt.txt と
+    # 同じバイト列になる）。prompt.txt を開き直して渡さないのは、同じ出力先を使う別の実行が重なると
+    # その実行の依頼文に書き換わりうるからである（実装SO の指摘）。読み終わりが必ず来るので、
+    # codex のレーンの #352 の注釈にある stdin の待ちは起きない（リトライは同期で呼ぶので、これまでは
+    # 呼び出し元の stdin を受け継いでいた）。約 73KB の依頼文も最後まで読むことを確かめた
+    # （claude 2.1.337・agent 2026.12.04）。
+    if timeout "$tool_timeout" "$CLAUDE_CMD" "${claude_args[@]}" \
+        <<< "$PROMPT" \
         > "$claude_capture" 2> "$OUT_DIR/claude-stderr.txt"; then
         exit_code=0
     else
@@ -1399,7 +1418,9 @@ run_cursor() {
         cursor_args+=(--workspace "$WORKSPACE")
     fi
 
-    if timeout "$tool_timeout" nohup "$CURSOR_CMD" "${cursor_args[@]}" "$PROMPT" \
+    # 依頼文は引数でなく stdin で渡す（#713・理由は run_claude の注釈）。
+    if timeout "$tool_timeout" nohup "$CURSOR_CMD" "${cursor_args[@]}" \
+        <<< "$PROMPT" \
         > "$OUT_DIR/cursor-stdout.txt" 2> "$OUT_DIR/cursor-stderr.txt"; then
         exit_code=0
     else

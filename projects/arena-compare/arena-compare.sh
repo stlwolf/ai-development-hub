@@ -162,7 +162,9 @@ fi
 mkdir -p "$OUT_DIR"
 
 # --- プロンプト保存 ---
-echo "$PROMPT" > "$OUT_DIR/prompt.txt"
+# `echo` を使わない。プロンプトがちょうど `-n` などのとき echo がそれをオプションとして読み、
+# agent に渡す内容（標準入力・run_model）と保存した内容が食い違う（#713 の実装SO の指摘）。
+printf '%s\n' "$PROMPT" > "$OUT_DIR/prompt.txt"
 
 # --- resume モード判定 ---
 IS_RESUME=false
@@ -239,7 +241,8 @@ run_model() {
 
     if $DRY_RUN; then
         echo "  CHAT_ID: $chat_id ($(if $is_new_chat; then echo "new"; else echo "resumed"; fi))"
-        echo "  CMD: nohup $AGENT_CMD -p -f --resume=$chat_id --model $model --workspace $workspace --output-format text <prompt>"
+        echo "  CMD: nohup $AGENT_CMD -p -f --resume=$chat_id --model $model --workspace $workspace --output-format text"
+        echo "  STDIN: プロンプト（$out_dir/prompt.txt と同じ内容）"
         {
             echo "model=$model"
             echo "chat_id=$chat_id"
@@ -261,13 +264,18 @@ run_model() {
         effective_mode_args=("${mode_args[@]}")
     fi
 
+    # プロンプトは引数でなく標準入力で渡す（#713）。引数で渡すと、`-` で始まるプロンプト（-f の
+    # ファイルから届く）を agent がオプションとして読み、起動の時点で止まりうる。`--` を挟んでも
+    # 足りないことがあった。agent 2026.12.02 は `--` のあとでも `-w` で始まる引数を `--worktree`
+    # として拾い、プロンプトの残りを worktree の名前にした（so-compare の cursor のレーンで実物を
+    # 走らせて確かめた。2026.12.04 では拾わなかった）。拾うかどうかが版で変わるので、引数に置かない。
     if timeout "$TIMEOUT" nohup "$AGENT_CMD" -p -f \
         "${resume_args[@]}" \
         --model "$model" \
         "${effective_mode_args[@]}" \
         --workspace "$workspace" \
         --output-format text \
-        "$prompt" \
+        <<< "$prompt" \
         > "$out_dir/${model}-stdout.txt" 2> "$out_dir/${model}-stderr.txt"; then
         exit_code=0
     else

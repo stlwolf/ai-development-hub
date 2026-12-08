@@ -65,6 +65,10 @@ observations:
     ref: "#428"
     state: followed
     note: "検査を弱めた写し・描画を壊した写し・直す前の実装への当て直しで、落ちた検査の名前と差分の中身まで見た。A8 の sed の空のコマンドの緑も、書き出したファイルの有無で見抜いた。ただし A7 では返答の欄の hidden の属性だけを見て隠れていると書き、手元の文書では display: grid で見えていたことを Copilot が見つけた（見えるかは計算した display と offsetParent で見る形に直した）"
+  - date: 2026-12-07
+    ref: "#713"
+    state: followed
+    note: "足したテストを変更前の so-compare と arena-compare に当て、偽の CLI が記録した引数と標準入力で落ちた理由が依頼文の位置であることを確かめてから効いていると書いた。足した項目のうち prompt.txt の揃いと arena の保存の項目は変更前でも通ることも確かめ、変更を見ていない項目として区別した。偽の CLI は常に成功を返すので so-compare の exit 0 は実物の CLI が止まらないことを意味しないと見て、実物で別に確かめた"
   - date: 2026-12-09
     ref: "#726"
     state: externally_verified
