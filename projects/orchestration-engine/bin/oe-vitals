@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oe-vitals — 統括の vital 監視 consumer（#239 段階1 PR-B・read-only・cron 可）
+# oe-vitals — 統括の vital 監視 consumer（#239 段階1 PR-B・launchd の job が --all で動かす・#726）
 #
 # usage:
 #   oe-vitals [--window <sec>] [--threshold <pct>]                      1人を見る走査（OE_BOARD_FILE か OE_VITALS_LEASE_ID）
@@ -60,6 +60,17 @@
 #   verb 固有 seen cache（${OE_EVENT_DIR}/oe-vitals/seen・キー "<kind>|<session_id>"・通知成功時のみ
 #   追記）で二重通知を抑止する。cache は verb 自身の bookkeeping で engine state ではない。
 # exit code: 常に 0（observer）。usage エラーのみ 2 / sidecar 投影失敗は個別 skip。
+#   --install だけは置き直しの結果を返す（lib/launchd-job.sh の oe_lj_install の rc・0 何もしない・置き直した）。
+#
+# 全員を見る走査（--all・#726）:
+#   見張りの launchd job（com.stlwolf.oe-vitals）は1本で、`~/bin/oe vitals --all --write-latest` を15分ごとに打つ。
+#   開いている統括の lease をワークスペースを問わずすべて列挙し、統括ごとに判定の行を出す。判定は lease の経路
+#   （binding のプロセスと、いまの generation の拍動）だけで行い、board のペインで判定する逃げ道は使わない。
+#   統括を足すと lease が開いて次の走査から見張られ、lease を閉じれば外れる。launchd は触らない。
+#   --all が書くもの（OE_VITALS_NOTIFY=0 ならどれも書かない）: 知らせが届いたときの seen・--write-latest の走査の
+#   blind-since（拍動が見つからない状態が始まった時刻）・launchd から動いた --write-latest の走査だけの latest.json
+#   （oe-selfcheck の vitals-freshness が古さを読む）。置き直しのあとの reinstall-pending.json は同じ走査が受け持って
+#   「見張りを置き直した」を知らせ、届いたら消す。job の置き方と戻し方は bin/README.md の oe-vitals の節にある。
 #
 # 既知の制約（新規導入でなく producer 契約 / 環境由来・開示）:
 #   - board 突合は sidecar の `pane` が埋まっている前提。producer は pane=${TMUX_PANE:-} を書くため、
@@ -80,8 +91,9 @@
 #       出会う `.oe` の親にする（名前のある統括の board は .oe/supervisors/<名前>/ に置くので、親の親では取り違える）。
 #       board が .oe/supervisors/<名前>/ の中にあればその名前の lease だけを、.oe 直下にあれば名前の無い lease だけを
 #       候補にする。ワークスペースに名前のある統括がいるときは「生きているのが1つならそれ」に落とさない（見張る統括が
-#       死んだとき、生きている別の統括を選んで死を見逃さないため）。統括ごとに cron（launchd）の job を1本ずつにし、
-#       それぞれの OE_BOARD_FILE にその統括の board を渡す。
+#       死んだとき、生きている別の統括を選んで死を見逃さないため）。この選び方は1人を見る走査（OE_BOARD_FILE）のもので、
+#       見張りの job は使わない。#671 は「統括ごとに job を1本ずつにし、それぞれの OE_BOARD_FILE にその統括の board を
+#       渡す」と決めていたが、#726 で job を1本にして --all で全員を見る形に置き換えた（#726 の decision）。
 #     - 拍動: lease のいまの generation の session_id か、sidecar の lease_id と generation で選ぶ
 #       （heartbeat の引き方は lib/heartbeat-resolve.sh の1つの関数・N6）。
 #     - death: binding のプロセス（pid と開始時刻）が無いと確かめられたときだけ（DJ-9）。ペインが残っていても、
@@ -136,7 +148,8 @@ statusLine 拍動 producer（PR-A）が書く sidecar を読み、board（OE_BOA
 統括 session だけを対象化する。read-only: sidecar / board / tmux ペイン存在のみを読む（capture・engine
 state 変更・sidecar 掃除はしない）。owner ping は wez notify（best-effort）。二重通知は verb 固有の
 seen cache で抑止する。
-cron 例: */15 * * * * OE_BOARD_FILE=/path/to/.oe/START-HERE-board.md /path/to/oe-vitals >> "$HOME/.claude/state/oe-vitals/cron.log" 2>&1
+見張りの job は1本で、oe vitals --install と oe handoff take が置き直す（人が手で置かない・#726）。
+job の置き方と戻し方は projects/orchestration-engine/bin/README.md の oe-vitals の節にある。
 EOF
 }
 
