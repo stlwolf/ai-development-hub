@@ -3,7 +3,7 @@ id: "01M98AMR9SQG961CVQKEGFSKH8"
 title: "#726 統括の見張りを1本の job で全員見る形にし、人が手で job を足す工程をなくす"
 date: 2026-12-07
 type: plan
-status: in-development   # ゲート3 承認は 62e3a6d の版（2026-12-08・owner）。承認のあとの直しは「ゲート3 のあとの変更」節（H1・H2 は補正、H3 は owner の再承認つきの変更）
+status: stable   # 実装を終えた（2026-12-09）。ゲート3 承認は 62e3a6d の版（2026-12-08・owner）。承認のあとの直しは「ゲート3 のあとの変更」節（H1・H2 は補正、H3 は owner の再承認つきの変更）
 so:
   design: strong
   impl: strong
