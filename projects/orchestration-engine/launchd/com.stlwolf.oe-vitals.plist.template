@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  統括の見張り oe-vitals を session の外で回す launchd job の正本（#726）。
+
+  1本の job が、開いている統括の lease の全員を見る（oe vitals --all）。統括を足すときもやめるときも、
+  この job は書き換えない。
+
+  置き方: 人が手で置かない。engine の lib/launchd-job.sh が、このひな形の __HOME__ を置き換えて
+  ~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist を置き直し、launchd に読み直させる。呼ぶのは
+  `oe handoff take` が成功で終わる出口と `oe vitals --install` である。中身が同じで読み込まれていれば何もしない。
+  置き換えるのは __HOME__ だけである。
+
+  指す先は ~/bin/oe（sync が正本のチェックアウトへ張る入口）で、リポジトリのパスを焼かない。
+  そのため、置き直しがどのチェックアウトから動いても、job が worktree を指すことは無い。
+
+  PATH・間隔・RunAtLoad・ログの置き場は、#726 の前に owner が手で置いていた job と同じ値である。
+  PATH には __HOME__/bin を入れる（job から wez notify を呼ぶため）。HOME は launchd が渡す。
+  OE_EVENT_DIR などの置き場は書かず、job と対話の側（oe-selfcheck）が同じ既定の置き場を読む。
+
+  戻し方（緊急の回避・人が手で打ってよい例外）は projects/orchestration-engine/bin/README.md の oe-vitals の節にある。
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.stlwolf.oe-vitals</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/bin/oe</string>
+        <string>vitals</string>
+        <string>--all</string>
+        <string>--write-latest</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:__HOME__/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>900</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.claude/state/oe-vitals/cron.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.claude/state/oe-vitals/cron.log</string>
+</dict>
+</plist>

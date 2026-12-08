@@ -101,6 +101,9 @@ _SANITIZE_LIB="${BIN_DIR}/../lib/sanitize.sh"
 # shellcheck source=../lib/sanitize.sh
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
+# 見張りの launchd job を置き直す lib（#726）。--install と --probe の作りの印、--all の置き直しの記録の名前に使う。
+# shellcheck source=../lib/launchd-job.sh
+source "${BIN_DIR}/../lib/launchd-job.sh"
 
 err() { echo "oe-vitals: $*" >&2; }
 
@@ -108,6 +111,7 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   oe-vitals [--window <sec>] [--threshold <pct>]   統括の拍動鮮度 + context% を判定し owner に ping
+  oe-vitals --probe                                作りの印を出すだけ（何も読まず何も書かない・#726）
   oe-vitals -h | --help
 
   --window <sec>      拍動 staleness 窓 W（秒）。既定 1800（30分・producer の beat 間隔 ≪ W）。
@@ -131,6 +135,8 @@ THRESHOLD="${OE_VITALS_CONTEXT_THRESHOLD:-$DEFAULT_THRESHOLD}"
 
 while [[ "${1:-}" == -* ]]; do
   case "$1" in
+    # 作りの印だけを出す（何も読まず何も書かない）。古い oe-vitals は知らない引数として終了コード2で止まる（#726 DJ-3）。
+    --probe) printf '%s\n' "$OE_LJ_PROBE_TOKEN"; exit 0 ;;
     --window)
       shift
       [[ -n "${1:-}" ]] || { err "--window は秒数（正の整数）が必要です"; usage; exit 2; }
