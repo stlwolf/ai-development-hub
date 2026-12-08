@@ -12,6 +12,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# #726: launchctl は HOME に関係なく本物のユーザーの launchd を書き換えるので、この試験では偽物を渡す。
+# 偽物は既定で何もせず終了コード1を返す（偽物を渡すファイルの一覧の正本は #726 の plan の DJ-3「試験の側のガード」）。
+export OE_LAUNCHCTL="$PROJECT_DIR/tests/fixtures/fake-launchctl.sh"
 OE_VITALS="$PROJECT_DIR/bin/oe-vitals"
 
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
@@ -326,6 +329,345 @@ OUT="$(run26 "$B26N")"
 ckc "見張る統括が死んだら、その統括の death を出す" "$OUT" "binding のプロセスが無い"
 ckc "生きている別の統括へ乗り換えない" "$OUT" "lease ${SUP26N} generation 1"
 ncc "名前の無い統括を選ばない" "$OUT" "lease ${SUP26} generation 1"
+
+# ============================================================================
+# #726: 全員を見る走査（--all）。lease の記録を一時ディレクトリに作り、binding の生死は偽物の ps（fixtures/fake-proc.sh・[26] で用意）で、
+# 拍動の server_pid は本物のプロセスの pid（生きている = この試験の $$・死んでいる = 終わらせた子の pid）で決める。
+# 知らせの文面に出るワークスペース名は架空の名前にする。
+ALIVE_SPID="$$"
+( : ) & DEAD_SPID=$!; wait "$DEAD_SPID" 2>/dev/null || true
+ALL_BASE="$_TMP_DIR/all"; mkdir -p "$ALL_BASE"
+# ckf <名前> <検査のコマンド...> — コマンドが成功すれば PASS
+ckf() { local n="$1"; shift; if "$@"; then ck "$n" "成り立つ" "成り立つ"; else ck "$n" "成り立つ" "成り立たない"; fi; }
+# mkall <name> — lease・拍動・状態の置き場を新しく作り、LD / HB / EV に入れる
+mkall() { local d="$ALL_BASE/$1"; LD="$d/lease"; HB="$d/hb"; EV="$d/ev"; mkdir -p "$LD" "$HB" "$EV"; : > "$WEZ_LOG"; }
+# mksup <lease_id> <ws> <name> <gen> <pid> <started> <session_id> — 開いている統括の lease を1件書く
+mksup() {
+  jq -cn --arg id "$1" --arg ws "$2" --arg n "$3" --argjson g "$4" --argjson p "$5" --arg st "$6" --arg sid "$7" '
+    {format:1, lease_id:$id, kind:"supervisor", label:"cockpit", workspace:$ws, parent_lease_id:"", state:"open",
+     created_at:"2026-12-01T00:00:00Z", closed_at:"", epoch:1, current_generation:$g,
+     generations:[{generation:$g, state:"active", started_at:"2026-12-01T00:00:00Z", retired_at:"", successor:null,
+                   session_ids:(if $sid == "" then [] else [$sid] end), binding:{pid:$p, started:$st, comm:"claude", bound_at:"2026-12-01T00:00:00Z"}}]}
+    + (if $n != "" then {supervisor_name:$n} else {} end)' > "$LD/$1.json"
+}
+# beat <sid> <ts> <ctx> <pane> <server_pid> [<lease_id> <generation>] [floor] — 拍動の sidecar を1件書く
+beat() {
+  jq -cn --argjson ts "$2" --argjson ctx "$3" --arg pane "$4" --arg sp "$5" --arg lid "${6:-}" --arg g "${7:-}" --arg fl "${8:-}" '
+    {ts:$ts, context_pct:$ctx, pane:$pane, server_pid:$sp}
+    + (if $lid != "" then {lease_id:$lid, generation:($g|tonumber)} else {} end)
+    + (if $fl == "floor" then {floor:true} else {} end)' > "$HB/$1.json"
+}
+# runall <now> [args...] — 全員を見る走査を回す（launchd からの走査にするときは XPC=1 を前に置く）
+runall() {
+  local now="$1"; shift
+  env PATH="${WEZBIN:+$WEZBIN:}$STUB_BIN:$PATH" OE_LEASE_DIR="$LD" OE_HEARTBEAT_DIR="$HB" OE_EVENT_DIR="$EV" OE_VITALS_NOW_EPOCH="$now" \
+    OE_VITALS_LOOKUP_NOW_EPOCH="${LOOKUP:-$now}" ${XPC:+XPC_SERVICE_NAME=com.stlwolf.oe-vitals} \
+    FAKE_LAUNCHCTL_LOG="$ALL_BASE/launchctl.log" bash "$OE_VITALS" --all "$@" 2>&1
+}
+WSA="$ALL_BASE/ws/alpha-repo"; WSB="$ALL_BASE/ws/beta-repo"; mkdir -p "$WSA" "$WSB"
+SA='Tue Dec  1 10:00:00 2026'
+LA1=01AAAAAAAAAAAAAAAAAAAAA001; LA2=01AAAAAAAAAAAAAAAAAAAAA002; LB1=01BBBBBBBBBBBBBBBBBBBBB001
+fake_proc_add 2101 "$SA" claude ttys021 2101; fake_proc_add 2102 "$SA" claude ttys022 2102; fake_proc_add 2103 "$SA" claude ttys023 2103
+
+echo "[27] #726: 統括が2人いるワークスペースと別のワークスペースの1人を、1回の走査で全員判定し、閾値を超えた統括だけを知らせる"
+mkall a27
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1; mksup "$LA2" "$WSA" "pages" 1 2102 "$SA" sid-a2; mksup "$LB1" "$WSB" "" 2 2103 "$SA" sid-b1
+beat sid-a1 "$FRESH" 40 "%21" "$ALIVE_SPID"; beat sid-a2 "$FRESH" 91 "%22" "$ALIVE_SPID"; beat sid-b1 "$FRESH" 20 "%23" "$ALIVE_SPID"
+: > "$ALL_BASE/launchctl.log"
+OUT="$(runall "$NOW")"
+ckc "3人とも判定する（名前の無い統括）" "$OUT" "alpha-repo/名前なし"
+ckc "3人とも判定する（pages）" "$OUT" "alpha-repo/pages"
+ckc "3人とも判定する（別のワークスペース）" "$OUT" "beta-repo/名前なし"
+ckc "開いている統括の数" "$OUT" "開いている統括 3 人"
+ck  "知らせは1件" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckc "タイトルにワークスペース名と統括の名前" "$(cat "$WEZ_LOG")" "notify oe watchdog: context high · alpha-repo/pages"
+ckc "本文に lease_id の末尾6文字" "$(cat "$WEZ_LOG")" "lease …${LA2: -6}"
+ckc "本文に generation と pane と文脈の使用量" "$(cat "$WEZ_LOG")" "ctx=91% > 85%・pane %22・gen 1"
+ckc "知らせたキーを seen に足す（context は session_id）" "$(cat "$EV/oe-vitals/seen")" "context|sid-a2"
+ck  "lease の出入りで launchctl を呼ばない" "" "$(cat "$ALL_BASE/launchctl.log")"
+OUT="$(runall "$NOW")"
+ck  "2回目は同じ統括に知らせない" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+
+echo "[28] #726: lease を閉じれば次の走査から外れ、交代（generation が進む）では後継の binding で判定が続く"
+mkall a28
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1; mksup "$LA2" "$WSA" "pages" 1 2102 "$SA" sid-a2
+beat sid-a1 "$FRESH" 40 "%21" "$ALIVE_SPID"; beat sid-a2 "$FRESH" 30 "%22" "$ALIVE_SPID"
+jq -c '.state = "closed"' "$LD/$LA2.json" > "$LD/x" && mv "$LD/x" "$LD/$LA2.json"
+OUT="$(runall "$NOW")"
+ckc "閉じた lease は数えない" "$OUT" "開いている統括 1 人"
+ncc "閉じた lease の統括を判定しない" "$OUT" "alpha-repo/pages"
+fake_proc_add 2111 "$SA" claude ttys031 2111
+jq -c --arg st "$SA" '.current_generation = 5 | .generations += [{generation:5, state:"active", started_at:"2026-12-02T00:00:00Z", retired_at:"", successor:null,
+  session_ids:["sid-a1n"], binding:{pid:2111, started:$st, comm:"claude", bound_at:"2026-12-02T00:00:00Z"}}] | .generations[0].state = "retired"' \
+  "$LD/$LA1.json" > "$LD/x" && mv "$LD/x" "$LD/$LA1.json"
+beat sid-a1n "$FRESH" 55 "%31" "$ALIVE_SPID"
+OUT="$(runall "$NOW")"
+ckc "交代のあとは後継の generation で判定する" "$(row_of "$OUT" "alpha-repo/名前なし")" "gen=5"
+ckc "後継の拍動を使う" "$(row_of "$OUT" "alpha-repo/名前なし")" "ctx=55%"
+
+echo "[29] #726: 別の tmux サーバの統括の拍動を見つけ、別のサーバの同じ番号のペインの会話を統括と取り違えない（#506 の不具合を持ち込まない）"
+mkall a29
+sleep 300 & OTHER_SPID=$!
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$FRESH" 45 "%21" "$OTHER_SPID"
+beat sid-intruder "$((FRESH + 30))" 99 "%21" "$ALIVE_SPID"
+OUT="$(runall "$NOW")"
+ckc "別のサーバの統括の拍動を見つける" "$(row_of "$OUT" "alpha-repo/名前なし")" "ctx=45%"
+ncc "同じ番号のペインの別の会話（ctx 99）を統括に結び付けない" "$OUT" "ctx=99%"
+ck  "知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+kill "$OTHER_SPID" 2>/dev/null || true; wait "$OTHER_SPID" 2>/dev/null || true
+
+echo "[30] #726: lease や generation と食い違う sidecar を拍動として採らない"
+mkall a30
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$FRESH" 95 "%21" "$ALIVE_SPID" "$LB1" 1
+OUT="$(runall "$NOW")"
+ckc "session_id が合っても、sidecar の lease_id が別なら採らない" "$(row_of "$OUT" "alpha-repo/名前なし")" "heartbeat-not-found"
+beat sid-a1 "$FRESH" 95 "%21" "$ALIVE_SPID" "$LA1" 3
+OUT="$(runall "$NOW")"
+ckc "generation が別でも採らない" "$(row_of "$OUT" "alpha-repo/名前なし")" "heartbeat-not-found"
+beat sid-a1 "$FRESH" 35 "%21" "$ALIVE_SPID" "$LA1" 4
+OUT="$(runall "$NOW")"
+ckc "lease と generation が合えば採る" "$(row_of "$OUT" "alpha-repo/名前なし")" "ctx=35%"
+
+echo "[31] #726: 走査を始めたあとに書き直された sidecar も見つける（陽性対照: 探す時刻が走査の始めなら見つからない）"
+mkall a31
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$((NOW + 4))" 30 "%21" "$ALIVE_SPID" "$LA1" 4
+OUT="$(LOOKUP=$((NOW + 5)) runall "$NOW")"
+ckc "--all は sidecar を読み終えたあとの時刻で探すので見つける" "$(row_of "$OUT" "alpha-repo/名前なし")" "healthy"
+OUT="$(LOOKUP=$NOW runall "$NOW")"
+ckc "陽性対照: 同じ足場で探す時刻を走査の始めにすると見つからない" "$(row_of "$OUT" "alpha-repo/名前なし")" "heartbeat-not-found"
+# 1人を見る走査は変更の前と同じ探し方（走査の始めの時刻で探す）のままである。
+single31() { env PATH="$STUB_BIN:$PATH" TMUX="/tmp/fake-tmux,${ALIVE_SPID},0" OE_LEASE_DIR="$LD" OE_HEARTBEAT_DIR="$HB" OE_EVENT_DIR="$EV" \
+  OE_VITALS_NOW_EPOCH="$NOW" OE_VITALS_LEASE_ID="$LA1" OE_VITALS_NOTIFY=0 bash "$OE_VITALS" 2>&1; }
+OUT="$(single31)"
+ckc "陽性対照: 変更の前と同じ1人を見る走査は、走査の始めより新しい拍動を見つけない" "$OUT" "heartbeat が見つかりません"
+beat sid-a1 "$((NOW - 10))" 30 "%21" "$ALIVE_SPID" "$LA1" 4
+OUT="$(single31)"
+ncc "同じ足場で拍動が走査の始めより前なら1人を見る走査も見つける（見つからなかった理由は時刻だけ）" "$OUT" "heartbeat が見つかりません"
+
+echo "[32] #726: 拍動が見つからない理由を分けて記録する（候補なし・同じ時刻で分かれた・サーバが生きていない）"
+mkall a32
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1; mksup "$LA2" "$WSA" "pages" 1 2102 "$SA" sid-a2; mksup "$LB1" "$WSB" "" 2 2103 "$SA" sid-b1
+beat sid-a2 "$FRESH" 30 "%22" "$ALIVE_SPID"; beat sid-a2x "$FRESH" 31 "%29" "$ALIVE_SPID" "$LA2" 1
+beat sid-b1 "$FRESH" 20 "%23" "$DEAD_SPID"
+OUT="$(runall "$NOW")"
+ckc "候補なし" "$(row_of "$OUT" "alpha-repo/名前なし")" "候補が無い"
+ckc "同じ時刻で別のペインに分かれた" "$(row_of "$OUT" "alpha-repo/pages")" "同じ時刻で別のペインに分かれた"
+ckc "サーバが生きていない" "$(row_of "$OUT" "beta-repo/名前なし")" "tmux サーバが生きていない"
+
+echo "[33] #726: 床の sidecar を拍動に数えない・生きていて拍動が古い統括は stale で知らせない"
+mkall a33
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1; mksup "$LA2" "$WSA" "pages" 1 2102 "$SA" sid-a2; mksup "$LB1" "$WSB" "" 2 2103 "$SA" sid-b1
+beat "$LA1" "$FRESH" 0 "%21" "$ALIVE_SPID" "$LA1" 4 floor
+beat sid-a2 "$((FRESH - 100))" 70 "%22" "$ALIVE_SPID"; beat "$LA2" "$FRESH" 0 "%22" "$ALIVE_SPID" "$LA2" 1 floor
+beat sid-b1 "$STALE" 99 "%23" "$ALIVE_SPID"
+OUT="$(runall "$NOW")"
+ckc "床しか無い統括は拍動が見つからない" "$(row_of "$OUT" "alpha-repo/名前なし")" "heartbeat-not-found"
+ckc "床が本物の拍動より新しくても本物の拍動を使う" "$(row_of "$OUT" "alpha-repo/pages")" "ctx=70%"
+ckc "生きていて拍動が古い統括は stale" "$(row_of "$OUT" "beta-repo/名前なし")" "stale"
+ck  "stale は知らせない（ctx 99 でも）" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+
+echo "[34] #726: 1回の走査の新しい知らせが2件以上なら1つにまとめ、本文は5件まで・タイトルは200文字まで"
+mkall a34
+for k in 1 2 3 4 5 6 7; do mksup "01CCCCCCCCCCCCCCCCCCCCC00${k}" "$ALL_BASE/ws/repo${k}" "" 1 "$((2200 + k))" "$SA" ""; done
+OUT="$(runall "$NOW")"
+ck  "wez notify は1回" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckc "タイトルに件数" "$(cat "$WEZ_LOG")" "notify oe watchdog: 7 件 · death"
+ckc "本文は5件までで残りは「ほか N 件」" "$(cat "$WEZ_LOG")" "ほか 2 件"
+ck  "seen は1件ずつ（7件）" "7" "$(grep -c '^death|' "$EV/oe-vitals/seen")"
+
+echo "[35] #726: death を知らせる直前に lease を読み直し、走査のあいだに交代が進んでいれば知らせない"
+mkall a35
+mksup "$LA1" "$WSA" "" 4 2301 "$SA" sid-a1
+# 偽物の ps が binding のプロセスを1回引かれたところで、lease の generation を進める（走査のあいだの交代の代わり）
+mkdir -p "$ALL_BASE/a35/bin"
+cat > "$ALL_BASE/a35/bin/ps" <<EOF
+#!/usr/bin/env bash
+if [ ! -e "$ALL_BASE/a35/advanced" ]; then
+  : > "$ALL_BASE/a35/advanced"
+  jq -c '.current_generation = 5 | .generations += [{generation:5, state:"active", started_at:"x", retired_at:"", successor:null, session_ids:[], binding:null}]' "$LD/$LA1.json" > "$LD/x" && mv "$LD/x" "$LD/$LA1.json"
+fi
+exec "$FAKE_PROC_DIR/bin/ps" "\$@"
+EOF
+chmod +x "$ALL_BASE/a35/bin/ps"
+OUT="$(OE_TPI_PS="$ALL_BASE/a35/bin/ps" runall "$NOW")"
+ckc "判定は death" "$(row_of "$OUT" "alpha-repo/名前なし")" "death"
+ckc "lease が変わったので知らせない" "$OUT" "走査のあいだに変わった"
+ck  "wez notify を呼ばない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+
+echo "[36] #726: 知らせが失敗した回は seen を書かず、次の走査で送り直す"
+mkall a36
+mksup "$LA1" "$WSA" "" 4 2302 "$SA" ""
+cat > "$ALL_BASE/a36-wez" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$WEZ_LOG"
+exit 1
+EOF
+mkdir -p "$ALL_BASE/a36bin"; cp "$ALL_BASE/a36-wez" "$ALL_BASE/a36bin/wez"; chmod +x "$ALL_BASE/a36bin/wez"
+OUT="$(WEZBIN="$ALL_BASE/a36bin" runall "$NOW")"
+ckc "失敗の終了コードを出す" "$OUT" "wez notify rc=1"
+ckf "seen を書かない" test ! -e "$EV/oe-vitals/seen"
+OUT="$(runall "$NOW")"
+ck  "次の走査で送り直す（合わせて2回）" "2" "$(awk 'END{print NR}' "$WEZ_LOG")"
+
+echo "[37] #726: job の再登録の直後の最初の走査（launchd から・--write-latest）が「job を登録し直した」を知らせ、未通知の分は個別に知らせない"
+mkall a37
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1; mksup "$LA2" "$WSA" "pages" 1 2401 "$SA" sid-a2; mksup "$LB1" "$WSB" "" 2 2402 "$SA" ""
+beat sid-a1 "$FRESH" 30 "%21" "$ALIVE_SPID"
+# 未通知の分は LA2 の binding（2401）。LB1 の binding（2402）はreinstall-pending.json を書いたあとに死んだので個別に知らせる。
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg l "$LA2" --arg st "$SA" '{id:"20261208T120000-ab12", written_at_epoch:1, backlog:[{lease_id:$l, generation:1, pid:"2401", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ckc "job の再登録の知らせを出す" "$(cat "$WEZ_LOG")" "notify oe watchdog: 見張りの job を登録し直した 統括 3 人を見ている · 開いたまま落ちている統括 1 人（alpha-repo/pages） · 識別子 20261208T120000-ab12"
+ckc "reinstall-pending.json を書いたあとに死んだ統括は個別に知らせる" "$(cat "$WEZ_LOG")" "process death · beta-repo/名前なし"
+ncc "未通知の分は個別に知らせない" "$(cat "$WEZ_LOG")" "process death · alpha-repo/pages"
+ckf "届いたら reinstall-pending.json を消す" test ! -e "$EV/oe-vitals/reinstall-pending.json"
+ckc "未通知の分の binding を seen に入れる" "$(cat "$EV/oe-vitals/seen")" "death|${LA2}|1|2401|"
+ck  "latest.json に識別子" "20261208T120000-ab12" "$(jq -r .last_reinstall_id "$EV/oe-vitals/latest.json")"
+ck  "latest.json に launchd から動いた" "true" "$(jq -r .from_launchd "$EV/oe-vitals/latest.json")"
+ck  "latest.json に統括ごとの判定（3人）" "3" "$(jq -r '.supervisors | length' "$EV/oe-vitals/latest.json")"
+ck  "latest.json に完全な lease_id と binding" "2401" "$(jq -r --arg l "$LA2" '.supervisors[] | select(.lease_id==$l) | .binding.pid' "$EV/oe-vitals/latest.json")"
+ckc "latest.json に最後の知らせ" "$(jq -c .last_notification "$EV/oe-vitals/latest.json")" '"rc":0'
+ckc "ログに時刻の行" "$OUT" "oe-vitals: --all の走査を始めた"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ck  "次の走査では未通知の分も job の再登録も知らせない（合わせて2回のまま）" "2" "$(awk 'END{print NR}' "$WEZ_LOG")"
+
+echo "[37b] #726: 走査を始めた時刻より後に書かれた reinstall-pending.json は処理せず、次の走査に残す"
+mkall a37b
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$FRESH" 30 "%21" "$ALIVE_SPID"
+mkdir -p "$EV/oe-vitals"
+jq -cn --argjson at "$((NOW + 5))" '{id:"20261208T140000-ef56", written_at_epoch:$at, backlog:[]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ncc "走査のあとに書かれたものは知らせない" "$(cat "$WEZ_LOG")" "見張りの job を登録し直した"
+ckf "reinstall-pending.json を残す" test -e "$EV/oe-vitals/reinstall-pending.json"
+ckc "次の走査に残したと出す" "$OUT" "次の走査で処理する"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ckc "次の走査が処理して知らせる" "$(cat "$WEZ_LOG")" "見張りの job を登録し直した 統括 1 人を見ている · 開いたまま落ちている統括 0 人 · 識別子 20261208T140000-ef56"
+ckf "知らせが届いたら消す" test ! -e "$EV/oe-vitals/reinstall-pending.json"
+
+echo "[38] #726: reinstall-pending.json を処理するのは launchd から動いた --write-latest の走査だけ・手で --write-latest を付けた走査は latest.json を書かない"
+mkall a38
+mksup "$LA2" "$WSA" "pages" 1 2401 "$SA" sid-a2
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg l "$LA2" --arg st "$SA" '{id:"20261208T130000-cd34", written_at_epoch:1, backlog:[{lease_id:$l, generation:1, pid:"2401", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(runall "$NOW" --write-latest)"
+ckc "手で付けた --write-latest は latest.json を書かないと出す" "$OUT" "latest.json を書かず"
+ckf "latest.json を書かない" test ! -e "$EV/oe-vitals/latest.json"
+ckf "reinstall-pending.json を消さない" test -e "$EV/oe-vitals/reinstall-pending.json"
+ncc "job の再登録を知らせない" "$(cat "$WEZ_LOG")" "見張りの job を登録し直した"
+OUT="$(XPC=1 runall "$NOW")"
+ckf "--write-latest の無い launchd の走査も reinstall-pending.json を処理しない" test -e "$EV/oe-vitals/reinstall-pending.json"
+
+echo "[39] #726: 拍動が見つからない状態が窓より長く続いた統括に blind を1回だけ知らせる（sidecar を1度も書かない統括も）"
+mkall a39
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+OUT="$(runall "$((NOW - 3000))" --write-latest)"
+ckf "手で --write-latest を付けた走査は blind の記録を書かない（実装SO の指摘）" test ! -e "$EV/oe-vitals/blind-since"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ck  "最初の回は知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckc "最初に見つからなかった時刻を残す" "$(cat "$EV/oe-vitals/blind-since")" "${LA1}|4|${NOW}"
+OUT="$(XPC=1 runall "$((NOW + 1000))" --write-latest)"
+ck  "窓（1800秒）より短ければ知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+OUT="$(XPC=1 runall "$((NOW + 1900))" --write-latest)"
+ckc "窓より長く続いたら blind を知らせる" "$(cat "$WEZ_LOG")" "notify oe watchdog: blind · alpha-repo/名前なし"
+ck  "直近2時間の走査のうち見つからなかった回数" "3" "$(jq -r '.supervisors[0].recent_misses' "$EV/oe-vitals/latest.json")"
+OUT="$(XPC=1 runall "$((NOW + 2800))" --write-latest)"
+ck  "blind は1回だけ" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+beat sid-a1 "$((NOW + 3600))" 30 "%21" "$ALIVE_SPID"
+OUT="$(XPC=1 runall "$((NOW + 3700))" --write-latest)"
+ncc "見つかれば blind の記録から外す" "$(cat "$EV/oe-vitals/blind-since")" "${LA1}|4|"
+
+echo "[40] #726: OE_VITALS_NOTIFY=0 の走査は、seen・blind の記録・latest.json・reinstall-pending.json のどれも書かない"
+mkall a40
+mksup "$LA1" "$WSA" "" 4 2501 "$SA" ""
+mkdir -p "$EV/oe-vitals"; echo '{"id":"x-1","written_at_epoch":1,"backlog":[]}' > "$EV/oe-vitals/reinstall-pending.json"
+BEFORE="$(cd "$EV" && find . -type f | sort | xargs shasum -a 256)"
+OUT="$(XPC=1 OE_VITALS_NOTIFY=0 runall "$NOW" --write-latest)"
+ck  "置き場が変わらない" "$BEFORE" "$(cd "$EV" && find . -type f | sort | xargs shasum -a 256)"
+ck  "知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckc "判定の行は出す" "$OUT" "death"
+
+echo "[41] #726: 引数の組み合わせ・--probe"
+rc=0; OUT="$(bash "$OE_VITALS" --write-latest 2>&1)" || rc=$?
+ck  "--write-latest は --all と組でだけ" "2" "$rc"
+rc=0; OUT="$(bash "$OE_VITALS" --install --all 2>&1)" || rc=$?
+ck  "--install はほかの引数と組めない" "2" "$rc"
+rc=0; OUT="$(env -i PATH=/usr/bin:/bin bash "$OE_VITALS" --probe 2>&1)" || rc=$?
+ck  "--probe は終了コード0" "0" "$rc"
+ck  "--probe は作りを示す文字列だけを出す" "oe-vitals all-v1" "$OUT"
+
+echo "[42] #726: いまの seen のキーが残っている置き場で、同じ統括に二度知らせない・同じ名前のワークスペースは親のフォルダで分ける"
+mkall a42
+mksup "$LA1" "$ALL_BASE/ws/one/hub" "" 4 2601 "$SA" ""; mksup "$LB1" "$ALL_BASE/ws/two/hub" "" 2 2602 "$SA" ""
+mkdir -p "$EV/oe-vitals"; printf 'death|%s|4|2601|%s\n' "$LA1" "$(printf '%s' "$SA" | tr -s ' ')" > "$EV/oe-vitals/seen"
+OUT="$(runall "$NOW")"
+ck  "seen にある death は知らせず、もう1人だけ知らせる" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckc "同じ名前のワークスペースは親のフォルダの名前を前に足す" "$(cat "$WEZ_LOG")" "process death · two/hub/名前なし"
+
+echo "[43] #726: oe vitals --install は、一時ディレクトリの HOMEと偽物の launchctl でだけ job を登録し直し、2回目は何もしない"
+I43="$ALL_BASE/i43"; FH43="$I43/home"; mkdir -p "$FH43/bin" "$I43/lc" "$I43/lease"
+ln -s "$PROJECT_DIR/bin/oe" "$FH43/bin/oe"
+printf '#!/bin/sh\nexit 0\n' > "$FH43/bin/wez"; chmod +x "$FH43/bin/wez"
+inst43() { ( HOME="$FH43" OE_EVENT_DIR="$FH43/.claude/state" OE_LEASE_DIR="$I43/lease" OE_LJ_RETRY_SLEEP=0 \
+             FAKE_LAUNCHCTL_STATE="$I43/lc" FAKE_LAUNCHCTL_LOG="$I43/lc.log" bash "$FH43/bin/oe" vitals --install 2>&1 ); }
+rc=0; OUT="$(inst43)" || rc=$?
+ck  "初めては rc 0" "0" "$rc"
+ckc "初めては installed" "$OUT" "oe-vitals install: installed"
+ckc "置いた plist は全員を見る走査を打つ" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$FH43/Library/LaunchAgents/com.stlwolf.oe-vitals.plist")" '"vitals","--all","--write-latest"'
+rc=0; OUT="$(inst43)" || rc=$?
+ck  "2回目も rc 0" "0" "$rc"
+ckc "2回目は unchanged" "$OUT" "oe-vitals install: unchanged"
+ck  "bootstrap は1回だけ" "1" "$(grep -c '^bootstrap' "$I43/lc.log")"
+
+echo "[44] #726: seen を書けなかった回は reinstall-pending.json を消さず、seen に知らせ済みとあれば二度は知らせない（実装SO の指摘）"
+mkall a44
+mksup "$LA2" "$WSA" "pages" 1 2401 "$SA" sid-a2
+mkdir -p "$EV/oe-vitals/seen"
+jq -cn --arg l "$LA2" --arg st "$SA" '{id:"20261208T150000-aa44", written_at_epoch:1, backlog:[{lease_id:$l, generation:1, pid:"2401", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ckc "job の再登録を知らせる" "$(cat "$WEZ_LOG")" "見張りの job を登録し直した"
+ckf "seen を書けなければ reinstall-pending.json を消さない" test -e "$EV/oe-vitals/reinstall-pending.json"
+ckc "残したと出す" "$OUT" "reinstall-pending.json を残す"
+rmdir "$EV/oe-vitals/seen"
+printf '%s\n' "death|${LA2}|1|2401|$(printf '%s' "$SA" | tr -s ' ')" "reinstall|20261208T150000-aa44" > "$EV/oe-vitals/seen"
+: > "$WEZ_LOG"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ck  "seen に知らせ済みとあれば二度は知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckf "消し直す" test ! -e "$EV/oe-vitals/reinstall-pending.json"
+
+echo "[45] #726: 未通知の分に入っていても、この走査で生きていると判定した binding は seen に入れず人数にも数えない（のちに落ちたら個別に知らせる・実装SO の2回目の指摘）"
+mkall a45
+LC1=01CCCCCCCCCCCCCCCCCCCCC001; LC2=01CCCCCCCCCCCCCCCCCCCCC002
+fake_proc_add 2611 "$SA" claude ttys061 2611
+mksup "$LC1" "$WSA" "" 2 2611 "$SA" sid-c1; mksup "$LC2" "$WSB" "" 1 2612 "$SA" ""
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg a "$LC1" --arg b "$LC2" --arg st "$SA" '{id:"20261208T160000-cc45", written_at_epoch:1,
+  backlog:[{lease_id:$a, generation:2, pid:"2611", started:$st}, {lease_id:$b, generation:1, pid:"2612", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ckc "人数はこの走査も death と判定した1人" "$(cat "$WEZ_LOG")" "開いたまま落ちている統括 1 人（beta-repo/名前なし）"
+ckc "落ちていた binding は seen に入れる" "$(cat "$EV/oe-vitals/seen")" "death|${LC2}|1|2612|"
+ncc "生きていた binding は seen に入れない" "$(cat "$EV/oe-vitals/seen")" "death|${LC1}|2|2611|"
+fake_proc_del 2611
+: > "$WEZ_LOG"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ckc "その binding がのちに落ちたら個別に知らせる" "$(cat "$WEZ_LOG")" "process death · alpha-repo/名前なし"
+
+echo "[46] #726: 知らせ済み（seen に reinstall|<識別子> がある）の reinstall-pending.json が残っていても、未通知の分に使わず、落ちた binding を個別に知らせる（実装SO の3回目の指摘）"
+mkall a46
+LD1=01DDDDDDDDDDDDDDDDDDDDD001
+mksup "$LD1" "$WSB" "" 1 2621 "$SA" ""
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg a "$LD1" --arg st "$SA" '{id:"20261208T170000-dd46", written_at_epoch:1,
+  backlog:[{lease_id:$a, generation:1, pid:"2621", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+printf '%s\n' "reinstall|20261208T170000-dd46" > "$EV/oe-vitals/seen"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ncc "知らせ済みなら job の再登録を二度は知らせない" "$(cat "$WEZ_LOG")" "見張りの job を登録し直した"
+ckc "未通知の分に入っていた binding の death を個別に知らせる" "$(cat "$WEZ_LOG")" "process death · beta-repo/名前なし"
+ckc "知らせず未通知の分にも使わないと出す" "$OUT" "知らせず未通知の分にも使わない"
+ckf "消し直す（知らせ済み）" test ! -e "$EV/oe-vitals/reinstall-pending.json"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

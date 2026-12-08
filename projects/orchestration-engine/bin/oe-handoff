@@ -42,6 +42,9 @@ source "${BIN_DIR}/../lib/lease.sh"
 # セッション名の要求（#576）。書けなくても席は動かす。
 # shellcheck source=../lib/session-title.sh
 source "${BIN_DIR}/../lib/session-title.sh" || true
+# 統括の見張り oe-vitals の job（#726）。take の見張りの段で材料を読み、成功で終わる経路で job を登録し直す。
+# shellcheck source=../lib/launchd-job.sh
+source "${BIN_DIR}/../lib/launchd-job.sh" || true
 
 # 外部 verb の実体。テストで差し替えられるようにしておく（実物の登記や席に触れないため）。
 OE_HANDOFF_REGISTER="${OE_HANDOFF_REGISTER:-${BIN_DIR}/oe-register}"
@@ -49,6 +52,8 @@ OE_HANDOFF_SELFCHECK="${OE_HANDOFF_SELFCHECK:-${BIN_DIR}/oe-selfcheck}"
 OE_HANDOFF_SEND="${OE_HANDOFF_SEND:-${BIN_DIR}/oe-send}"
 OE_HANDOFF_TMUX="${OE_HANDOFF_TMUX:-tmux}"
 OE_HANDOFF_CLAUDE="${OE_HANDOFF_CLAUDE:-claude}"
+# 見張りの job を登録し直す verb（#726）。take が成功で終わる経路で `--install` を付けて呼ぶ。
+OE_HANDOFF_VITALS="${OE_HANDOFF_VITALS:-${BIN_DIR}/oe-vitals}"
 
 TEMPLATE="${BIN_DIR}/../templates/handoff.md.template"
 MARK_BEGIN='<!-- oe-handoff:machine:begin -->'
@@ -599,7 +604,24 @@ cmd_take() {
   local -a done_items=() undone_items=()
   note_done()   { done_items+=("$1"); }
   note_undone() { undone_items+=("$1"); }
+  # 見張りの job を登録し直す（#726 DJ-3）。take が成功で終わるすべての終了の経路（席が既に自分を指して早く終了する経路と、
+  # 席を取り終えた最後）で呼ぶ。job の再登録に失敗して take を打ち直すと早く終了する経路を通るので、そこでも呼ぶ。
+  # best-effort: 失敗しても席を取ったことは変えず、終了コードも変えない。結果は済んだこと・済んでいないことに入れる。
+  place_vitals_job() {
+    local out vrc line
+    out="$("$OE_HANDOFF_VITALS" --install 2>&1)"; vrc=$?
+    line="$(printf '%s\n' "$out" | grep -m1 '^oe-vitals install:' || true)"
+    [ -n "$line" ] || line="$(printf '%s\n' "$out" | tail -1)"
+    printf '見張りの job の再登録: %s（rc=%s）\n' "${line:-（出力なし）}" "$vrc"
+    line="${line#oe-vitals install: }"
+    if [ "$vrc" -eq 0 ]; then
+      note_done "見張りの job（oe-vitals）を確かめた（${line:-出力なし}）"
+    else
+      note_undone "見張りの job（oe-vitals）を登録し直せていない（rc=${vrc}・${line:-出力なし}）。席は取った。直したら oe vitals --install を打つ"
+    fi
+  }
   report_and_exit() { # <rc>
+    if [ "${1:-0}" -eq 0 ]; then place_vitals_job; fi
     # format が '-' で始まると bash の printf が option と解釈して落ちる（実機で確認）。
     # 見出しは %s で流す。
     printf '\n%s\n' '--- 済んだこと ---'
@@ -748,8 +770,26 @@ cmd_take() {
   fi
   printf '%s\n' "常駐の見張りの登録:" ; oe_hs_watchdogs | sed 's/^/  - /'
   # **`watchdog-freshness` が見ているのは oe-confirm の最終走査であって oe-vitals ではない。**
-  # oe-vitals には最終走査を残す記録が無いので、登録の有無までしか言えない。
-  note_undone "oe-vitals の最終走査は確かめられていない（登録の有無しか分からない・そういう記録が無い）"
+  # oe-vitals の最終走査は、launchd から動いた job が書く latest.json の鮮度（vitals-freshness・#726）で見る。
+  # この段は席を取る前に走るので、ここでは job を登録し直さない。job の再登録は成功で終わる経路（report_and_exit）で行う。
+  local vf_row
+  if [ -n "$sc_json" ] && command -v jq >/dev/null 2>&1; then
+    vf_row="$(printf '%s' "$sc_json" | jq -r 'if type == "array" then .[] else (.checks // [])[] end | select(.check == "vitals-freshness") | .verdict + " " + (.detail // "")' 2>/dev/null | head -1)" || vf_row=""
+  else
+    vf_row=""
+  fi
+  if [ -n "$vf_row" ]; then
+    printf '見張り（vitals-freshness）: %s\n' "$vf_row"
+    case "$vf_row" in
+      ok*) note_done "見張り（oe-vitals）の最終走査が新しいことを確かめた" ;;
+      *)   note_undone "見張り（oe-vitals）の最終走査が新しいことを確かめられていない（vitals-freshness=${vf_row%% *}）。job が無いか中身が違えば、この take の最後で登録し直す"
+           # 記録が古いときは launchctl print を読んで（書き換えない）材料を並べる。
+           if declare -F oe_lj_job_materials >/dev/null 2>&1; then oe_lj_job_materials 2>/dev/null | sed 's/^/  - /'; fi ;;
+    esac
+  else
+    printf '見張り（vitals-freshness）: 読めませんでした（oe-selfcheck の出力を取れない）\n'
+    note_undone "見張り（oe-vitals）の最終走査を確かめられていない（oe-selfcheck の出力を取れない）"
+  fi
 
   # 見張りが確かめられなくても席は取る。取らないと交代そのものが止まり、context を使い切った
   # 統括が座り続けるほうが害が大きい。**ただし「確かめた」とは書かない。**

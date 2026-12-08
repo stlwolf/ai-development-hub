@@ -18,6 +18,8 @@
 #       標準入力の行 "<ts>\t<pane>\t<server_pid>\t<session_id>" から、ペインごとに上と同じ規則で1つ選び、
 #       "<pane>\t<session_id>" を出す（同じ時刻で分かれたペインは session_id を "?" にする）。すでに sidecar を
 #       読んである読む側（oe-threads）が、ペインごとに置き場を読み直さずに同じ規則を当てるための口である。
+#   oe_hb_snapshot / oe_hb_pick_for_lease <now> <lease_id> <generation> [<session_id>...]
+#       oe-vitals --all（#726）が統括の全員を1回の走査で判定するための関数。規則の違いは関数の前の注記にある。
 #
 # どちらも候補を選ぶための手がかりである。使う前には必ず lib/tmux-pane-identity.sh の oe_tpi_verify_pane で
 # ペインのフォアグラウンドのプロセスを binding と照らす（DJ-6）。sidecar は session_id の登録の根拠にしない（DJ-18）。
@@ -129,6 +131,70 @@ EOF
   [ -n "$hit" ] || return 1
   [ "$hit" != "?" ] || return 3
   printf '%s' "$hit"
+}
+
+# --- 全員を見る走査のための引き方（#726・plan の DJ-1）---
+# oe-vitals --all が、統括の全員を1回の走査で判定するために使う。上の oe_hb_pane_for は変えない（oe-threads・lib/lease.sh も使う）。
+# 上との違い: server の pid は呼ぶ側の既定の tmux サーバでなく、候補の sidecar が自分で書いた server_pid のうち生きているものを使う。
+# sidecar の lease_id と generation が書かれていれば lease と食い違わないものだけを採る。同じ時刻で分かれたかはサーバの pid と
+# ペインの組で見る。床の sidecar（floor・文脈の使用量を持たない）は候補にしない。「いま」の時刻は呼ぶ側が sidecar を読み終えたあとに
+# 取って渡す（走査のあいだに書き直された sidecar を「未来の拍動」として捨てないため）。
+#
+# oe_hb_snapshot
+#   置き場の sidecar をすべて1回ずつ読み、1行1件で
+#   "<ts>\t<pane>\t<server_pid>\t<lease_id>\t<generation>\t<floor>\t<context_pct>\t<session_id>" を出す（空は "-"）。
+#   rc: 0 / 1 置き場が無い / 2 jq が無い
+oe_hb_snapshot() {
+  local f row
+  [ -n "$OE_HEARTBEAT_DIR" ] && [ -d "$OE_HEARTBEAT_DIR" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 2
+  for f in "$OE_HEARTBEAT_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    row="$(jq -r 'def v: (. // "" | tostring) | if . == "" then "-" else . end;
+           select(type=="object") | [ (.ts|v), (.pane|v), (.server_pid|v), (.lease_id|v), (.generation|v),
+             (if .floor == true then "1" else "-" end), (.context_pct|v) ] | @tsv' "$f" 2>/dev/null)" || continue
+    [ -n "$row" ] || continue
+    printf '%s\t%s\n' "$row" "$(basename "$f" .json)"
+  done
+  return 0
+}
+
+# oe_hb_pick_for_lease <now> <lease_id> <generation> [<session_id>...]
+#   標準入力（oe_hb_snapshot の出力）から、その lease のいまの generation の拍動を1つ選び、
+#   "<ts>\t<context_pct>\t<pane>\t<server_pid>\t<session_id>" を出す。
+#   候補: 床でない・ペインがある・<now> より未来でない、かつ (a) sidecar の lease_id と generation が一致する、か
+#         (b) sidecar の session_id が渡した並びにあり、sidecar の lease_id と generation が書かれていれば一致する。
+#         そのうち server_pid のプロセスが生きているもの。
+#   rc: 0 選べた / 1 候補が無い / 3 いちばん新しい候補が同じ時刻でサーバとペインの組の違うものに分かれた
+#       / 4 候補はあるが、どの server_pid のプロセスも生きていない / 2 呼び方の誤り
+oe_hb_pick_for_lease() {
+  local now="${1:-}" lid="${2:-}" gen="${3:-}" cands s alive=" "
+  [ $# -ge 3 ] || return 2
+  shift 3
+  case "$now" in ''|*[!0-9]*) return 2 ;; esac
+  [ -n "$lid" ] && [ -n "$gen" ] || return 2
+  cands="$(awk -F '\t' -v lid="$lid" -v gen="$gen" -v sids=" $* " -v now="$now" '
+    $1 !~ /^[0-9]+$/ { next }
+    $6 == "1" { next }
+    $2 == "-" { next }
+    ($1 + 0) > (now + 0) { next }
+    { hit = 0
+      if ($4 == lid && $5 == gen) hit = 1
+      else if (index(sids, " " $8 " ") > 0 && ($4 == "-" || $4 == lid) && ($5 == "-" || $5 == gen)) hit = 1
+      if (hit) print }')"
+  [ -n "$cands" ] || return 1
+  for s in $(printf '%s\n' "$cands" | cut -f3 | sort -u); do
+    case "$s" in ''|-|*[!0-9]*) continue ;; esac
+    if kill -0 "$s" 2>/dev/null; then alive="${alive}${s} "; fi
+  done
+  cands="$(printf '%s\n' "$cands" | awk -F '\t' -v alive="$alive" 'index(alive, " " $3 " ") > 0')"
+  [ -n "$cands" ] || return 4
+  printf '%s\n' "$cands" | awk -F '\t' '
+    { t = $1 + 0; k = $3 "/" $2
+      if (!n || t > best) { best = t; pick = $0; key = k; tie = 0 }
+      else if (t == best && k != key) { tie = 1 }
+      n++ }
+    END { if (tie) exit 3; split(pick, a, "\t"); printf "%s\t%s\t%s\t%s\t%s", a[1], a[7], a[2], a[3], a[8] }'
 }
 
 # --- 拍動の床（#562 DJ-6・hook と statusLine に依らない書き手） ---

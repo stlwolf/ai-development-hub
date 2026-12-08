@@ -493,6 +493,22 @@ oe_lease_named_in_workspace() {
   return 1
 }
 
+# oe_lease_open_supervisors — 開いている統括の lease を、ワークスペースを問わずすべて1行1件で出す（#726・見張りの全員を見る走査）。
+#   行は US（\037）区切りの "<lease_id> <workspace> <supervisor_name> <generation> <binding の pid> <binding の開始時刻> <session_id をカンマでつないだもの>"。
+#   binding が無ければ pid と開始時刻は空。読めないファイルは飛ばす。置き場が無ければ何も出さずに rc 1。
+oe_lease_open_supervisors() {
+  local f
+  [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 2
+  for f in "$OE_LEASE_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    jq -r 'select(.state=="open" and .kind=="supervisor") | .current_generation as $g
+      | (.generations[] | select(.generation==$g)) as $c
+      | [ .lease_id, (.workspace // ""), (.supervisor_name // ""), ($g | tostring),
+          (($c.binding.pid // "") | tostring), ($c.binding.started // ""), (($c.session_ids // []) | join(",")) ] | join("\u001f")' "$f" 2>/dev/null || true
+  done
+}
+
 # oe_lease_find_by_binding <pid> <started> — 開いた lease のうち、いまの generation の binding がそのプロセスのものを出す
 #   （adopt が同じプロセスを2回取り込まないため・oe-register link が相手の lease を見つけるため）
 oe_lease_find_by_binding() {

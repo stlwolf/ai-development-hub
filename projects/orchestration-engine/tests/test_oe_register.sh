@@ -12,6 +12,9 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# #726: launchctl は HOME に関係なく本物のユーザーの launchd を書き換えるので、この試験では偽物を渡す。
+# 偽物は既定で何もせず終了コード1を返す（偽物を渡すファイルの一覧の正本は #726 の plan の DJ-3「試験の側のガード」）。
+export OE_LAUNCHCTL="$PROJECT_DIR/tests/fixtures/fake-launchctl.sh"
 OE_REGISTER="$PROJECT_DIR/bin/oe-register"
 
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
@@ -262,6 +265,35 @@ ck "1人目の名前の無い root に警告は出ない"   "no"           "$(gr
 reg17 1010 sid-u2 %10 root --label cockpit -w "$WS17U"
 ck "2人目の名前の無い root も止めない"       "0"            "$RC"
 ck "2人目の名前の無い root には警告が出る"   "yes"          "$(grep -q '名前の無い統括' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+
+echo "[18] #726: root は見張りの job の状態と鮮度と、自分が見張りの対象かを出すだけで、登録し直さない"
+L18="$_TMP_DIR/lc18.log"; : > "$L18"
+reg18() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r18.err（偽物の launchctl の呼び出しは $L18）
+  local pid="$1" sid="$2" pane="$3"; shift 3
+  RC=0; FAKE_LAUNCHCTL_LOG="$L18" CLAUDE_PID="$pid" CLAUDE_CODE_SESSION_ID="$sid" TMUX_PANE="$pane" bash "$OE_REGISTER" "$@" >/dev/null 2>"$_TMP_DIR/r18.err" || RC=$?
+}
+reg18 707 sid-b %7 root --name beta -w "$WS17"
+E18="$(cat "$_TMP_DIR/r18.err")"
+ck "root は exit 0 のまま"                     "0"   "$RC"
+ck "job の状態を出す（偽物は既定で読めない）"   "yes" "$(printf '%s' "$E18" | grep -q '見張り（oe-vitals）: job（com.stlwolf.oe-vitals）の状態を読めない（launchctl print rc=1）' && echo yes || echo no)"
+ck "鮮度を出す（記録が無ければ indeterminate）" "yes" "$(printf '%s' "$E18" | grep -q '見張り（vitals-freshness）: indeterminate' && echo yes || echo no)"
+ck "自分が見張りの対象だと出す"                 "yes" "$(printf '%s' "$E18" | grep -q 'この統括は見張りの対象である（lease .*binding は自分のプロセス 707）' && echo yes || echo no)"
+ck "launchctl は読み出し（print）だけ"          ""    "$(grep -v '^print ' "$L18")"
+ck "launchctl の print を呼んだ"                 "yes" "$(grep -q '^print gui/' "$L18" && echo yes || echo no)"
+ck "plist を書かない"                            "0"   "$(find "$HOME" -name 'com.stlwolf.oe-vitals.plist*' 2>/dev/null | grep -c . | tr -d ' ')"
+# job が無いときは、打つコマンドを出す（偽物に空の launchd を持たせる）
+mkdir -p "$_TMP_DIR/lc18"
+RC=0; FAKE_LAUNCHCTL_STATE="$_TMP_DIR/lc18" FAKE_LAUNCHCTL_LOG="$L18" CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-b TMUX_PANE=%7 \
+  bash "$OE_REGISTER" root --name beta -w "$WS17" >/dev/null 2>"$_TMP_DIR/r18b.err" || RC=$?
+ck "job が無くても exit 0"                       "0"   "$RC"
+# shellcheck disable=SC2016  # backtick は出力の文の一部で、展開させない
+ck "job が無いと出し、打つコマンドを添える"     "yes" "$(grep -q 'job（com.stlwolf.oe-vitals）が無い。`oe vitals --install` を打つと置かれる' "$_TMP_DIR/r18b.err" && echo yes || echo no)"
+ck "job が無くても登録し直さない（bootstrap を呼ばない）" "0" "$(grep -c '^bootstrap' "$L18" | tr -d ' ')"
+# lease の無い統括は見張られない（CLAUDE_PID と session_id が無いと lease を作らない）
+reset_state; export MOCK_LIVE_PANES="%10"
+RC=0; FAKE_LAUNCHCTL_LOG="$L18" TMUX_PANE=%10 bash "$OE_REGISTER" root >/dev/null 2>"$_TMP_DIR/r18c.err" || RC=$?
+ck "lease が無くても exit 0"                     "0"   "$RC"
+ck "lease が無ければ「見張られない」と出す"     "yes" "$(grep -q 'この統括は見張られない（自分の lease が無い' "$_TMP_DIR/r18c.err" && echo yes || echo no)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

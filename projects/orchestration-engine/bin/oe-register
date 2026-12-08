@@ -48,6 +48,9 @@ source "${BIN_DIR}/../lib/event-bus.sh" || true
 # セッション名の要求（#576）。root で label が cockpit のときだけ書く。
 # shellcheck source=../lib/session-title.sh
 source "${BIN_DIR}/../lib/session-title.sh" || true
+# 統括の見張り oe-vitals の job の状態と鮮度を読む（#726）。root で出すだけで、job を登録し直さない。
+# shellcheck source=../lib/launchd-job.sh
+source "${BIN_DIR}/../lib/launchd-job.sh" || true
 
 # root: 自分の lease がまだ無ければ、oe-lease create --root で作る（自分の CLAUDE_PID と session_id を使う・DJ-18）。
 # lease があってもなくても、そのあとで、このペインの子のうち lease の親が空のものに自分の lease を書く
@@ -153,6 +156,62 @@ warn_unnamed_peer() {
     echo "oe-register: 同じワークスペースに名前の無い統括（lease ${lid}）がもういます。文書の置き場（.oe/ 直下）が重なるので、2人目は --name を付けて席を取ってください" >&2
     return 0
   done
+}
+
+# root: 統括の見張り oe-vitals（#726）の状態を標準エラーに出す。job を登録し直さない（登録し直すのは oe handoff take の最後と
+# oe vitals --install）。出すのは、job がロードされているか・最終走査の記録（latest.json）の鮮度・自分の lease が
+# 見張りの対象か（開いた統括の lease の、いまの generation の binding が自分のプロセスか）である。終了コードは変えない。
+# lease の無い統括は、全員を見る走査に出てこないので「この統括は見張られない」と出す。
+vitals_status_root_best_effort() {
+  declare -F oe_lj_vitals_freshness >/dev/null 2>&1 || return 0
+  local mat prc sd row verdict me lid gen cur why=""
+  mat="$(oe_lj_job_materials 2>/dev/null)" || mat=""
+  oe_lj_job_print_rc; prc=$?
+  case "$prc" in
+    0)   printf '%s\n' "$mat" | head -1 | sed 's/^/oe-register: 見張り（oe-vitals）: /' >&2 ;;
+    113) echo "oe-register: 見張り（oe-vitals）: job（${OE_LJ_LABEL}）が無い。\`oe vitals --install\` を打つと置かれる（次の oe handoff take でも置かれる）" >&2 ;;
+    *)   echo "oe-register: 見張り（oe-vitals）: job（${OE_LJ_LABEL}）の状態を読めない（launchctl print rc=${prc}）" >&2 ;;
+  esac
+  if sd="$(_oe_lj_state_dir)"; then
+    row="$(oe_lj_vitals_freshness "${sd}/latest.json" "$(date +%s)" "${OE_SELFCHECK_VITALS_MAX_AGE_SEC:-2700}")"
+    verdict="${row%%$'\037'*}"
+    echo "oe-register: 見張り（vitals-freshness）: ${verdict} ${row#*$'\037'}" >&2
+    if [[ "$verdict" != "ok" ]]; then
+      printf '%s\n' "$mat" | sed -n '2,$p' | sed 's/^/oe-register:   /' >&2
+      if [[ "$prc" -eq 0 ]]; then
+        echo "oe-register:   job はロードされていて記録が古い。見張りが黙っている疑いがある（job を登録し直さない）" >&2
+      fi
+    fi
+  fi
+  # 自分の lease が見張りの対象か。
+  declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
+  if ! me="$(oe_lease_whoami 2>/dev/null)"; then
+    echo "oe-register: この統括は見張られない（自分の lease が無い。見張りは開いた統括の lease を数える）" >&2; return 0
+  fi
+  lid="$(printf '%s' "$me" | jq -r '.lease_id // empty' 2>/dev/null)" || lid=""
+  gen="$(printf '%s' "$me" | jq -r '.generation // empty' 2>/dev/null)" || gen=""
+  cur="$(oe_lease_get "$lid" 2>/dev/null)" || cur=""
+  if [[ -z "$cur" ]]; then why="自分の lease（${lid:-?}）を読めない"
+  else
+    row="$(printf '%s' "$cur" | jq -r --arg g "$gen" '[.state, .kind, (.current_generation | tostring),
+            ((.generations[] | select((.generation | tostring) == $g) | (.binding.pid // "") | tostring) // ""),
+            ((.generations[] | select((.generation | tostring) == $g) | (.binding.started // "")) // "")] | join("\u001f")' 2>/dev/null)" || row=""
+    local st kd cg bpid bst
+    IFS=$'\037' read -r st kd cg bpid bst <<< "$row"
+    if [[ "$st" != "open" ]]; then why="自分の lease（${lid}）が開いていない"
+    elif [[ "$kd" != "supervisor" ]]; then why="自分の lease（${lid}）が統括の lease でない（${kd:-?}）"
+    elif [[ "$cg" != "$gen" ]]; then why="自分の generation（${gen}）が lease のいまの generation（${cg}）でない"
+    elif [[ -z "$bpid" || -z "$bst" ]]; then why="lease のいまの generation に binding が無い"
+    elif [[ -z "${CLAUDE_PID:-}" ]]; then why="CLAUDE_PID が無く、binding が自分のプロセスかを確かめられない"
+    elif [[ "$bpid" != "$CLAUDE_PID" ]]; then why="binding のプロセス（${bpid}）が自分（${CLAUDE_PID}）でない"
+    elif [[ "$(oe_tpi_proc_state "$bpid" "$bst" 2>/dev/null)" != "alive" ]]; then why="binding のプロセス（${bpid}）が開始時刻ごと生きていると確かめられない"
+    fi
+  fi
+  if [[ -n "$why" ]]; then
+    echo "oe-register: この統括は見張られない（${why}）" >&2
+  else
+    echo "oe-register: この統括は見張りの対象である（lease ${lid}・generation ${gen}・binding は自分のプロセス ${bpid}）" >&2
+  fi
 }
 
 # link: 相手のペインのフォアグラウンドのプロセスから相手の lease を見つけ、親を自分の lease にする。
@@ -335,6 +394,7 @@ if [[ "$MODE" == root ]]; then
   lease_root_best_effort || true
   session_title_root_best_effort || true
   warn_unnamed_peer || true
+  vitals_status_root_best_effort || true
   exit 0
 fi
 
