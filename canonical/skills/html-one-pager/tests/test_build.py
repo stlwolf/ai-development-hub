@@ -743,8 +743,8 @@ BROKEN = [
      example_body("grasp-body.html").replace('<ol class="grasp-flow">', '<ol class="grasp-flow" id="hp-store">', 1)),
     ("n4_body_id_starts_with_hp_twice_without_tabs", "grasp", lambda d: None, [("E-N4", "--body")],
      example_body("grasp-body.html") + '<p id="hp-store">1つ目</p><p id="hp-store">2つ目</p>'),
-    # 同じ属性が2回ある要素でも、ブラウザは id を使うので止める（Copilot の指摘）
-    ("n4_body_id_starts_with_hp_with_twice_attr_without_tabs", "grasp", lambda d: None, [("E-N4", "--body")],
+    # 同じ属性が2回ある要素でも、ブラウザは id を使うので止める（Copilot の指摘）。同じ属性の2回も、タブの無いページで止める（#711）
+    ("n4_body_id_starts_with_hp_with_twice_attr_without_tabs", "grasp", lambda d: None, [("E-N3", "--body"), ("E-N4", "--body")],
      example_body("grasp-body.html") + '<p id="hp-store" class="a" class="b">x</p>'),
     # E-K2 タブを置けない種別・束の部品はタブごとに1つまで
     ("k2_tabs_on_confirm", "confirm", put(["tabs"], copy.deepcopy(BOARD_TABS)), [("E-K2", "tabs")], False),
@@ -1212,6 +1212,9 @@ class TabsCheck(unittest.TestCase):
                                                  '<p><b>題</b></p>')),
             ("template の中（文書に入らない）", "grasp", map_tabs,
              MAP_BODY.replace("<p>本文<br>改行</p>", '<template><section class="hp-tabpanel" id="x"><p id="hp-y">雛形</p></section></template>')),
+            # SVG・MathML の中の /> と svg 自身の /> は、ブラウザでそこで閉じるので誤りにしない（#711。前は誤って止めていた）
+            ("パネルの中の SVG・MathML の />", "grasp", map_tabs,
+             MAP_BODY.replace("<p>本文<br>改行</p>", '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg><math><mi/></math><svg/>')),
         ]
         for name, base, mutate, body in cases:
             with self.subTest(case=name):
@@ -1265,6 +1268,8 @@ class TabsCheck(unittest.TestCase):
             ("閉じていない最後のパネル", MAP_BODY.replace("2つ目</div>\n", "2つ目\n"), 1, []),
             ("閉じていない style（本文の残りがすべて CSS になる）", MAP_BODY.replace("</style>", ""), 1,
              [("E-N3", "tabs[0]"), ("E-N3", "tabs[1]")]),
+            # 本文の終わりで閉じていないコメントは、本文のあとに描く部品をコメントの中に入れる（#711）
+            ("閉じていないコメント", MAP_BODY + "<!-- x", 1, []),
         ]
         for name, body, n_body, more in cases:
             with self.subTest(case=name):
@@ -1305,6 +1310,96 @@ class TabsCheck(unittest.TestCase):
         self.assertEqual(outs[1], outs[0])
         self.assertEqual(outs[2], outs[0])
         self.assertFalse(os.path.exists(os.path.join(tmp, "out.html")))
+
+
+BODY_UNCLOSED = "本文の終わりで、<%s> が閉じていない（本文のあとに描く部品が、その中に入る）"
+BODY_COMMENT = "本文の終わりで、コメント（<!--）が閉じていない（本文のあとに描く部品が、その中に入る）"
+
+
+class BodyWithoutTabsCheck(unittest.TestCase):
+    """タブの無いページの本文の検査（#711）。本文の書き方の誤り（閉じていない要素とコメント・/> で閉じる空でない HTML の要素・
+    同じ属性の2回）は、タブのあるページと同じ文の E-N3 で止める。タブに関わる誤りは当てない。"""
+
+    def check_and_build(self, base, body):
+        """見本のデータと本文で check と build を走らせ、[(終了コード, E- で始まる行)] と、build が書いたかを返す。"""
+        tmp = tempfile.mkdtemp()
+        path, out = os.path.join(tmp, "body.html"), os.path.join(tmp, "out.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        data = os.path.join(EXAMPLES, base + ".json")
+        outs = []
+        for args in (("check", data, "--body", path), ("build", data, "--body", path, "-o", out, "--tmux", "off")):
+            code, _, err = run_cli(*args)
+            outs.append((code, [line for line in err.splitlines() if line.startswith("E-")]))
+        return outs, os.path.exists(out)
+
+    def test_unclosed_elements_and_comment_stop_check_and_build(self):
+        # 閉じ忘れたまま公開すると、本文のあとの判定カードや保存のコードが、その中に入って消える
+        for body, msg in [("<p>本文</p><textarea>", BODY_UNCLOSED % "textarea"),
+                          ("<p>本文</p><style>", BODY_UNCLOSED % "style"),
+                          ("<p>本文</p><script>", BODY_UNCLOSED % "script"),
+                          ("<p>本文</p><!-- x", BODY_COMMENT)]:
+            with self.subTest(body=body):
+                outs, written = self.check_and_build("approve", body)
+                self.assertEqual(outs, [(1, ["E-N3 --body: " + msg])] * 2)
+                self.assertFalse(written)
+
+    def test_markup_errors_stop_check_and_build(self):
+        slash = "本文の要素 <div/> を /> で閉じている（空の要素でないので、ブラウザは閉じずに開いたままにする）"
+        twice = "本文の要素 <p> に同じ属性（class）が2回ある（build.py とブラウザで、使う値が違う）"
+        for body, msgs in [
+            # /> で閉じても div は開いたままなので、本文の終わりで閉じていない要素としても止まる（タブのあるページと同じ）
+            ("<div/>", [slash, BODY_UNCLOSED % "div"]),
+            ("<div/><p>本文</p></div>", [slash]),
+            ('<p class="a" class="b">本文</p>', [twice]),
+        ]:
+            with self.subTest(body=body):
+                outs, written = self.check_and_build("approve", body)
+                self.assertEqual(outs, [(1, ["E-N3 --body: " + m for m in msgs])] * 2)
+                self.assertFalse(written)
+
+    def test_p_left_open_and_closed_body_pass(self):
+        # 本文のあとに描く最初のもの（部品の <section>、部品の無い見取り図では </main>）で、ブラウザは開いた p を閉じる
+        for base, body in [("approve", "<p>本文</p>"), ("approve", "<p>a<p>b</p>"), ("approve", "<p>a"),
+                           ("grasp", "<p>a<p>b"), ("grasp", example_body("grasp-body.html")),
+                           # 本文の一番外のパネルでない中身は、タブのあるページだけの誤りである
+                           ("approve", "はみ出た文<p>本文</p>")]:
+            with self.subTest(base=base, body=body[:40]):
+                self.assertEqual(build.validate(example(base), body=body), [])
+        outs, written = self.check_and_build("approve", "<p>a<p>b</p>")
+        self.assertEqual(outs, [(0, [])] * 2)
+        self.assertTrue(written)
+
+    def test_self_closing_in_svg_and_mathml_pass(self):
+        # SVG・MathML の中の要素と svg・math 自身は、/> でそこで閉じる（HTML の仕様の "in foreign content"）。
+        # /> の誤りにも、本文の終わりで閉じていない要素にもしない
+        for body in ('<p>図</p><svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', "<math><mi/></math>", "<svg/>", "<math/>"):
+            with self.subTest(body=body):
+                self.assertEqual(build.validate(example("approve"), body=body), [])
+        # HTML の要素の /> は、SVG のあとでも止める
+        self.assertEqual(build.validate(example("approve"), body="<svg/><div/></div>"),
+                         [("E-N3", "--body", "本文の要素 <div/> を /> で閉じている（空の要素でないので、ブラウザは閉じずに開いたままにする）")])
+
+    def test_elements_the_browser_does_not_close_stop(self):
+        # <section> の開始タグが閉じるのは p だけで、li・dd などは閉じない（HTML の仕様の "in body" の挿入モード）。
+        # p でない要素が1つでも残れば止め、そのうちの一番外のものを挙げる
+        for body, tag in [("<p>a<textarea>", "textarea"), ("<div><p>a", "div"), ("<p>a<b>b", "b"),
+                          ("<ul><li>a", "ul"), ("<li>a", "li"), ("<dd>a", "dd")]:
+            with self.subTest(body=body):
+                self.assertEqual(build.validate(example("approve"), body=body), [("E-N3", "--body", BODY_UNCLOSED % tag)])
+
+    def test_unclosed_comment_is_read_the_same_way_on_every_python(self):
+        # 標準の html.parser は、閉じていないコメントを close で読み、渡し方が版で違う（新しい版はコメントとして、古い版は文字として渡す）。
+        # build.py は close の前に見て捨てるので、どの版でもコメントの誤り1つだけになる（パネルの外の文字を重ねない）
+        s = build.scan_body('<section class="hp-tabpanel" id="a">本文</section><!-- x')
+        self.assertEqual((s.problems, s.markup_problems, s.stack), ([BODY_COMMENT], [BODY_COMMENT], []))
+        # 閉じたコメントは止めない。文字として読む要素の中の <!-- はコメントでないので、その要素の閉じ忘れだけを挙げる
+        self.assertEqual(build.scan_body("<p>a</p><!-- x -->").markup_problems, [])
+        self.assertEqual(build.scan_body("<textarea><!-- x").markup_problems, [BODY_UNCLOSED % "textarea"])
+        # タブのある見本でも止まる（#711 の前は、タブのあるページでも通っていた）
+        outs, written = self.check_and_build("map-tabs", example_body("map-tabs-body.html") + "<!-- x")
+        self.assertEqual(outs, [(1, ["E-N3 --body: " + BODY_COMMENT])] * 2)
+        self.assertFalse(written)
 
 
 def tabs_data(fragment):
