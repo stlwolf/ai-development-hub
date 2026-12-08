@@ -341,6 +341,18 @@ oe_lease_close "$LC"
 ck "閉じた lease には書けない（rc 7）" "7" "$(rc_of oe_lease_declare_retire "$LC" 401 "$S3" "$H1")"
 ck "閉じた lease は not-open" "not-open" "$(oe_lease_declaration_state "$(oe_lease_get "$LC")" "$H1")"
 ck "読めない記録は malformed" "malformed" "$(oe_lease_declaration_state "not json" "$H1")"
+# 文書が消えていて -ef で確かめられないときも、英字の大文字と小文字だけが違えば同じ文書と読む（止まる側に倒れる・実装SO の指摘）
+printf '%s\n' "601|$S3|claude|ttys061|601" >> "$PS_TABLE"
+LCI="$(oe_lease_create supervisor 'ci' /ws "")"; oe_lease_bind "$LCI" 0 601 "$S3" claude
+oe_lease_declare_retire "$LCI" 601 "$S3" "$_TMP_DIR/ci-gone/handoff.md"
+ck "文書が無くても、大文字と小文字だけ違うパスは同じ文書と読む" "$LCI" "$(oe_lease_declarations_for "$_TMP_DIR/ci-gone/Handoff.md")"
+ck "英字のほかが違えば別の文書" "1" "$(rc_of oe_lease_declarations_for "$_TMP_DIR/ci-gone/handoff2.md")"
+oe_lease_close "$LCI"
+# 試験用の時刻は、置き場が既定（HOME の下）のときは効かない（実装SO の指摘・本物の環境に残っても期限が効く）
+ck "置き場を動かしていれば OE_LEASE_NOW_EPOCH が効く" "5" "$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"
+now_in_default_dir() { local HOME=/no-such-home OE_LEASE_DIR=/no-such-home/.claude/state/oe-lease t
+  t="$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"; if [ "$t" -gt 1000000000 ]; then echo real; else echo "$t"; fi; }
+ck "置き場が既定（HOME の下）なら OE_LEASE_NOW_EPOCH は効かない" "real" "$(now_in_default_dir)"
 # この節で作った lease を閉じる（あとの節は、開いた lease の binding から自分の lease を引くため）
 for _l in "$LS" "$R1" "$R2" "$R3" "$R4"; do oe_lease_close "$_l"; done
 

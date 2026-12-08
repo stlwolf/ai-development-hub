@@ -404,6 +404,12 @@ junchanged() {
 jtake() { # [<env の割り当て>...] — 後継（%11・pid 911）の take。--handoff は JDOC（既定は HANDOFF）
   env "$@" CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD" --handoff "${JDOC:-$HANDOFF}" 2>&1; }
 T0="$(date +%s)"
+# 改行のあるパスは使わない（正規化で末尾の改行が落ちて別のファイルと同じパスになるため・実装SO の指摘）
+jfresh; lib oe_lease_declare_retire "$P" 910 "$S910" "$HAB"; jsnap
+set +e; out="$(JDOC="$HANDOFF"$'\n' jtake)"; rc=$?; set -e
+ck  "改行のあるパスは 2 で止まる" "2" "$rc"
+ckc "改行があると言う" "$out" "引き継ぎ文書のパスに改行があります"
+junchanged "改行のあるパス"
 # 期限の境目: 書いてから 7199 秒は有効、7200 秒で期限切れ（lib の決まりは now >= expires_at で期限切れ）
 jfresh; OE_LEASE_NOW_EPOCH="$T0" lib oe_lease_declare_retire "$P" 910 "$S910" "$HAB"; jsnap
 set +e; out="$(jtake OE_LEASE_NOW_EPOCH="$((T0 + 7200))")"; rc=$?; set -e
@@ -450,6 +456,8 @@ ckc "A12: 人の節は残る" "$(cat "$HANDOFF")" "人の節"
 set +e; outs="$(CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" start -w "$WS" --handoff "$HANDOFF" --dry-run 2>&1)"; set -e
 SENT="$(printf '%s\n' "$outs" | sed -n 's/^送るもの *: \(.*\) を読んで進めて。$/\1/p')"
 ck  "通し: start が送るのは正規化した絶対パス" "$HAB" "$SENT"
+set +e; outr="$(cd "$WS" && CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" start -w "$WS" --handoff .oe/handoff.md --dry-run 2>&1)"; set -e
+ck  "通し: 相対のパスを渡しても、start が送るのは正規化した絶対パス（実装SO の指摘）" "$HAB" "$(printf '%s\n' "$outr" | sed -n 's/^送るもの *: \(.*\) を読んで進めて。$/\1/p')"
 set +e; out="$(JDOC="$SENT" jtake)"; rc=$?; set -e
 ck  "通し: start から受け取ったパスで take は 0 で終わる" "0" "$rc"
 ckc "通し: 退任の申告を確かめたと言う" "$out" "前任（lease ${P} の generation 14）の退任の申告を確かめた"
@@ -469,6 +477,22 @@ ck  "打ち直し: lease の epoch は動かない" "$e_before" "$(jq -r '.epoch
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
 ck  "打ち直し: 席の宣言を書いた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
 ck  "打ち直し: 交代のイベントを書いた" "1" "$(jq -r 'select(.type=="supervisor_succession" and .to.pane=="%11") | "x"' "$EVENTS" | grep -c x || true)"
+# 完了の条件の1つ目を、実際に起きる形で: 交代が済んだあと（いまの generation 15 は後継のもの・generation 14 の退任の
+# 申告が記録に残っている）、別の claude（%12・pid 912）が、後継（%11）を前任として、前の交代の文書で take を打つ（実装SO の指摘）
+jsnap
+set +e; out="$(CLAUDE_PID=912 CLAUDE_CODE_SESSION_ID=sid-third TMUX_PANE=%12 bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD" --handoff "$SENT" 2>&1)"; rc=$?; set -e
+ck  "前の交代の文書だけ: 1 で止まる" "1" "$rc"
+ckc "前の交代の文書だけ: いまの generation で退任を申告していないと言う" "$out" "（lease ${P} の generation 15）は、いまの generation で退任を申告していません"
+junchanged "前の交代の文書だけ"
+# 修正の前の take が lease だけを進めて止まった形（どちらの generation にも退任の申告が無い）からの打ち直しも、席の宣言と
+# イベントを書いて終わる（マージをまたぐ交代・実装SO の指摘）
+jq '.generations |= map(del(.retire_declaration))' "$OE_LEASE_DIR/$P.json" > "$_TMP_DIR/j.nodecl" && mv "$_TMP_DIR/j.nodecl" "$OE_LEASE_DIR/$P.json"
+mk_board; : > "$EVENTS"
+set +e; out="$(JDOC="$SENT" jtake)"; rc=$?; set -e
+ck  "移行: 退任の申告が無くても、打ち直しは 0 で終わる" "0" "$rc"
+# shellcheck disable=SC2016  # backtick は board の Markdown 記法
+ck  "移行: 席の宣言を書いた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
+ck  "移行: 交代のイベントを書いた" "1" "$(jq -r 'select(.type=="supervisor_succession" and .to.pane=="%11") | "x"' "$EVENTS" | grep -c x || true)"
 
 echo "=== 本物に届く経路が無い ==="
 if [ -n "$REAL_HOME" ]; then

@@ -40,6 +40,8 @@
 # 置き場の env: OE_LEASE_DIR（既定 ~/.claude/state/oe-lease）
 # 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
 # 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
+#   OE_LEASE_NOW_EPOCH は、置き場が既定（HOME の下）のときは効かない（#710。本物の環境に残っても、退任の申告の期限と
+#   gc は実際の時刻で決まる）。
 #
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
@@ -67,7 +69,13 @@ else                       OE_LEASE_DIR=""
 fi
 
 _oe_lease_now_iso()   { printf '%s' "${OE_LEASE_NOW_ISO:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
-_oe_lease_now_epoch() { printf '%s' "${OE_LEASE_NOW_EPOCH:-$(date +%s)}"; }
+_oe_lease_now_epoch() {
+  if [ -n "${OE_LEASE_NOW_EPOCH:-}" ] && [ -n "$OE_LEASE_DIR" ] && [ "$OE_LEASE_DIR" != "${HOME:-}/.claude/state/oe-lease" ]; then
+    printf '%s' "$OE_LEASE_NOW_EPOCH"
+  else
+    printf '%s' "$(date +%s)"
+  fi
+}
 
 _oe_lease_valid_id() { case "${1:-}" in *[!0-9A-HJKMNP-TV-Z]*|'') return 1 ;; esac; [ "${#1}" -eq 26 ]; }
 
@@ -502,12 +510,14 @@ oe_lease_clear_retire() {
 
 # oe_lease_declarations_for <handoff>
 #   開いている統括の lease のうち、いまの generation に、<handoff> と同じ文書を指す有効な退任の申告を持つものの lease_id を
-#   1行1件で出す。同じ文書かは、正規化したパスの文字列が同じか、`-ef`（同じファイル）かで決める（大文字と小文字を区別しない
-#   ファイルシステムでは文字列が違っても同じファイルになるため）。ほかの lease のロックは取らない（読むだけ）。
+#   1行1件で出す。同じ文書かは、正規化したパスの文字列が同じか、`-ef`（同じファイル）か、英字の大文字と小文字だけが
+#   違うかで決める（大文字と小文字を区別しないファイルシステムでは文字列が違っても同じファイルになり、文書が消えていると
+#   `-ef` では確かめられないため。区別するファイルシステムでは、止まる側に倒れる）。ほかの lease のロックは取らない（読むだけ）。
 #   rc: 0 1件以上 / 1 無い / 2 呼び方の誤り
 oe_lease_declarations_for() {
-  local want="${1:-}" f rec h out=""
+  local want="${1:-}" f rec h out="" want_lc
   case "$want" in /*) ;; *) return 2 ;; esac
+  want_lc="$(printf '%s' "$want" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
   [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ] || return 1
   command -v jq >/dev/null 2>&1 || return 2
   for f in "$OE_LEASE_DIR"/*.json; do
@@ -516,7 +526,8 @@ oe_lease_declarations_for() {
     h="$(printf '%s' "$rec" | jq -r 'select(.state == "open" and .kind == "supervisor") | .current_generation as $g
       | [.generations[] | select(.generation == $g) | .retire_declaration.handoff // empty] | first // empty' 2>/dev/null)" || h=""
     [ -n "$h" ] || continue
-    if [ "$h" = "$want" ] || [ "$h" -ef "$want" ]; then
+    if [ "$h" = "$want" ] || [ "$h" -ef "$want" ] \
+       || [ "$(printf '%s' "$h" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$want_lc" ]; then
       oe_lease_declaration_state "$rec" >/dev/null || continue
       out="${out}$(printf '%s' "$rec" | jq -r '.lease_id')
 "

@@ -132,6 +132,9 @@ _handoff_default() {
     return 1
   fi
 }
+# パスに改行があれば使わない（#710）。正規化（_oe_supervisor_abs）はコマンド置換で末尾の改行を落とすので、別のファイルが
+# 同じパスになる。rc: 0 改行が無い・1 改行がある
+_path_no_newline() { case "$1" in *$'\n'*) return 1 ;; esac; return 0; }
 # 統括の lease の名前と、席の宣言の置き場が合うかを確かめる（DJ-16）。合わなければ理由を stderr に出して rc 1。
 _board_matches_lease() { # <席の宣言> <lease の記録の JSON>
   local lname lws
@@ -265,7 +268,7 @@ fi
 #   退任した generation の binding（後継の take が lease を進めたあと）・session_id で引ける lease の binding が自分でない
 #   （claude --resume で戻ったあと）・どれでもない、の3つ。
 _prepare_no_lease() { # <pid> <started>
-  local r sid
+  local r sid rl rg cg
   if r="$(_lease_retired_by_proc "$1" "$2")"; then
     err "自分のプロセスは、lease ${r%%"$_OE_TPI_TAB"*} の退任した generation ${r#*"$_OE_TPI_TAB"} の binding です（後継の take が lease を進めたあと）。prepare は打ち直せません。何も書いていません"
     err "retire の下見が食い違いを出したなら、引き継ぎ文書の「前任の自己申告」の節を手で直し、後継が retire の下見を打ち直してください"
@@ -273,6 +276,13 @@ _prepare_no_lease() { # <pid> <started>
   fi
   sid="${CLAUDE_CODE_SESSION_ID:-}"
   if [ -n "$sid" ] && r="$(oe_lease_find_by_session "$sid" 2>/dev/null)"; then
+    rl="${r%%"$_OE_TPI_TAB"*}"; rg="${r#*"$_OE_TPI_TAB"}"
+    cg="$(oe_lease_get "$rl" 2>/dev/null | jq -r '.current_generation' 2>/dev/null)" || cg=""
+    if [ -n "$cg" ] && [ "$rg" != "$cg" ]; then
+      err "session_id ${sid} は、lease ${rl} の退任した generation ${rg} のものです（後継の take が lease を進めたあとに claude --resume で戻った）。prepare は打ち直せません。何も書いていません"
+      err "retire の下見が食い違いを出したなら、引き継ぎ文書の「前任の自己申告」の節を手で直し、後継が retire の下見を打ち直してください"
+      return 0
+    fi
     err "session_id ${sid} の lease（${r%%"$_OE_TPI_TAB"*}）はありますが、その binding が自分のプロセスではありません（claude --resume で戻ったあと）。何も書いていません"
     err "oe recover で binding を自分に張り替えてから、prepare を打ち直してください"
     return 0
@@ -281,11 +291,22 @@ _prepare_no_lease() { # <pid> <started>
   err "oe register root で席を取り、oe lease whoami で lease ができたことを確かめてから、prepare を打ち直してください"
 }
 
+# prepare が退任の申告を消せない・書けないときの次の手（lib の終了コードごと）
+_prepare_decl_rc_hint() {
+  case "$1" in
+    4) err "lease のロックを取れませんでした。少し待ってから prepare を打ち直してください" ;;
+    5) err "自分のプロセスが、いまの generation の binding ではありません。oe lease whoami が exit 7 なら、後継の take が lease を進めたあとです" ;;
+    7) err "lease が閉じているか、いまの generation が active ではありません。oe lease whoami で確かめてください" ;;
+  esac
+}
+
 cmd_prepare() {
-  if [ -z "$OUT" ]; then
-    if [ -n "${OE_HANDOFF_FILE:-}" ]; then OUT="$OE_HANDOFF_FILE"
-    else OUT="$(_handoff_default)" || exit 2
-    fi
+  # 文書の置き場は --out・OE_HANDOFF_FILE の順で決める。どちらも無ければ、自分のプロセスを binding に持つ lease を
+  # 確かめたあとで、その lease の名前から既定を決める（#710。別の方法で引いた lease の名前を使わないため）。
+  [ -n "$OUT" ] || OUT="${OE_HANDOFF_FILE:-}"
+  if [ -n "$OUT" ] && ! _path_no_newline "$OUT"; then
+    err "引き継ぎ文書のパスに改行があります（改行の無いパスを --out で渡してください）。何も書いていません"
+    exit 2
   fi
   [ -n "$PREDECESSOR" ] || PREDECESSOR="${TMUX_PANE:-}"
   if [ -z "$PREDECESSOR" ]; then
@@ -298,7 +319,7 @@ cmd_prepare() {
   # 退任の申告を書けるのは、いまの generation の binding 本人だけである（DJ-4）。期限の設定・自分のプロセス・自分の
   # 統括の lease・前任のペインのフォアグラウンドのプロセスが自分か・同じ文書を指すほかの統括の有効な退任の申告
   # （DJ-9）を、置き場を作る前に確かめる。外れたら、引き継ぎ文書も lease も書かずに止まる。
-  local me_pid me_st me_lid me_hits fg fg_pid fg_st others drc
+  local me_pid me_st me_lid me_hits me_name fg fg_pid fg_st others drc
   oe_lease_declaration_ttl >/dev/null \
     || { err "OE_LEASE_DECLARATION_TTL_SEC が正の整数ではありません（${OE_LEASE_DECLARATION_TTL_SEC:-}）。何も書いていません"; exit 2; }
   me_pid="${CLAUDE_PID:-}"
@@ -321,6 +342,12 @@ cmd_prepare() {
     err "自分のプロセスを binding に持つ lease（${me_lid}）は統括の lease ではありません。prepare は統括のセッションで打ちます。何も書いていません"
     exit 1
   fi
+  if [ -z "$OUT" ]; then
+    me_name="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null)" \
+      || { err "自分の lease（${me_lid}）を読めません。何も書いていません"; exit 1; }
+    OUT="$(_handoff_default_for "$me_name" 1)" \
+      || { err "自分の lease の名前（${me_name}）から引き継ぎ文書の置き場が決まりません（--out で渡してください）。何も書いていません"; exit 2; }
+  fi
   if ! fg="$(oe_tpi_pane_foreground "$PREDECESSOR" 2>/dev/null)"; then
     err "前任のペイン ${PREDECESSOR} のフォアグラウンドのプロセスを確かめられません。何も書いていません"
     exit 1
@@ -340,9 +367,10 @@ cmd_prepare() {
   fi
   # 文書を書く前に、いまの generation の退任の申告を消す（DJ-6）。打ち直しが途中で止まっても、前の退任の申告が
   # 新しい文書を指したまま残らない。新しい退任の申告は、文書を置き終えてから、最後のステップで書く。
-  if ! oe_lease_clear_retire "$me_lid" "$me_pid" "$me_st"; then
-    drc=$?
+  drc=0; oe_lease_clear_retire "$me_lid" "$me_pid" "$me_st" || drc=$?
+  if [ "$drc" -ne 0 ]; then
     err "いまの退任の申告を消せませんでした（lease ${me_lid}・rc ${drc}）。何も書いていません"
+    _prepare_decl_rc_hint "$drc"
     exit 1
   fi
 
@@ -548,10 +576,11 @@ cmd_prepare() {
   # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作る前は親のディレクトリが無いことがあるので、
   # ここで計算し直す）。後継の take は、start から受け取ったこのパスを --handoff で渡す。
   HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
-  if ! oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS"; then
-    drc=$?
+  drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" || drc=$?
+  if [ "$drc" -ne 0 ]; then
     err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
     err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
+    _prepare_decl_rc_hint "$drc"
     exit 1
   fi
   DECL_INFO="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.current_generation as $g | .generations[] | select(.generation == $g)
@@ -609,6 +638,7 @@ cmd_start() {
   local handoff pane rc self_pane
   handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
   if [ -z "$handoff" ]; then handoff="$(_handoff_default)" || exit 1; fi
+  _path_no_newline "$handoff" || { err "引き継ぎ文書のパスに改行があります（改行の無いパスを --handoff で渡してください）"; exit 2; }
   [ -f "$handoff" ] || {
     err "引き継ぎ文書がありません: ${handoff}（先に oe-handoff prepare を走らせてください）"
     exit 1; }
@@ -732,6 +762,11 @@ cmd_take() {
   if [ -z "$handoff" ]; then
     err "引き継ぎ文書のパスが渡されていません（take は既定も OE_HANDOFF_FILE も使いません）"
     note_undone "引き継ぎ文書のパスが無いので席を動かしていない（start から受け取った引き継ぎ文書のパスを --handoff で渡す）"
+    report_and_exit 2
+  fi
+  if ! _path_no_newline "$handoff"; then
+    err "引き継ぎ文書のパスに改行があります"
+    note_undone "引き継ぎ文書のパスを使えないので席を動かしていない（start から受け取った引き継ぎ文書のパスを --handoff で渡す）"
     report_and_exit 2
   fi
   if [ ! -f "$handoff" ]; then
@@ -1049,8 +1084,8 @@ cmd_take() {
     lrc=0; newgen="$(oe_lease_advance "$lid" "$ep" planned "$me_pid" "$me_st" "$me_comm" "$hab")" || lrc=$?
     case "$lrc" in
       0) note_done "lease ${lid} の generation を ${newgen} に進めた（前の generation は退任・binding は自分のプロセス）" ;;
-      12) err "前任の退任の申告が、確かめてから書くまでの間に消えたか、別の文書を指すように書き直されました"
-          note_undone "lease を進めていない。前任が prepare を打ち直したなら、終わってから start から受け取ったパスで take をもう一度走らせる"
+      12) err "前任の退任の申告が、確かめてから書くまでの間に、消えたか、期限を過ぎたか、別の文書を指すように書き直されました"
+          note_undone "lease を進めていない。前任のセッションで prepare を打ち直してもらい（別の置き場で打ち直したなら、新しいパスを前任から受け取る）、start から受け取ったパスで take をもう一度走らせる"
           report_and_exit 1 ;;
       3) err "lease ${lid} が、確かめてから書くまでの間に動きました"
          note_undone "lease を進めていない（もう一度 take を走らせる）"

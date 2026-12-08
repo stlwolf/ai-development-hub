@@ -152,6 +152,16 @@ ck  "(c) 1 で止まる" "1" "$rc"
 ckc "(c) 申告の文書との食い違いで止まる（名前の検査は通り越す）" "$outc" "が、前任の退任の申告が指す文書（${HAB_A}）と違います"
 ck  "(c) A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.c" "$OE_LEASE_DIR/$LA.json")"
 ck  "(c) A の席の宣言は1バイトも変わらない" "same" "$(same "$_TMP_DIR/sa.c" "$WS/.oe/START-HERE.md")"
+# 止まる理由が2つ重なるときは、前任の退任の申告との照合を先に言う（照らす順を逆にすると落ちる・実装SO の指摘）。
+# B の lease に BOUT を指す有効な申告を置き、A の後継が BOUT を渡す
+lib oe_lease_declare_retire "$LB" 920 "$ST" "$(cd -P "$WS/.oe/b-out" && pwd)/handoff.md" >/dev/null 2>&1 || true
+rc=0; outc2="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$BOUT" 2>&1)" || rc=$?
+ck  "(c) 2つ重なっても 1 で止まる" "1" "$rc"
+ckc "(c) 2つ重なると、前任の退任の申告との食い違いを言う" "$outc2" "が、前任の退任の申告が指す文書（${HAB_A}）と違います"
+nck "(c) 2つ重なっても、別の統括の申告の文は出さない" "$outc2" "別の統括（lease"
+ck  "(c) 2つ重なっても A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.c" "$OE_LEASE_DIR/$LA.json")"
+lib oe_lease_declare_retire "$LB" 920 "$ST" "$HAB_B" >/dev/null 2>&1 || true
+ck  "(c) B の申告を B の文書へ戻した" "$HAB_B" "$(decl_of "$LB")"
 rm -f "$BOUT"; rmdir "$WS/.oe/b-out"
 
 echo "=== (2d) #710 の (d): 1つの文書を指す有効な退任の申告は1つだけ ==="

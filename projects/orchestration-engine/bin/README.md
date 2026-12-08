@@ -287,8 +287,8 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
 **退任の申告（#710）**: `take` は、前任の lease のいまの generation に有効な退任の申告（`retire_declaration`）があり、それが `--handoff` で渡した引き継ぎ文書を指すときだけ、前任の generation を進める。後継の手元にある「前の交代の引き継ぎ文書」だけで lease を進めないためである。
 
 - **書く**: 前任の `prepare` が、文書を置き終えてから最後のステップで書く。書けるのはその generation の binding 本人だけである（自分のプロセス `CLAUDE_PID` を binding に持つ統括の lease があり、前任のペインのフォアグラウンドのプロセスが自分であること）。中身は、書いた時刻・期限・binding の pid と開始時刻・文書の正規化した絶対パスである。`prepare` は文書を書く前にいまの generation の退任の申告を消すので、打ち直すと書き直される。**`prepare` が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、`prepare` を打ち直す。**
-- **有効**: 期限のうち（既定は書いてから2時間・`OE_LEASE_DECLARATION_TTL_SEC` で変えられ、正の整数でなければ `prepare` は何も書かずに exit 2）・書いた時刻が今より先でない・いまの binding が書いたもの、の3つを満たすもの。退任した generation の退任の申告は数えない。
-- **文書の流れ**: 後継は `start` から受け取ったパスを `take --handoff` に渡す（`take` は既定も `OE_HANDOFF_FILE` も使わない）。文書を既定から動かすなら、`prepare --out <path>` → `start --handoff <path>` → `take --handoff <path>` → `retire --handoff <path>` の順に同じパスを渡す。1つの文書を指す有効な退任の申告は1つだけで、同じリポジトリの2人の統括は同じ置き場を使えない（`prepare` も `take` も止まる）。
+- **有効**: 期限のうち（既定は書いてから2時間。`OE_LEASE_DECLARATION_TTL_SEC` で変えられ、空なら既定、正の整数でなければ `prepare` は何も書かずに exit 2。試験用の時刻 `OE_LEASE_NOW_EPOCH` は、lease の置き場が既定（HOME の下）のときは効かない）・書いた時刻が今より先でない・いまの binding が書いたもの、の3つを満たすもの。退任した generation の退任の申告は数えない。
+- **文書の流れ**: 後継は `start` から受け取ったパスを `take --handoff` に渡す（`take` は既定も `OE_HANDOFF_FILE` も使わず、`--handoff` が無いか、パスに改行があれば、何も書かずに exit 2）。文書を既定から動かすなら、`prepare --out <path>` → `start --handoff <path>` → `take --handoff <path>` → `retire --handoff <path>` の順に同じパスを渡す。1つの文書を指す有効な退任の申告は1つだけで、同じリポジトリの2人の統括は同じ置き場を使えない（`prepare` も `take` も止まる）。同じ文書かは、正規化したパスの文字列が同じか、同じファイルか、英字の大文字と小文字だけが違うかで決める。
 - **`take` が止まったときの次の手**（どれも lease の記録と席の宣言を書き換えずに exit 1）:
   - 退任の申告が無い・期限を過ぎた・書いた時刻が先・binding が張り替えられたあと → 前任のセッションで `prepare` を打ち直してもらい、もう一度 `take` を打つ。修正の前に `prepare` した交代も、ここで止まる。
   - 渡した文書が退任の申告の文書と違う → `start` から受け取ったパスを渡す。前任が別の置き場で `prepare` を打ち直したなら、新しいパスを前任から受け取る。
@@ -298,7 +298,7 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
 - **交代をやめたとき**: 退任の申告は期限が来るまで有効なので、起こした後継のペインを閉じる。閉じ忘れた後継が期限のうちに `start` から受け取ったパスで `take` を打つと、ふつうの交代と見分けられない。
 - **範囲の外**: codex で動く統括は計画的な交代を打てない（`prepare` も `take` も `CLAUDE_PID` を求める）。
 
-**統括が複数いるとき（#671）**: 名前のある統括（`oe-register root --name`）の引き継ぎ文書の既定は `<workspace>/.oe/supervisors/<名前>/handoff.md` で、名前の無い統括はいまの `<workspace>/.oe/handoff.md` のまま。名前は verb が扱う lease から取る（prepare・start・retire は自分の lease）。take は既定を使わず、`--handoff` を必須にする（#710）。名前のある統括がいるワークスペースで lease を確かめられないときは、旧い既定に落とさずに止まる（`--handoff` で渡す）。take・retire は、席の宣言（board）の置き場と lease の統括の名前が合わなければ何も書かずに止まる（名前のある統括の席の宣言は `.oe/supervisors/<名前>/` に置く）。名前のある統括の自己登記と交代のイベントの label は `cockpit <名前>`。自己申告の処分の語に `担当外`（同じリポジトリのほかの統括の PR と worktree）がある。lib: `supervisor-dir.sh`。
+**統括が複数いるとき（#671）**: 名前のある統括（`oe-register root --name`）の引き継ぎ文書の既定は `<workspace>/.oe/supervisors/<名前>/handoff.md` で、名前の無い統括はいまの `<workspace>/.oe/handoff.md` のまま。名前は verb が扱う lease から取る（start・retire は自分の lease、prepare は自分のプロセスを binding に持つ lease・#710）。take は既定を使わず、`--handoff` を必須にする（#710）。名前のある統括がいるワークスペースで lease を確かめられないときは、旧い既定に落とさずに止まる（`--handoff` で渡す）。take・retire は、席の宣言（board）の置き場と lease の統括の名前が合わなければ何も書かずに止まる（名前のある統括の席の宣言は `.oe/supervisors/<名前>/` に置く）。名前のある統括の自己登記と交代のイベントの label は `cockpit <名前>`。自己申告の処分の語に `担当外`（同じリポジトリのほかの統括の PR と worktree）がある。lib: `supervisor-dir.sh`。
 
 関連 lib: `seat.sh`（席の解決・張替・検算）/ `handoff-state.sh`（機械で取れる状態の収集・read-only）/ `delegate-registry.sh`（登記）/ `event-bus.sh`（交代イベント）。テンプレート: `../templates/handoff.md.template`。
 

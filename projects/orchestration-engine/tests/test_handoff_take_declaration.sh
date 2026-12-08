@@ -135,6 +135,7 @@ rc=0; out="$(take_as 911 %11 --board "$BOARD_A" --handoff "$DOC_A")" || rc=$?
 show_take "$out"
 ck  "[1b] 1 で止まる" "1" "$rc"
 ckc "[1b] 前任がいまの generation で退任を申告していないと言う" "$out" "いまの generation で退任を申告していません"
+ckc "[1b] 前任のセッションで prepare を打ち直すと言う" "$out" "前任のセッションで prepare を打ち直してもらってから"
 unchanged "[1b]" "$P" "$BOARD_A"
 
 # (a)・(b) の前提の状態: 名前の無い統括 A（%10・pid 910）と名前 beta の統括 B（%20・pid 920）。A の前の交代の文書が既定の置き場に残り、
