@@ -8,6 +8,7 @@
 """
 
 import copy
+import glob
 import html
 import html.parser
 import importlib.util
@@ -1320,15 +1321,15 @@ class TabsRender(unittest.TestCase):
         f = render_page("board", board_tabs)
         nav = re.search(r'<nav class="hp-tabbar" id="hp-tabbar" aria-label="([^"]*)">(.*?)</nav>', f, re.S)
         self.assertEqual(html.unescape(nav.group(1)), self.labels()["text.tabs"])
-        self.assertEqual(re.findall(r'<span class="hp-tabrow-name" id="(hp-tabrow-\d+)">([^<]*)</span>', nav.group(2)),
-                         [("hp-tabrow-0", "判断"), ("hp-tabrow-1", "記録")])
+        self.assertEqual(re.findall(r'<span class="hp-tabrow-name" id="(hp-tabrow-\d+)" title="([^"]*)">([^<]*)</span>', nav.group(2)),
+                         [("hp-tabrow-0", "判断", "判断"), ("hp-tabrow-1", "記録", "記録")])
         self.assertEqual(re.findall(r'<a class="hp-tab" id="hp-tab-(\w+)" href="#(\w+)">', nav.group(2)),
                          [("now", "now"), ("done", "done"), ("values", "values")])
-        # 帯は、答える部品の帯（全部推奨どおりの案内と保存の状態）と同じ貼り付く箱の中にある
+        # 貼り付く箱にはタブの帯だけを入れる。全部推奨どおりの案内と保存の状態は、箱の前の貼り付かない箱に置く（#724）
         bar = re.search(r'<div class="hp-bar">(.*?)</div>\n<main', f, re.S).group(1)
-        self.assertIn('class="hp-allrec"', bar)
-        self.assertIn('id="hp-store"', bar)
-        self.assertIn('id="hp-tabbar"', bar)
+        self.assertTrue(bar.startswith('<nav class="hp-tabbar" id="hp-tabbar"'))
+        self.assertNotIn('class="hp-allrec"', bar)
+        self.assertNotIn('id="hp-store"', bar)
 
     def test_rows_are_omitted_when_tabs_have_no_row(self):
         f = render_page("decide", decide_tabs)
@@ -1673,14 +1674,6 @@ class Anchors(unittest.TestCase):
         summary = re.search(r'<h2 class="hp-sec-title">上位の候補</h2>(.*?)</section>', f, re.S).group(1)
         self.assertNotIn("<tr id=", summary)
         self.assertEqual(render_page("review").count("<tr id="), 0)
-
-    def test_targets_clear_the_sticky_bar(self):
-        # 答える部品のあるページでは、上に貼り付く帯が飛んだ先を隠さないよう、帯の高さのぶん余白を足す
-        with open(build.CSS, encoding="utf-8") as fh:
-            css = fh.read()
-        self.assertIn("position: sticky;", re.search(r"^\.hp-bar \{(.*?)^\}", css, re.S | re.M).group(1))
-        rules = re.findall(r"\.hp:has\(\.hp-bar\) \.hp-card:target, \.hp:has\(\.hp-bar\) \.hp-table tr:target \{ scroll-margin-top: (\d+)px; \}", css)
-        self.assertEqual(rules, ["104", "148"])
 
     def test_anchors_do_not_open_a_new_tab(self):
         f = render_page("pick")
@@ -3328,6 +3321,460 @@ class SourceCommand(unittest.TestCase):
                                                "branch": "fix/#212_payment_retry"})
         finally:
             shutil.rmtree(tmp)
+
+
+# --- 貼り付く帯と狭い画面（#724）------------------------------------------------------------
+# 上に貼り付く帯と、ページの中のリンクで飛んだ先・ヘッダーの表・段の名前を、実際のブラウザで測る。
+# 文字の検査（StickyBarCss）はブラウザが無くても走る。ブラウザの検査（BrowserLayout）は headless の Chrome を探し、
+# 見つからなければ飛ばす。環境変数 HP_REQUIRE_BROWSER を立てると、見つからないときに飛ばさず落ちる。
+# Chrome の場所は環境変数 HP_CHROME で渡せる。
+
+LONG_ROW_NAME = "いま決めることと止まっている作業の判断を待つ問いの段です。"
+LONG_REF = "example-organization-with-a-long-name/a-very-long-repository-name-for-billing#3131"
+
+
+def rows_n(n):
+    """判断ボードのタブの見本（段2つ）に、表を1つずつ持つ段を足して n 段にする。"""
+    def f(d):
+        board_tabs(d)
+        for i in range(n - 2):
+            key = "x%d" % i
+            d["tabs"].append({"key": key, "label": "参考 %d" % i, "row": "参考 %d" % i})
+            d["sections"].append(dict(copy.deepcopy(TABLE_SEC), tab=key))
+    return f
+
+
+def long_row(d):
+    board_tabs(d)
+    for t in d["tabs"]:
+        if t.get("row") == "判断":
+            t["row"] = LONG_ROW_NAME
+
+
+def long_ref(d):
+    """承認の見本の、issue / PR の列（type: ref）の最初の行に、長い owner/repo#N を入れる。"""
+    for s in d["sections"]:
+        if s.get("type") == "table":
+            cols = [c["key"] for c in s["columns"] if c.get("type") == "ref"]
+            if cols:
+                s["rows"][0][cols[0]] = [LONG_REF]
+                return
+    raise AssertionError("ref の列が無い")
+
+
+PER_SUPERVISOR_TABS = [{"key": "s0", "label": "統括（名前なし）"}, {"key": "sbeta", "label": "統括 beta"}]
+
+
+def per_supervisor_tabs(d):
+    """判断ボードの見本を、merge.py が統括2人を合わせたときの形（統括ごとに1つのタブ・段なし）にする。
+    1つ目のタブに判定カードの節と選べない表、2つ目のタブに判定カードの節と選ぶ表と選べない表を、元の並びで入れる。"""
+    s = d["sections"]
+    d["tabs"] = copy.deepcopy(PER_SUPERVISOR_TABS)
+    d["sections"] = [dict(s[0], tab="s0"), dict(s[3], tab="s0"), dict(s[1], tab="sbeta"), dict(s[2], tab="sbeta"), dict(s[4], tab="sbeta")]
+
+
+class BoardOrderPerTab(unittest.TestCase):
+    """判断ボードの並びの検査（E-K3）は、タブのあるページではタブごとに見る（#724）。"""
+
+    def codes(self, mutate):
+        d = copy.deepcopy(example("board"))
+        mutate(d)
+        return [e[0] for e in build.validate(d, has_body=False, body=None)]
+
+    def test_each_tab_has_cards_then_tables(self):
+        self.assertEqual(self.codes(per_supervisor_tabs), [])
+
+    def test_same_order_without_tabs_stops(self):
+        def f(d):
+            per_supervisor_tabs(d)
+            del d["tabs"]
+            for s in d["sections"]:
+                del s["tab"]
+        self.assertIn("E-K3", self.codes(f))
+
+    def test_table_before_cards_in_a_tab_stops(self):
+        def f(d):
+            per_supervisor_tabs(d)
+            d["sections"][0], d["sections"][1] = d["sections"][1], d["sections"][0]
+        self.assertIn("E-K3", self.codes(f))
+
+
+class StickyBarCss(unittest.TestCase):
+    """上に貼り付く帯と飛んだ先の余白の決まりを、page.css の文字で見る（#724）。ブラウザが無くても走る。
+    固定の余白を足し戻しても、新しい形ではブラウザのテストが落ちない（詳細度で負けるか帯が無い）ので、ここで止める。"""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(build.CSS, encoding="utf-8") as fh:
+            cls.css = fh.read()
+
+    def block(self, selector):
+        m = re.search(r"^%s \{(.*?)\}" % re.escape(selector), self.css, re.S | re.M)
+        self.assertIsNotNone(m, selector)
+        return m.group(1)
+
+    def test_bar_sticks_only_while_tabs_js_runs(self):
+        self.assertNotIn("sticky", self.block(".hp-bar"))
+        self.assertIn("position: sticky;", self.block(".hp-bar:has(.hp-tabbar[data-on])"))
+        self.assertEqual(re.findall(r"position: sticky", self.css), ["position: sticky"])
+
+    def test_no_fixed_or_estimated_margin(self):
+        # 余白は、上端の安全域＋16px と、貼り付いているときに足す測った帯の高さだけで作る
+        values = re.findall(r"scroll-margin-top:\s*([^;]+);", self.css)
+        self.assertEqual(sorted(set(values)), ["calc(env(safe-area-inset-top, 0px) + 16px)",
+                                               "calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px)"])
+        for fixed in ("104px", "148px", "160px"):
+            self.assertNotIn(fixed, self.css)
+
+    def test_margin_layers(self):
+        base = "calc(env(safe-area-inset-top, 0px) + 16px)"
+        self.assertIn("scroll-margin-top: %s;" % base, self.block(".hp-card:target, .hp-table tr:target"))
+        # タブのあるページの基本の余白（JS が動かない表示の本文の id にも当たる）と、帯が貼り付いているときの余白
+        for sel, want in ((r"\.hp:has\(\.hp-tabbar\)", base),
+                          (r"\.hp:has\(\.hp-tabbar\[data-on\]\)", "calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px)")):
+            rule = re.search(r"^%s \.hp-main \[id\],\n[^{]*\{ scroll-margin-top: ([^;]+); \}" % sel, self.css, re.M)
+            self.assertIsNotNone(rule, "%s .hp-main [id] の余白の規則が無い" % sel)
+            self.assertEqual(rule.group(1), want)
+
+    def test_bar_holds_only_the_tabs(self):
+        # 全部推奨どおりの案内と保存の状態は、貼り付く箱の前の貼り付かない箱に置く
+        f = render_page("board", board_tabs)
+        self.assertRegex(f, r'</header>\n<div class="hp-guide"><p class="hp-allrec">[^<]*</p>'
+                            r'<p class="hp-store" id="hp-store" aria-live="polite">[^<]*</p></div>\n<div class="hp-bar"><nav class="hp-tabbar"')
+        bar = re.search(r'<div class="hp-bar">(.*?)</div>\n<main', f, re.S).group(1)
+        self.assertNotIn("hp-allrec", bar)
+        self.assertNotIn("hp-store", bar)
+        # タブの無い答えるページには、貼り付く箱を置かない
+        f = render_page("decide")
+        self.assertIn('<div class="hp-guide">', f)
+        self.assertNotIn('class="hp-bar"', f)
+
+
+_CHROME_GLOBS = ("~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
+                 "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell")
+_CHROME_APPS = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",)
+_CHROME_NAMES = ("chrome-headless-shell", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+
+
+def find_chrome():
+    given = os.environ.get("HP_CHROME")
+    if given:
+        return given if os.path.isfile(given) and os.access(given, os.X_OK) else None
+    cands = []
+    for g in _CHROME_GLOBS:
+        cands += sorted(glob.glob(os.path.expanduser(g)), reverse=True)
+    cands += list(_CHROME_APPS)
+    cands += [w for w in (shutil.which(n) for n in _CHROME_NAMES) if w]
+    for c in cands:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+# ページに足す測る script。飛ぶ先ごとに、先頭へ戻してから、ページの中のリンクを1つ足して押し（tabs.js は押したリンクを
+# 取り込みの段階で受ける）、飛んだ先の矩形・覆っている帯の下端・その位置の一番上の要素を測る。最後に、ページを最後まで
+# 送って、案内が流れて帯だけが残るかを測る。
+MEASURE_JS = r"""
+<script>
+(function () {
+  var SPEC = __SPEC__;
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function box(el) { var r = el.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, width: r.width, height: r.height}; }
+  function cover() {
+    var b = document.querySelector(".hp-bar");
+    if (!b || getComputedStyle(b).position !== "sticky") { return 0; }
+    return Math.max(0, b.getBoundingClientRect().bottom);
+  }
+  function probe(el) {
+    var r = el.getBoundingClientRect();
+    var x = r.left + Math.min(24, r.width / 2), y = r.top + Math.min(10, r.height / 2);
+    var hit = (y >= 0 && y < innerHeight) ? document.elementFromPoint(x, y) : null;
+    return {rect: box(el), cover: cover(), vh: innerHeight, hit: !!hit && (hit === el || el.contains(hit)),
+            hit_what: hit ? String(hit.className || hit.tagName) : null, sy: scrollY};
+  }
+  async function jump(id) {
+    var el = document.getElementById(id);
+    if (!el) { return {id: id, found: false}; }
+    scrollTo(0, 0); await sleep(200);
+    var a = document.createElement("a");
+    a.href = "#" + id; a.textContent = "."; a.style.cssText = "position:fixed;left:0;bottom:0;";
+    document.body.appendChild(a); a.click(); a.remove();
+    await sleep(1200);
+    var o = probe(el); o.id = id; o.found = true; return o;
+  }
+  function layout() {
+    var o = {vw: innerWidth, vh: innerHeight, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    var b = document.querySelector(".hp-bar");
+    o.bar = b ? {h: b.offsetHeight, pos: getComputedStyle(b).position} : null;
+    o.meta = [].map.call(document.querySelectorAll(".hp-meta"), function (m) {
+      var cs = getComputedStyle(m), lefts = {};
+      var rows = [].map.call(m.querySelectorAll(":scope > .hp-meta-row"), function (r) {
+        var dt = r.querySelector("dt"), dd = r.querySelector("dd"), rs = getComputedStyle(r);
+        lefts[Math.round(r.getBoundingClientRect().left)] = 1;
+        var c = dd.cloneNode(true);
+        c.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;width:auto;max-width:none;flex:none";
+        r.appendChild(c); var nat = c.getBoundingClientRect().width; c.remove();
+        // 行の数は文字の範囲の高さで数える（2列のとき、隣の行に合わせて値の箱だけが高くなることがある）
+        var rg = document.createRange(); rg.selectNodeContents(dd);
+        return {k: dt.textContent, dt: box(dt), dd: box(dd), dd_text_h: rg.getBoundingClientRect().height, dd_nat: nat, lh: parseFloat(getComputedStyle(dd).lineHeight),
+                inner: r.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight), gap: parseFloat(rs.columnGap) || 0};
+      });
+      return {width: m.clientWidth, em: parseFloat(cs.fontSize), gap: parseFloat(cs.columnGap) || 0, cols: Object.keys(lefts).length, rows: rows};
+    });
+    o.tabrows = [].map.call(document.querySelectorAll(".hp-tabrow"), function (r) {
+      var n = r.querySelector(":scope > .hp-tabrow-name"), t = r.querySelector(":scope > .hp-tabrow-tabs");
+      var ns = n ? getComputedStyle(n) : null;
+      return {w: r.getBoundingClientRect().width, tabs_w: t ? t.getBoundingClientRect().width : null,
+              name: n ? {w: n.getBoundingClientRect().width, h: n.getBoundingClientRect().height, lh: parseFloat(ns.lineHeight) || parseFloat(ns.fontSize) * 1.2,
+                         title: n.getAttribute("title"), text: n.textContent} : null};
+    });
+    return o;
+  }
+  async function scrolled() {
+    var max = document.documentElement.scrollHeight - innerHeight;
+    var g = document.querySelector(".hp-allrec"), b = document.querySelector(".hp-bar");
+    scrollTo(0, 0); await sleep(200);
+    // 先頭での位置（ページの中の位置）。ページが短いと、帯が貼り付くところまで送れない
+    var guide_doc_bottom = g ? g.getBoundingClientRect().bottom : null, bar_doc_top = b ? b.getBoundingClientRect().top : null;
+    scrollTo(0, max); await sleep(400);
+    var stuck = [].filter.call(document.querySelectorAll("body *"), function (e) {
+      var p = getComputedStyle(e).position; return p === "sticky" || p === "fixed";
+    }).map(function (e) { return String(e.className || e.tagName); });
+    return {max: max, sy: scrollY, guide_doc_bottom: guide_doc_bottom, bar_doc_top: bar_doc_top,
+            guide_bottom: g ? g.getBoundingClientRect().bottom : null,
+            bar_top: b ? b.getBoundingClientRect().top : null, stuck: stuck};
+  }
+  async function run() {
+    await sleep(500);
+    var out = {layout: layout(), jumps: []};
+    if (SPEC.hash) {
+      var el = document.getElementById(SPEC.hash);
+      out.hash = el ? probe(el) : {found: false};
+      if (el) { out.hash.found = true; }
+    }
+    for (var i = 0; i < SPEC.targets.length; i++) { out.jumps.push(await jump(SPEC.targets[i])); }
+    if (SPEC.scroll) { out.scrolled = await scrolled(); }
+    var pre = document.createElement("pre");
+    pre.id = "hp-measure-out"; pre.textContent = JSON.stringify(out);
+    document.documentElement.appendChild(pre);
+  }
+  if (document.readyState === "complete") { run(); } else { window.addEventListener("load", run); }
+})();
+</script>
+"""
+
+_FONT_LINK_RE = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">\n?')
+_RUN_SCRIPT_RE = re.compile(r"<script>(?:(?!</script>).)*</script>", re.S)
+
+
+def jump_targets(page):
+    """飛ぶ先: 最初と最後のカード、本文の中の最初と最後の表の行（id のあるもの）。"""
+    cards = re.findall(r'<article class="hp-card[^"]*" id="([^"]+)"', page)
+    rows = re.findall(r'<tr id="([^"]+)"', page)
+    out = []
+    for group in (cards, rows):
+        for t in group[:1] + group[-1:]:
+            if t not in out:
+                out.append(t)
+    return out
+
+
+class BrowserLayout(unittest.TestCase):
+    """貼り付く帯と狭い画面の崩れを、headless の Chrome で開いて測る（#724）。幅は PR #709 と同じ 1280・600・560・400px に、
+    表の行を縦に積むかの境目の 561px を足す。高さは 800px。飛んだ先は、上端が貼り付く帯の下端（帯が貼り付いていなければ 0）
+    以上で画面の下端より上にあり、その位置の一番上の要素が飛んだ先かその中であることを見る（帯に覆われていない）。"""
+
+    WIDTHS = (1280, 600, 561, 560, 400)
+    ANSWER_PAGES = ("decide", "approve", "board", "board-tabs", "pick", "bundle")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.chrome = find_chrome()
+        if not cls.chrome:
+            if os.environ.get("HP_REQUIRE_BROWSER"):
+                raise AssertionError("HP_REQUIRE_BROWSER が立っているのに、headless の Chrome が見つからない（HP_CHROME で場所を渡せる）")
+            raise unittest.SkipTest("headless の Chrome が無い環境では、帯と飛んだ先をブラウザで確かめない")
+        cls.tmp = tempfile.mkdtemp()
+        pages = {
+            "decide": ("decide", None, None), "approve": ("approve", None, None), "board": ("board", None, None),
+            "board-tabs": ("board", board_tabs, None), "pick": ("pick", None, None), "bundle": ("bundle", None, None),
+            "review": ("review", None, None), "map-tabs": ("map-tabs", None, example_body("map-tabs-body.html")),
+            "rows3": ("board", rows_n(3), None), "rows6": ("board", rows_n(6), None), "longrow": ("board", long_row, None),
+            "longref": ("approve", long_ref, None), "per-supervisor": ("board", per_supervisor_tabs, None),
+        }
+        # 描けない見本（検証で止まる）は測らず、その見本を使う検査だけを「描けない」で落とす（遮蔽の再現と分ける）
+        cls.pages, cls.render_errors = {}, {}
+        for k, (n, m, b) in pages.items():
+            try:
+                cls.pages[k] = render_page(n, m, body=b)
+            except AssertionError as e:
+                cls.render_errors[k] = str(e)[:300]
+        runs = []
+        for w in cls.WIDTHS:
+            for k in cls.ANSWER_PAGES + ("review",):
+                runs.append((k, w, False, None))
+            for k in ("board-tabs", "map-tabs"):
+                runs.append((k, w, True, None))
+        for w in (1280, 400):
+            runs += [("decide", w, False, cls.hash_target("decide")), ("board-tabs", w, False, cls.hash_target("board-tabs")),
+                     ("longrow", w, False, None), ("longref", w, False, None), ("per-supervisor", w, False, None)]
+        runs += [("longref", 560, False, None), ("rows3", 400, False, None), ("rows6", 400, False, None)]
+        runs = [r for r in runs if r[0] in cls.pages]
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            cls.results = dict(zip(runs, ex.map(lambda r: cls.measure(*r), runs)))
+
+    @classmethod
+    def hash_target(cls, key):
+        return jump_targets(cls.pages[key])[-1] if key in cls.pages else None
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def measure(cls, key, width, nojs, hash_target):
+        html_text = build.standalone(cls.pages[key])
+        html_text = _FONT_LINK_RE.sub("", html_text)  # 外へ読みに行かない（測る値は代わりの字の幅になる）
+        if nojs:
+            html_text = _RUN_SCRIPT_RE.sub("", html_text)
+        targets = ["stop-rules"] if key == "map-tabs" else jump_targets(cls.pages[key])
+        spec = {"targets": [] if hash_target else targets, "hash": hash_target, "scroll": not nojs and not hash_target}
+        html_text = html_text.replace("</body>", MEASURE_JS.replace("__SPEC__", json.dumps(spec)) + "</body>", 1)
+        d = tempfile.mkdtemp(dir=cls.tmp)
+        p = os.path.join(d, "page.html")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(html_text)
+        url = "file://" + p + ("#" + hash_target if hash_target else "")
+        args = [cls.chrome, "--headless", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--user-data-dir=" + os.path.join(d, "prof"),
+                "--host-resolver-rules=MAP * ~NOTFOUND", "--window-size=%d,800" % width, "--virtual-time-budget=30000",
+                "--run-all-compositor-stages-before-draw", "--dump-dom", url]
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, encoding="utf-8", timeout=120)
+        m = re.search(r'<pre id="hp-measure-out">(.*?)</pre>', r.stdout, re.S)
+        if not m:
+            return {"error": "測れなかった: %s" % r.stderr[-400:]}
+        return json.loads(html.unescape(m.group(1)))
+
+    def result(self, key, width, nojs=False, hash_target=None):
+        if key in self.render_errors:
+            self.fail("見本 %s を描けない（遮蔽の再現ではない）: %s" % (key, self.render_errors[key]))
+        out = self.results[(key, width, nojs, hash_target)]
+        self.assertNotIn("error", out, out.get("error"))
+        return out
+
+    def assert_clear(self, j, where):
+        # 対象が見つからずに落ちたときは、遮蔽の再現と区別できるよう、その旨だけを言う
+        self.assertTrue(j.get("found"), "%s: 飛ぶ先 %s がページに無い（遮蔽の再現ではない）" % (where, j.get("id")))
+        r = j["rect"]
+        self.assertGreater(r["height"], 0, "%s: %s の矩形が 0" % (where, j["id"]))
+        self.assertGreaterEqual(r["top"], j["cover"] - 1, "%s: %s の上端 %.0f が帯の下端 %.0f より上（帯に隠れる）" % (where, j["id"], r["top"], j["cover"]))
+        self.assertLess(r["top"], j["vh"], "%s: %s が画面より下にある（送られていない）" % (where, j["id"]))
+        self.assertTrue(j["hit"], "%s: %s の上の位置に別の要素（%s）がある" % (where, j["id"], j["hit_what"]))
+
+    def test_jumps_clear_the_bar(self):
+        # 2: 答える部品のあるページで、カードと表の行へページの中のリンクで飛ぶ
+        for k in self.ANSWER_PAGES:
+            for w in self.WIDTHS:
+                with self.subTest(page=k, width=w):
+                    out = self.result(k, w)
+                    self.assertTrue(out["jumps"])
+                    for j in out["jumps"]:
+                        self.assert_clear(j, "%s・幅 %d" % (k, w))
+        # 段の多い帯（帯が高い）と、統括2人の判断ボード
+        for k, w in (("rows3", 400), ("rows6", 400), ("per-supervisor", 1280), ("per-supervisor", 400)):
+            with self.subTest(page=k, width=w):
+                out = self.result(k, w)
+                self.assertTrue(out["jumps"])
+                for j in out["jumps"]:
+                    self.assert_clear(j, "%s・幅 %d" % (k, w))
+
+    def test_jumps_clear_the_bar_without_js(self):
+        # 3: ページ自身の JS を外す。board-tabs は表の行とカード、map-tabs は本文の id（#stop-rules）
+        for k in ("board-tabs", "map-tabs"):
+            for w in self.WIDTHS:
+                with self.subTest(page=k, width=w):
+                    out = self.result(k, w, nojs=True)
+                    self.assertTrue(out["jumps"])
+                    for j in out["jumps"]:
+                        self.assert_clear(j, "%s・JS なし・幅 %d" % (k, w))
+                    bar = out["layout"]["bar"]
+                    if bar:
+                        self.assertNotEqual(bar["pos"], "sticky", "JS が動かないのに帯が貼り付いている")
+
+    def test_open_with_hash(self):
+        for k in ("decide", "board-tabs"):
+            target = self.hash_target(k)
+            for w in (1280, 400):
+                with self.subTest(page=k, width=w):
+                    j = self.result(k, w, hash_target=target)["hash"]
+                    j["id"] = target
+                    self.assert_clear(j, "%s・# で開く・幅 %d" % (k, w))
+
+    def test_header_values_stay_on_one_line(self):
+        # 1: ヘッダーの表（board）・束の送り元（bundle）・レビューの依頼（review）
+        for k in ("board", "bundle", "review"):
+            for w in self.WIDTHS:
+                with self.subTest(page=k, width=w):
+                    metas = self.result(k, w)["layout"]["meta"]
+                    self.assertTrue(metas)
+                    for m in metas:
+                        want = 2 if m["width"] >= 2 * 24 * m["em"] + m["gap"] - 1 else 1
+                        self.assertEqual(m["cols"], min(want, len(m["rows"])), "列の数（表の幅 %d）" % m["width"])
+                        for r in m["rows"]:
+                            if r["dd_nat"] <= r["inner"]:
+                                self.assertEqual(round(r["dd_text_h"] / r["lh"]), 1, "%s の値が1行に収まらない" % r["k"])
+                            if r["dt"]["width"] + r["gap"] + r["dd_nat"] <= r["inner"]:
+                                self.assertAlmostEqual(r["dd"]["top"], r["dt"]["top"], delta=1, msg="%s の値が項目名の横に無い" % r["k"])
+
+    def test_bar_ratio(self):
+        # 4: 幅 400px・高さ 800px で、帯が画面の 40% 以下
+        for k in ("board-tabs", "rows3", "rows6", "per-supervisor"):
+            with self.subTest(page=k):
+                lay = self.result(k, 400)["layout"]
+                self.assertEqual(lay["bar"]["pos"], "sticky")
+                self.assertLessEqual(lay["bar"]["h"] / lay["vh"], 0.40, "帯 %dpx" % lay["bar"]["h"])
+        self.assertEqual(len(self.result("rows6", 400)["layout"]["tabrows"]), 6)
+
+    def test_long_row_name(self):
+        # 5: 長い段の名前でも、タブの並びの幅が残り、ページが横にはみ出さない
+        for w in (1280, 400):
+            with self.subTest(width=w):
+                lay = self.result("longrow", w)["layout"]
+                self.assertEqual(lay["overflow"], 0)
+                row = lay["tabrows"][0]
+                self.assertEqual(row["name"]["title"], LONG_ROW_NAME)
+                self.assertLessEqual(row["name"]["w"], row["w"] * 0.40 + 1)
+                self.assertEqual(round(row["name"]["h"] / row["name"]["lh"]), 1)
+                self.assertGreater(row["tabs_w"], 0)
+
+    def test_long_ref_does_not_overflow(self):
+        for w in (560, 400):
+            with self.subTest(width=w):
+                self.assertEqual(self.result("longref", w)["layout"]["overflow"], 0)
+
+    def test_guide_scrolls_away_and_tabs_stay(self):
+        # 6と7: 最後まで送ると、全部推奨どおりの案内は流れて見えなくなり、タブの帯だけが上端に残る。
+        # タブの無い答えるページには、貼り付く要素が無い
+        # ページが短くて、帯が貼り付くところ（帯が無ければ案内の下端）まで送れない幅は、送れる幅で見る（ページごとに1つは要る）
+        for k in ("board-tabs", "per-supervisor", "decide"):
+            reached = []
+            for w in (1280, 400):
+                with self.subTest(page=k, width=w):
+                    s = self.result(k, w)["scrolled"]
+                    if k == "decide":
+                        self.assertEqual(s["stuck"], [])
+                    else:
+                        self.assertEqual(s["stuck"], ["hp-bar"])
+                    if s["max"] < (s["guide_doc_bottom"] if k == "decide" else s["bar_doc_top"]):
+                        continue
+                    reached.append(w)
+                    self.assertLessEqual(s["guide_bottom"], 0, "案内が画面に残っている")
+                    if k != "decide":
+                        self.assertAlmostEqual(s["bar_top"], 0, delta=1)
+            self.assertTrue(reached, "%s はどの幅でも帯が貼り付くところまで送れない" % k)
+        lay = self.result("per-supervisor", 400)["layout"]
+        self.assertEqual(len(lay["tabrows"]), 1)
 
 
 if __name__ == "__main__":
