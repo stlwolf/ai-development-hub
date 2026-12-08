@@ -274,3 +274,15 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
   - take が文書を確かめてからロックを取るまでに文書が消える形（Codex の should・4回続けて出た）。Claude は理由が成り立つと答えた。
   - retire の workspace の照合と、lib の `_oe_lease_realdir` が、まだ `cd` で比べていること（Claude の nit）。`oe register root` が相対の workspace をそのまま lease に残すこと（両レーン）。どちらも #710 の外で、報告に書く。
 - 全体の試験（GATE I1）を `645e784` の写しで回したとき、`test_envelope.sh` が両方の bash で落ちた。この試験は `/tmp` の決まったパスに書くので、2つの bash を同時に回すと衝突する。1つずつ回すと両方とも通った。最後の全体の試験は1つずつ回す。
+
+## GATE I1 を最後に（実装SO の修正のあと・2026-12-09）
+
+- 4回目の修正の commit `b0c3685` を `git archive` でリポジトリの外に展開し、engine の試験 61本を bash 5 で回し終えてから bash 3.2 で回した（15分）。2つの bash を同時に回すと `test_envelope.sh` が衝突するので、1つずつにした。`b0c3685` のあとの2つの commit は文書だけを変えている。
+- I1-4 の commit `5952874` の回と比べて、終了コードか最後の PASS の行が違ったのは、件数が増えた6本だけで、両方の lane で同じだった: `test_handoff_prepare.sh`（144→202）・`test_handoff_take_declaration.sh`（18→19）・`test_lease_handoff.sh`（157→173）・`test_lease.sh`（250→268）・`test_multi_supervisor.sh`（88→95）・`test_supervisor_dir.sh`（50→58）。0 でない終了コードは、GATE I1-0 の結果の節に書いた、隔離のやり方から来る落ち方と、bash 3.2 の既存の1件だけだった。PATH の `tmux` の偽物が記録した呼び出しは、`5952874` の回と1バイトも違わなかった。
+- 本物の状態: 2回目の GATE I1 のあとに写したハッシュと比べると、lease の記録・リポジトリの席の宣言・既定の引き継ぎ文書は変わっていなかった。変わっていたのは、名前のある2人目の統括の置き場の中のファイルで、その統括の引き継ぎ文書と席の宣言が新しく置かれ、作業のメモ4つが書き換えられていた。変わった時刻は 21:45Z〜21:49Z（UTC）で、この回を始める前である。引き継ぎ文書には人が書く節が埋まっていて、試験が使う一時ディレクトリのパスや偽物の server の番号は入っていなかった。その統括が修正の前の engine で prepare を打ったと判断した。
+- この統括の交代は、修正の前の engine で prepare したので、lease に退任の申告が無い。この PR をマージして配ったあとに後継が take を打つと止まり、前任が prepare を打ち直せば進む（DJ-8 で owner が決めたとおり）。統括への報告に書く。
+
+## I3: PR を ready にした（2026-12-09）
+
+- PR の本文を、変わること（期限の既定・prepare の3回の照合・workspace の `-ef` の照合・案内の1行）・確かめたこと・手当てしていない経路・実装SO の4回の表に合わせて書き直し、`gh pr ready 743` で ready にした。同じときに plan と decision を stable にし、episode を in-development にした（episode は closure で stable にする）。
+- Copilot のレビューを1回依頼した（`gh pr edit 743 --add-reviewer @copilot`・PR の timeline に `review_requested` が 22:12:04Z に入った）。
