@@ -2967,6 +2967,7 @@ const docHandlers = {};
 const winHandlers = {};
 global.window = global;
 global.document = { getElementById: function (id) { return byId[id] || null; }, activeElement: null,
+  documentElement: { style: { props: {}, setProperty(k, v) { this.props[k] = v; } } },
   addEventListener: function (t, f, capture) { (docHandlers[t] = docHandlers[t] || []).push([f, !!capture]); } };
 global.location = { hash: input.hash || "" };
 global.failReplace = false;
@@ -3045,7 +3046,8 @@ class TabsScript(unittest.TestCase):
                    other: byId["hp-tab-done"].getAttribute("tabindex"), described: byId["hp-tab-values"].getAttribute("aria-describedby"),
                    rowName: byId["hp-tabrow-0"].getAttribute("aria-hidden"), rowRole: a.parentNode.parentNode.getAttribute("role"),
                    panel: [p.getAttribute("role"), p.getAttribute("aria-labelledby"), p.getAttribute("tabindex")],
-                   barH: box.parentNode.style.props["--hp-bar-h"], replaced: log.replace };
+                   barH: box.parentNode.style.props["--hp-bar-h"], rootBarH: document.documentElement.style.props["--hp-bar-h"],
+                   replaced: log.replace };
         """)
         self.assertEqual(out["s"], {"selected": ["now"], "visible": ["now"], "hash": ""})
         self.assertEqual((out["on"], out["role"], out["label"]), ("", "tablist", build.load_glossary(build.DEFAULT_GLOSSARY)["text.tabs"]))
@@ -3053,6 +3055,8 @@ class TabsScript(unittest.TestCase):
         self.assertEqual((out["other"], out["described"], out["rowName"], out["rowRole"]), ("-1", "hp-tabrow-1", "true", "none"))
         self.assertEqual(out["panel"], ["tabpanel", "hp-tab-now", "0"])
         self.assertEqual(out["barH"], "150px")
+        # ページのいちばん外の要素にも書く（page.css がページ全体の送りの上の余白にする・#724）
+        self.assertEqual(out.get("rootBarH"), "150px")
         self.assertEqual(out["replaced"], [])
 
     def test_status_tab_first_then_body_and_data(self):
@@ -3419,10 +3423,11 @@ class StickyBarCss(unittest.TestCase):
         self.assertEqual(re.findall(r"position: sticky", self.css), ["position: sticky"])
 
     def test_no_fixed_or_estimated_margin(self):
-        # 余白は、上端の安全域＋16px と、貼り付いているときに足す測った帯の高さだけで作る
+        # 余白は、上端の安全域＋16px と、貼り付いているときのページ全体の余白（測った帯の高さ）と 16px だけで作る
         values = re.findall(r"scroll-margin-top:\s*([^;]+);", self.css)
-        self.assertEqual(sorted(set(values)), ["calc(env(safe-area-inset-top, 0px) + 16px)",
-                                               "calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px)"])
+        self.assertEqual(sorted(set(values)), ["16px", "calc(env(safe-area-inset-top, 0px) + 16px)"])
+        self.assertEqual(re.findall(r"scroll-padding-top:\s*([^;]+);", self.css),
+                         ["calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px))"])
         for fixed in ("104px", "148px", "160px"):
             self.assertNotIn(fixed, self.css)
 
@@ -3431,10 +3436,15 @@ class StickyBarCss(unittest.TestCase):
         self.assertIn("scroll-margin-top: %s;" % base, self.block(".hp-card:target, .hp-table tr:target"))
         # タブのあるページの基本の余白（JS が動かない表示の本文の id にも当たる）と、帯が貼り付いているときの余白
         for sel, want in ((r"\.hp:has\(\.hp-tabbar\)", base),
-                          (r"\.hp:has\(\.hp-tabbar\[data-on\]\)", "calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px)")):
+                          (r"\.hp:has\(\.hp-tabbar\[data-on\]\)", "16px")):
             rule = re.search(r"^%s \.hp-main \[id\],\n[^{]*\{ scroll-margin-top: ([^;]+); \}" % sel, self.css, re.M)
             self.assertIsNotNone(rule, "%s .hp-main [id] の余白の規則が無い" % sel)
             self.assertEqual(rule.group(1), want)
+        # 帯が貼り付いているときは、ページ全体の送り（:root）の上の余白を測った帯の高さにする。横送りの箱の中の表の行は、
+        # 行の余白が箱の上端で切られるので、帯の高さを行の余白に足すと表の最初の行が帯に隠れる（#724）
+        rule = re.search(r"^:root:has\(\.hp-tabbar\[data-on\]\) \{ scroll-padding-top: ([^;]+); \}", self.css, re.M)
+        self.assertIsNotNone(rule, ":root の上の余白の規則が無い")
+        self.assertEqual(rule.group(1), "calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px))")
 
     def test_bar_holds_only_the_tabs(self):
         # 全部推奨どおりの案内と保存の状態は、貼り付く箱の前の貼り付かない箱に置く
@@ -3495,6 +3505,13 @@ MEASURE_JS = r"""
   async function jump(id) {
     var el = document.getElementById(id);
     if (!el) { return {id: id, found: false}; }
+    // ページの終わりで送りが止まると、帯に隠れる位置まで送れずに崩れを見逃す（#724 で表の最初の行を見逃した）。
+    // 測るあいだだけページの下に空きを足す
+    if (!document.getElementById("hp-measure-pad")) {
+      var pad = document.createElement("div");
+      pad.id = "hp-measure-pad"; pad.style.height = "200vh";
+      document.body.appendChild(pad);
+    }
     scrollTo(0, 0); await sleep(200);
     var a = document.createElement("a");
     a.href = "#" + id; a.textContent = "."; a.style.cssText = "position:fixed;left:0;bottom:0;";
@@ -3531,6 +3548,8 @@ MEASURE_JS = r"""
     return o;
   }
   async function scrolled() {
+    var pad = document.getElementById("hp-measure-pad");
+    if (pad) { pad.remove(); }
     var max = document.documentElement.scrollHeight - innerHeight;
     var g = document.querySelector(".hp-allrec"), b = document.querySelector(".hp-bar");
     scrollTo(0, 0); await sleep(200);
@@ -3671,6 +3690,9 @@ class BrowserLayout(unittest.TestCase):
         self.assertGreaterEqual(r["top"], j["cover"] - 1, "%s: %s の上端 %.0f が帯の下端 %.0f より上（帯に隠れる）" % (where, j["id"], r["top"], j["cover"]))
         self.assertLess(r["top"], j["vh"], "%s: %s が画面より下にある（送られていない）" % (where, j["id"]))
         self.assertTrue(j["hit"], "%s: %s の上の位置に別の要素（%s）がある" % (where, j["id"], j["hit_what"]))
+        # 飛んだ先の上には、帯の下端（帯が無ければ画面の上端）から 16px のあきを取る。横送りの箱の中の行は、行の余白が
+        # 箱の上端で切られ、あきが 0 になりうる（#724）。丸めの揺れを見込んで 12px 以上を求める
+        self.assertGreaterEqual(r["top"] - j["cover"], 12, "%s: %s の上のあきが %.0fpx（16px のはず）" % (where, j["id"], r["top"] - j["cover"]))
 
     def test_jumps_clear_the_bar(self):
         # 2: 答える部品のあるページで、カードと表の行へページの中のリンクで飛ぶ

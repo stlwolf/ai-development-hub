@@ -48,11 +48,14 @@
   function rect(el) {
     return el && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
   }
-  // 貼り付く箱の高さを測り、ページの中のリンクで飛ぶ先の scroll-margin-top（page.css）に渡す。
+  // 貼り付く箱の高さを測り、page.css に渡す。ページのいちばん外の要素（documentElement）にも書く。page.css はそこで
+  // ページ全体の送りの上の余白（scroll-padding-top）にする。横送りの箱の中の表の行へ飛ぶと、行の余白は箱の上端で
+  // 切られるが、ページ全体の余白は切られない（#724）。
   function measure() {
-    if (root && root.style && typeof root.style.setProperty === "function" && box) {
-      root.style.setProperty("--hp-bar-h", (box.offsetHeight || 0) + "px");
-    }
+    var h = (box && box.offsetHeight || 0) + "px";
+    [root, document.documentElement].forEach(function (el) {
+      if (el && el.style && typeof el.style.setProperty === "function" && box) { el.style.setProperty("--hp-bar-h", h); }
+    });
   }
   // 選んだタブが段の外にはみ出していたら、その段だけを横に送る（ページは動かさない）。
   function reveal(a) {

@@ -505,14 +505,18 @@ code {
 .hp:not(:has(.hp-tabbar[data-on])) .hp-tabpanel + .hp-tabpanel { border-top: 1px solid var(--line); padding-top: 36px; }
 /* ページの中のリンクで飛ぶ先（パネル・カード・表の行・本文の id）の上の余白。2つの層にする（#724）。
    基本の余白（上端の安全域＋16px）は、タブのあるページのすべての飛ぶ先に当てる（JS が動かない表示でも本文の id が余白を持つ）。
-   帯が貼り付いているとき（帯に data-on）だけ、tabs.js が測った箱の高さ（--hp-bar-h）を足す。見込みの値は持たない。
-   カードと表の行は、上の :target の規則（詳細度 0,2,0 と 0,2,1）より詳細度の高い選び方を足す。data-on の規則は基本の規則より詳細度が高い */
+   帯が貼り付いているとき（帯に data-on）だけ、ページ全体の送り（:root）の上の余白を、上端の安全域と tabs.js が測った箱の高さ
+   （--hp-bar-h）にし、飛ぶ先の余白は 16px にする。飛ぶ先の余白に帯の高さを足さないのは、横送りの箱（表を包む箱）の中の行へ
+   飛ぶと、Chrome が行の余白を箱の上端で切り、表の最初の行が帯に隠れるためである。ページ全体の余白は箱で切られない。
+   見込みの値は持たない。カードと表の行は、上の :target の規則（詳細度 0,2,0 と 0,2,1）より詳細度の高い選び方を足す。
+   data-on の規則は基本の規則より詳細度が高い */
 .hp:has(.hp-tabbar) .hp-main [id],
 .hp:has(.hp-tabbar) .hp-main .hp-card[id]:target,
 .hp:has(.hp-tabbar) .hp-main .hp-table tr[id]:target { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 16px); }
 .hp:has(.hp-tabbar[data-on]) .hp-main [id],
 .hp:has(.hp-tabbar[data-on]) .hp-main .hp-card[id]:target,
-.hp:has(.hp-tabbar[data-on]) .hp-main .hp-table tr[id]:target { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px) + 16px); }
+.hp:has(.hp-tabbar[data-on]) .hp-main .hp-table tr[id]:target { scroll-margin-top: 16px; }
+:root:has(.hp-tabbar[data-on]) { scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--hp-bar-h, 0px)); }
 @media (max-width: 560px) {
   .hp-tabrow-name { min-width: 0; padding-right: 8px; font-size: 13.5px; }
   .hp-tab { padding: 6px 10px; }
