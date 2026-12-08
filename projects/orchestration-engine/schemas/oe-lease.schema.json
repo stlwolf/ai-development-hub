@@ -50,6 +50,19 @@
               }
             }
           },
+          "retire_declaration": {
+            "type": "object",
+            "description": "#710: 退任の申告。前任が「この generation で交代のために席を空ける」と prepare の最後の段で書く。書けるのはその generation の binding 本人だけで、take はいまの generation に有効な退任の申告があり、その handoff が渡された引き継ぎ文書と同じときだけ lease を進める。申告の無い generation は項目ごと無い。進めたあとも前の generation に残す",
+            "required": ["declared_at", "expires_at", "pid", "started", "handoff"],
+            "additionalProperties": false,
+            "properties": {
+              "declared_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+              "expires_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "書くときに決めた期限（既定は declared_at の2時間後・OE_LEASE_DECLARATION_TTL_SEC）。読む側で長さを足さない" },
+              "pid": { "type": "integer", "minimum": 1 },
+              "started": { "type": "string", "minLength": 1, "description": "申告を書いたときの binding の開始時刻（binding と同じ形に正規化した値）" },
+              "handoff": { "type": "string", "pattern": "^/", "description": "prepare が引き継ぎ文書を置いた場所を正規化した絶対パス" }
+            }
+          },
           "binding": {
             "oneOf": [
               { "type": "null" },

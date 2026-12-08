@@ -129,3 +129,32 @@ Claude と Cursor のレーンは must 無しの「はい」、Codex のレー�
 - 合意しなかった1件: 2つの統括の prepare の実行が重なったときの競合。走査は prepare の初めに行い申告を書くのは最後なので、そのあいだ（数十秒）は互いの申告が見えない。Codex は must、Claude は should（直すか文言を直す）とした。同じ置き場を2人が使う形に加えて、時間の重なりが2つ要るので、手当てしない経路に置き、直し方（全体のロックの中で「準備中」の申告として置き場を押さえてから文書を置く）を書いた。peer-ai-review の目安の3回に達したので、残った差異として GATE 3 の問いで owner に示す。
 
 ここで設計SO を止めた理由: 3回目の must のうち3件は Codex の案をそのまま入れる直しで、新しい設計判断を足していない。残る1件は、直すかどうかを owner が決める形にした。4回目を回すと、同じ1件の評価が繰り返されると見た（推測）。
+
+## GATE 3: owner の答え（2026-12-09）
+
+owner は判断ボードの7件にすべて推奨どおりに答えた。確かめ方は、前任が lease に書く退任の申告と、渡された文書で確かめる形（DJ-1 の案2）。前任の lease が無いときに take が lease を作る経路は外す（DJ-5）。退任の申告は書いてから2時間で無効にする（DJ-7）。修正の前に prepare した交代は例外なしで止める（DJ-8）。2つの統括の prepare が重なったときの競合は、この PR では手当てしない。残りの設計判断と手当てしない経路は plan の中身のまま、この plan で実装に進む。
+
+## 実装の引き継ぎ（2026-12-09）
+
+plan を書いた子は文脈の使用量が上限に近かったので閉じ、実装は別の子が同じ worktree とブランチで引き継いだ。plan は承認時の commit `001f444` のまま読み、GATE I1-0 から順に進める。
+
+## GATE I1-0: 試験を回す前の隔離（2026-12-09）
+
+- 包み: 本体のチェックアウトの `tmp/710-take-retire-declaration/run-isolated.sh`。試験ごとに `env -i` で環境を空にし、HOME・TMPDIR・PATH・LANG の4つだけを渡す。HOME と TMPDIR は試験ごとに新しい一時ディレクトリで、TMPDIR は `cd -P` で解いた実のパスである。PATH の先頭のディレクトリに、lane の bash（5 か `/bin/bash`）・`launchctl` の偽物（`tests/fixtures/fake-launchctl.sh`）・`tmux` の偽物（呼ばれた引数を記録して終了コード1）を置く。各試験の最初に `bash --version` の1行目を記録する。
+- `launchctl` の2つの呼び口: job を置く側（`OE_LAUNCHCTL`）は、`test_handoff_take.sh`・`test_lease_handoff.sh`・`test_multi_supervisor.sh` が偽物を渡している。`test_handoff_prepare.sh`・`test_handoff_retire.sh`・`test_handoff_start.sh` は渡していないが、包みの HOME は一時ディレクトリなので、本物の形のガード（`oe_lj_guard_real` の「HOME が実際のホームディレクトリと違う」）で job を置かずに止まる。PATH から直に呼ぶ `launchctl list`（`lib/handoff-state.sh:292`・読むだけ）は、どの試験も偽物を置いていなかったので、包みの PATH で偽物に向けた。試験のファイルそのものは直していない。
+- tmux と ps: prepare・take・retire を呼ぶ試験は、`fake-proc.sh`（`OE_TPI_*`）か PATH の stub で tmux を偽物に向けている。`env -i` で `TMUX` が消えると、stub の無い `tmux` の呼び出しは本物の既定の server に届くので、包みの PATH に偽物を置いた。ps は読むだけなので本物のままにした。
+- 本物の状態の写し: `tmp/710-take-retire-declaration/real-before.sha256`（`~/.claude/state/oe-lease/` の86ファイル・`.oe/supervisors/` の中のファイル・席の宣言・引き継ぎ文書のハッシュ）。作ったのは `snapshot-real.sh` で、読むだけである。
+
+### GATE I1-0: 変更の前の回を回し直した（2026-12-09）
+
+- 最初の「変更の前」の回は、worktree の engine をそのまま対象にして裏で回した。回しているあいだに I1-1 で `lib/lease.sh` を書き換えたので、途中から先の試験は変更のあとのコードで回っていた。46本目で止め、結果は `tmp/710-take-retire-declaration/runs/before-contaminated/` に分けて残した（比べる相手にしない）。
+- 回し直しは、`git archive b98c13a` をリポジトリの外の一時ディレクトリに展開した写しで行う。変更のあとの回も、同じく commit の写しを展開して回す（#671 の GATE I1 と同じやり方。git の外に置くので、`git rev-parse` に頼る試験は前後で同じ落ち方になる）。写しで回せば、回しているあいだに worktree を書き換えても結果は混ざらない。
+
+昇格の印: 試験を裏で回すときは、対象を worktree でなく commit の写しにする。worktree を対象にすると、回しているあいだの自分の編集が途中から混ざり、前後の比較の「前」が壊れる
+
+## I1-1: lib に退任の申告を足した（2026-12-09）
+
+- `oe_lease_declaration_state` は、有効かを1語（`not-open`・`not-active`・`none`・`malformed`・`rebound`・`future`・`expired`・`handoff-mismatch`・`valid`）で出す。take が止まる理由の文を、この語から決められるようにするためである。期限の境目は「今が `expires_at` 以降なら無効」にした（`expires_at` ちょうどは無効）。
+- 期限の設定 `OE_LEASE_DECLARATION_TTL_SEC` は、空なら既定（7200秒）として読む。engine のほかの設定（`OE_LEASE_LOCK_RETRY` など）が空を既定として読むのに合わせた。正の整数でない値（`abc`・`0`・`-5`）は rc 2 で断る。
+- `test_lease.sh` の (6) は、委譲の lease `L1` を planned で進めていた。退任の申告は統括の lease にしか書けないので、`L1` は planned では 12 で止まる。あとの節が `L1` の generation 2 と 3 を前提にしているので、`L1` は前の binding を死なせて recover で進める形に変え、planned の場合は新しい節 (6b) の統括の lease で組んだ。(6b) で作った lease は節の終わりに閉じる。閉じないと、あとの `oe-lease` の verb の節が「自分のプロセスを binding に持つ lease が複数ある」で止まった。
+- この commit の時点では take が `oe_lease_advance` に引き継ぎ文書を渡していないので、`test_lease_handoff.sh` は (A) の take で止まる。take は I1-3 で直す（plan の GATE I2 の注記のとおり、途中の commit は単独では通らない）。`test_lease.sh`（250件）・`test_oe_recover.sh`（137件）・`test_target_resolve.sh`（68件）・`test_handoff_retire.sh`（205件）は包みの中で bash 5 で通った。`test_lease.sh` は bash 3.2 でも通った。

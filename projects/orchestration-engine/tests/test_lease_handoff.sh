@@ -170,7 +170,8 @@ echo "=== (C2) take: 引き継ぐ相手を取り違えない（実装SO の指�
 rm -rf "$OE_LEASE_DIR"; mkdir -p "$OE_LEASE_DIR"; mk_board; before="$(cat "$BOARD")"
 # (1) 前任は別の後継（pid 920）に既に退任させられている。lease を作り直さない
 P="$(lib oe_lease_create supervisor cockpit "$WS" "" 14)"; lib oe_lease_bind "$P" 0 910 "$S910" claude
-lib oe_lease_advance "$P" "$(lib oe_lease_epoch "$P")" planned 920 'Sat Nov  7 10:30:00 2026' claude >/dev/null
+lib oe_lease_declare_retire "$P" 910 "$S910" "$WS/.oe/handoff.md"   # #710: planned は前任の有効な退任の申告を求める
+lib oe_lease_advance "$P" "$(lib oe_lease_epoch "$P")" planned 920 'Sat Nov  7 10:30:00 2026' claude "$WS/.oe/handoff.md" >/dev/null
 set +e; out="$(take)"; rc=$?; set -e
 ck  "(1) 1 で終わる" "1" "$rc"
 ckc "(1) 既に退任していると言う" "$out" "既に退任しています"
