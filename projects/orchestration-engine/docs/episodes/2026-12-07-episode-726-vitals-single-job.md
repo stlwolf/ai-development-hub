@@ -422,6 +422,12 @@ follow-up の候補（起票はしない。統括への報告に書く）:
 - スクリプトは、出力先が無ければ使い方を出して終了コード2で止まるように直した（tmp/ の道具で commit しない）。
 - 同じ誤りが、報告と knowledge item の文にも入っていた。brief に注入された `01KZKBS28N0D8JF7DKYF9MW56C` と `01M00KCCHNMFPHP5HAGX2DZ1MK` に `203f5d9` で足した観測（まだマージしていない）と、収穫した `01M9B4VDJJR45QXEBPFCSC5G6R` の本文を、事実に合わせて直した。`01M00KCCHNMFPHP5HAGX2DZ1MK` の教訓（期待した色が、期待した理由で出たかを見る）は、ゲートの「同じ」を、写しの中身を見ずに読んだこの件にそのまま当たるので、観測を `externally_verified`（統括の照合が、予測した失敗の形を見つけた）に直した。
 
+## I4 のあと: 配るスキル doc-flow-guardrail の1文をこの PR で直した（2026-12-09・Q188）
+
+- 統括が、配るスキル `doc-flow-guardrail` の1文をこの PR に足すかを、承認のあとの変更として owner の再承認の問い（判断ボードの Q188）にした。owner は「PR #729 に1文の修正を足す」と答えた（推奨どおり）。
+- `canonical/skills/doc-flow-guardrail/SKILL.md` の「同じリポジトリに統括がもういるとき（2人目以降）」の段落の、見張りの job は統括ごとに1本で登録は owner の手元、という文を、「見張りの `oe-vitals` は1本の job が開いている統括の lease を全員見るので、統括を足しても job は足さない（#726）」に直した。報告に書いた案の文のままである。
+- plan の「ゲート3 のあとの変更」節に変更 H4 として申告した。配るスキルとほかの配る文書を grep し、統括ごとの job を書いた文は、この段落のほかに無かった（`bin/README.md` の #671 の項目は、#726 で1本になったことを書いてある）。sync はしていない。Copilot への再依頼もしていない。
+
 ## Closure（2026-12-09）
 
 tier: heavy（意図して起動した設計SO と実装SO・途中の方針転回・棄却した選択肢がある）。
@@ -439,7 +445,7 @@ tier: heavy（意図して起動した設計SO と実装SO・途中の方針転�
   - マージのあとの移行 → 統括が行う（plan の DJ-7・decision の9番）。
   - plan の段で挙げた follow-up の候補（`本文: P3: plan を draft PR に載せ、問いを送って止まる（2026-12-07）`）の行き先は次のとおり。拍動が見つからない残りは #735。`oe-confirm` のひな形の古い `launchctl load` は「人が手で打つ」の表に載せた。いまの `oe_hs_watchdogs` が本物の `launchctl list` を読む件は、次の項目（手元の Mac の状態で結果が変わる試験）にまとめた。残りの4件（起動の仕組みと statusLine が閾値や終了の時点で知らせる形・別の常駐か statusLine が見張りの鮮度を読む形・記録が古いときの `launchctl kickstart`・`wez notify` が TTY に書けないときの `send-text` の経路）と `cron.log` が大きくなり続ける件は、起票の案として統括への報告に書く。
   - 試験の結果が手元の Mac の状態で変わる → 起票の案を統括への報告に書く。`test_prompt_receipt.sh` の [8] は変更の前から回ごとに通ったり落ちたりし、原因は手元の tmux の画面を読む `screen-marker` の検査である（`本文: 全試験の回し直し（2026-12-09・Copilot の直しのあと）`）。`oe_hs_watchdogs` は本物の `launchctl list` を読む（`本文: 3回目: Codex は refuted、Claude と Cursor は survived`）。
-  - 配るスキル `doc-flow-guardrail` の「統括が複数いるとき」の段落に、「見張りの `oe-vitals` は統括ごとに job を1本ずつ動かし、それぞれにその統括の席の宣言を渡す（job の登録は owner の手元）」が残っている。マージのあとは誤りになる。plan の範囲に無い直しなので、この PR に足すか（承認のあとの変更になる）、別に直すかを統括に問う（統括への報告に書く）。`本文なし: 閉じる節の外部チェックが #671 の plan を挙げたのを受けて grep で見つけた`
+  - 配るスキル `doc-flow-guardrail` の「統括が複数いるとき」の段落に、統括ごとに job を1本ずつ動かし登録は owner の手元、という文が残っていて、マージのあとは誤りになる → この PR で直した（plan の変更 H4・owner の再承認は Q188・`本文: I4 のあと: 配るスキル doc-flow-guardrail の1文をこの PR で直した（2026-12-09・Q188）`）。
   - #671 の plan の DJ-12 と移行の手順（2人目の job を owner が足す・やめるときに外す）→ 追わない。実行を終えた計画の記録で、いまの判断の正本は decision にあり、#671 の decision の8番と帰結には置き換えを書いてある（`本文: I2: decision と「人が手で打つ」手順の一覧（2026-12-08）`）。人が読んで従う手順は上の `doc-flow-guardrail` の段落なので、そちらを直す。`本文なし: 閉じる節の外部チェックの指摘で検討した`
   - `.bak` が無く、新しい job を読み込ませられず、そのとき前の job が読み込まれている（`print` が0）分岐は試験していない → 追わない。偽物の launchctl でこの状態を作れず、同じ形の「確かめられない」分岐は試験 [23] の後半で通っているため。`本文なし: 実装の途中で気づき、本文に書いていなかった`
 - 昇格の判定（frontmatter の `promotion` に1件ずつ置いた。理由は次のとおり）:
@@ -460,7 +466,7 @@ tier: heavy（意図して起動した設計SO と実装SO・途中の方針転�
   - 見張りの記録の置き場のファイルは `cron.log` と `seen` の2つ。
 - SO 証跡: 閉じる節の外部チェックを `so-compare` の Codex のレーンで1回当てた（`gpt-6.2-sol`・`tool_status=not_observed`・出力は本体のチェックアウトの `tmp/726-vitals-single-job/peer-review/so-closure/` で揮発する）。判定は needs-fix の4点で、全部を本文の行と照らして採った。失敗の項目に本文への参照が足りない（「事実・失敗」に7項目を足した）、plan の段の follow-up の候補と、Copilot の直しのあとの全試験の結果が無い（follow-up routing と「全試験の回し直し」の節）、GATE I1-0 の基準の値が tmp/ にしか無い（evidence anchor に転記）、#726 の decision の5番と README が `.bak` の無い場合を書いていない・plan に Copilot の直しが無い・#671 の plan に古い手順が残る（前の2つは直し、#671 の plan は追わない）。#671 の plan を確かめる途中で、配るスキル `doc-flow-guardrail` の同じ古い手順を見つけた（follow-up routing）。
 - 観測の書き戻し: brief に注入された3件（`01KZKBS28N0D8JF7DKYF9MW56C`・`01KZVHE0KJ12W3NG6A4R0WSWS4`・`01M00KCCHNMFPHP5HAGX2DZ1MK`）に、ref `#726` で1件ずつ足した。前の2件は `followed`、`01M00KCCHNMFPHP5HAGX2DZ1MK` は `externally_verified` で、それぞれの根拠は観測の note にある（`本文: 本物の状態の写しが I3 から取れていなかった（2026-12-09・完了前の照合）`）。
-- 認識合わせの抜け: 1件ある。人が手で job を足す工程をなくすなら、その工程を説明している配るスキル（`doc-flow-guardrail`）の文も直す必要があったが、着手時の認識合わせと plan の範囲に無かった。行き先は上の follow-up routing の `doc-flow-guardrail` の項目で、issue-intake の固定の問い（仕組みを変えるとき、その仕組みを説明している配るスキルの文も範囲に入れるか）に足す案も統括への報告に書く。実装SO と Copilot が挙げたものは、決めた要件を満たす実装の細部だった。`本文なし: 閉じる節の外部チェックのあとに見つけた`
+- 認識合わせの抜け: 1件ある。人が手で job を足す工程をなくすなら、その工程を説明している配るスキル（`doc-flow-guardrail`）の文も直す必要があったが、着手時の認識合わせと plan の範囲に無かった。その文はこの PR で直した（plan の変更 H4）。issue-intake の固定の問い（仕組みを変えるとき、その仕組みを説明している配るスキルの文も範囲に入れるか）に足す案も統括への報告に書く。実装SO と Copilot が挙げたものは、決めた要件を満たす実装の細部だった。`本文なし: 閉じる節の外部チェックのあとに見つけた`
 
 ### 事実・失敗
 
