@@ -600,7 +600,7 @@ exit 1
 EOF
 chmod +x "$STUB/selfcheck"
 
-echo "[39] #726: 試験の家のままの take は、再インストールのガードに当たって何も書かない（成功の終了の経路で呼ぶ・終了コードは変えない）"
+echo "[39] #726: 試験の家のままの take は、job の再登録のガードに当たって何も書かない（成功の終了の経路で呼ぶ・終了コードは変えない）"
 mk_board "$BOARD"
 L39="$_TMP_DIR/lc39.log"; : > "$L39"
 set +e
@@ -608,8 +608,8 @@ out39="$(FAKE_LAUNCHCTL_LOG="$L39" "$OE_HANDOFF" take -w "$WS" --board "$BOARD" 
 set -e
 ck  "take は 0 で終わる" "0" "$rc39"
 ckc "見張りの行が ok" "$out39" "見張り（vitals-freshness）: ok"
-ckc "席を取り終えた最後の終了の経路で再インストールを呼ぶ" "$out39" "見張りの job の再インストール: oe-vitals install: refused"
-ckc "置けなかったことを済んでいないことに入れる" "$out39" "見張りの job（oe-vitals）を再インストールできていない（rc=3"
+ckc "席を取り終えた最後の終了の経路で job の再登録を呼ぶ" "$out39" "見張りの job の再登録: oe-vitals install: refused"
+ckc "置けなかったことを済んでいないことに入れる" "$out39" "見張りの job（oe-vitals）を登録し直せていない（rc=3"
 ck  "launchctl を呼ばない" "" "$(cat "$L39")"
 ck  "plist を書かない" "0" "$(find "$HOME" -name 'com.stlwolf.oe-vitals.plist*' 2>/dev/null | grep -c . | tr -d ' ')"
 
@@ -628,7 +628,7 @@ out40="$(take_v)"; rc40=$?
 set -e
 ck  "take は 0 で終わる" "0" "$rc40"
 ckc "席を取った" "$out40" "board の宣言を自分（%11）へ張り替えた"
-ckc "最後の終了の経路で job を置いた" "$out40" "見張りの job の再インストール: oe-vitals install: installed"
+ckc "最後の終了の経路で job を置いた" "$out40" "見張りの job の再登録: oe-vitals install: installed"
 ckc "済んだことに入れる" "$out40" "見張りの job（oe-vitals）を確かめた（installed"
 ckc "置いた plist は全員を見る走査を打つ" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$VPLIST" 2>/dev/null)" '"vitals","--all","--write-latest"'
 set +e
@@ -636,32 +636,32 @@ out40b="$(take_v)"; rc40b=$?
 set -e
 ck  "2回目（早く終了する経路）も 0" "0" "$rc40b"
 ckc "早く終了する経路を通った" "$out40b" "席は既に自分"
-ckc "早く終了する経路でも再インストールを呼び、何もしない" "$out40b" "見張りの job の再インストール: oe-vitals install: unchanged"
+ckc "早く終了する経路でも job の再登録を呼び、何もしない" "$out40b" "見張りの job の再登録: oe-vitals install: unchanged"
 ck  "bootstrap は1回だけ" "1" "$(grep -c '^bootstrap' "$VLOG" | tr -d ' ')"
 
-echo "[41] #726: job が消えていれば、早く終了する経路の take が再インストールする"
+echo "[41] #726: job が消えていれば、早く終了する経路の take が登録し直す"
 rm -f "$_TMP_DIR/vlc/loaded.com.stlwolf.oe-vitals.plist"
 out41="$(take_v)" || true
 ckc "早く終了する経路を通った" "$out41" "席は既に自分"
-ckc "ロードされていない job を再インストールする" "$out41" "見張りの job の再インストール: oe-vitals install: installed"
+ckc "ロードされていない job を登録し直す" "$out41" "見張りの job の再登録: oe-vitals install: installed"
 
-echo "[42] #726: 再インストールに失敗しても席を取ることは止めず、打ち直した take（早く終了する経路）が再インストールする"
+echo "[42] #726: job の再登録に失敗しても席を取ることは止めず、打ち直した take（早く終了する経路）が登録し直す"
 VS42="$_TMP_DIR/vlc42"; mkdir -p "$VS42"; printf 'bootstrap_fail=2\n' > "$_TMP_DIR/script42"
 set +e
 out42="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)"; rc42=$?
 set -e
-ck  "再インストールに失敗しても take は 0" "0" "$rc42"
-ckc "失敗を済んでいないことに入れる" "$out42" "見張りの job（oe-vitals）を再インストールできていない（rc=1"
+ck  "job の再登録に失敗しても take は 0" "0" "$rc42"
+ckc "失敗を済んでいないことに入れる" "$out42" "見張りの job（oe-vitals）を登録し直せていない（rc=1"
 : > "$_TMP_DIR/script42"
 out42b="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)" || true
-ckc "打ち直した take が再インストールする" "$out42b" "見張りの job の再インストール: oe-vitals install: installed"
+ckc "打ち直した take が job を登録し直す" "$out42b" "見張りの job の再登録: oe-vitals install: installed"
 
-echo "[43] #726: 再インストールの verb が無くても take は止まらない（差し替え用の環境変数 OE_HANDOFF_VITALS）"
+echo "[43] #726: job の再登録の verb が無くても take は止まらない（差し替え用の環境変数 OE_HANDOFF_VITALS）"
 set +e
 out43="$(OE_HANDOFF_VITALS="$_TMP_DIR/no-such-vitals" "$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc43=$?
 set -e
 ck  "take は 0 で終わる" "0" "$rc43"
-ckc "再インストールできなかったことを出す" "$out43" "見張りの job（oe-vitals）を再インストールできていない（rc=127"
+ckc "job を登録し直せなかったことを出す" "$out43" "見張りの job（oe-vitals）を登録し直せていない（rc=127"
 
 if [ "${OE_TEST_VIA_ENTRY:-}" = "1" ]; then
   echo "=== 入口越しに呼んだ（#605 の T-9） ==="

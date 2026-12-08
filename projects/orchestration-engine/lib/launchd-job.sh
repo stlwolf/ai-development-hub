@@ -1,15 +1,15 @@
 # shellcheck shell=bash
 # 利用者に見せる文で ~/bin/oe などの書き方をそのまま使う（展開しない）ので SC2088 を外す。
 # shellcheck disable=SC2088
-# launchd-job.sh — 統括の見張り oe-vitals の launchd job を、正本のひな形から再インストールする（#726・source 専用）
+# launchd-job.sh — 統括の見張り oe-vitals の launchd job を、正本のひな形から登録し直す（#726・source 専用）
 #
 # 設計の正本は projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md の DJ-2〜DJ-5 と、
-# 同じ木の #726 の decision である。人が手で job を置く工程を無くし、engine の冪等なコマンドが再インストールする。
+# 同じ木の #726 の decision である。人が手で job を置く工程を無くし、engine の冪等なコマンドが登録し直す。
 #
 # 提供する関数:
-#   oe_lj_install                 job を再インストールする。中身が同じでロードされていれば何もしない。結果を1行出す。
-#                                 rc: 0 何もしない・再インストールした / 1 失敗（戻した・戻せなかった）/ 3 ガードに当たった
-#                                     / 4 事前の確認が通らない / 5 読み込みの中身を確かめられない / 6 ほかの再インストールが動いている
+#   oe_lj_install                 job を登録し直す。中身が同じでロードされていれば何もしない。結果を1行出す。
+#                                 rc: 0 何もしない・job を登録し直した / 1 失敗（戻した・戻せなかった）/ 3 ガードに当たった
+#                                     / 4 事前の確認が通らない / 5 読み込みの中身を確かめられない / 6 ほかの job の再登録が動いている
 #   oe_lj_guard_real <uid> <home> <realhome> <running_engine> <entry_engine> <event_dir_given> <event_dir>
 #                                 本物の形のガードの判定だけを返す（rc 0 進んでよい / 1 止まる・理由を1行出す）。
 #   oe_lj_guard_test <uid> <home> <realhome> <launchctl> <agents_dir> <state_dir>
@@ -19,16 +19,16 @@
 #   oe_lj_job_print_rc            launchctl print の終了コードだけを返す（0 ロードされている / 113 無い / ほか 読めない）。書き換えない。
 #   oe_lj_job_materials           記録が古いときに並べる材料（ロードされているか・最後の終了コード・cron.log を最後に書いた時刻）を1行ずつ出す。
 #
-# 本物の launchd のガード（DJ-3）: launchctl は HOME に関係なく本物のユーザーの launchd を書き換える。再インストールは
+# 本物の launchd のガード（DJ-3）: launchctl は HOME に関係なく本物のユーザーの launchd を書き換える。job の再登録は
 # 差し替え用の環境変数 OE_LAUNCHCTL で偽物が渡されているかで2つの形に分け、どちらの形でもガードに当たれば plist・.bak・
 # reinstall-pending.json・installed-plist.sha256・ロックのどれも書かず、launchctl も呼ばない。
 #
 # 見張りの記録の置き場（${OE_EVENT_DIR}/oe-vitals/）に置く、この lib が書くファイル:
-#   reinstall-pending.json   再インストールしたことをまだ owner へ知らせていない、という記録。前の job を外したあと、ロードする前に
+#   reinstall-pending.json   job を登録し直したことをまだ owner へ知らせていない、という記録。前の job を外したあと、ロードする前に
 #                            書く。中身は識別子（id）・書いた時刻・未通知の分の binding の一覧で、launchd から動いた
 #                            `--write-latest` の走査が処理して知らせ、知らせが届いて seen に書けたら消す（DJ-5）。
-#   installed-plist.sha256   ロードして確かめた plist の中身の要約値（sha256）。次の再インストールが差を見つけるのに使う。
-#   install.lock             再インストールを1つに絞る lockf(1) のロックのファイル（消さない）。中に、取った子の pid と取った時刻を書く。
+#   installed-plist.sha256   ロードして確かめた plist の中身の要約値（sha256）。次の job の再登録が差を見つけるのに使う。
+#   install.lock             job の再登録を1つに絞る lockf(1) のロックのファイル（消さない）。中に、取った子の pid と取った時刻を書く。
 #
 # 差し替え用の環境変数（試験用）: OE_LAUNCHCTL（既定 /bin/launchctl）・OE_VITALS_PLIST_TEMPLATE（既定は engine の launchd/ のひな形）・
 #   OE_LJ_RETRY_SLEEP（bootstrap をやり直す前に待つ秒・既定 1）
@@ -107,35 +107,35 @@ _oe_lj_running_engine() { (cd "${_OE_LJ_LIB_DIR}/.." 2>/dev/null && pwd -P); }
 # --- ガード（判定だけを返す関数） ---
 oe_lj_guard_real() {
   local uid="$1" home="$2" realhome="$3" running="$4" entry="$5" given="$6" evdir="$7" ph pr pe pd
-  [ "$uid" != "0" ] || { echo "root で動いているので再インストールしない"; return 1; }
-  case "$home" in /|//|'') echo "HOME が使えない値なので再インストールしない"; return 1 ;; /*) ;; *) echo "HOME が使えない値なので再インストールしない"; return 1 ;; esac
+  [ "$uid" != "0" ] || { echo "root で動いているので job を登録し直さない"; return 1; }
+  case "$home" in /|//|'') echo "HOME が使えない値なので job を登録し直さない"; return 1 ;; /*) ;; *) echo "HOME が使えない値なので job を登録し直さない"; return 1 ;; esac
   ph="$(_oe_lj_phys "$home")" || { echo "HOME の物理のパスを決められない"; return 1; }
   pr="$(_oe_lj_phys "$realhome")" || { echo "実際のホームディレクトリを決められない"; return 1; }
-  [ -n "$pr" ] && [ "$ph" = "$pr" ] || { echo "HOME（${home}）が実際のホームディレクトリと違うので再インストールしない"; return 1; }
+  [ -n "$pr" ] && [ "$ph" = "$pr" ] || { echo "HOME（${home}）が実際のホームディレクトリと違うので job を登録し直さない"; return 1; }
   [ -n "$running" ] && [ -n "$entry" ] || { echo "動いている engine か ~/bin/oe の指す先を決められない"; return 1; }
   pe="$(_oe_lj_phys "$running")"; pd="$(_oe_lj_phys "$entry")"
-  [ "$pe" = "$pd" ] || { echo "動いている engine（${running}）が ~/bin/oe の指す engine（${entry}）と違うので再インストールしない"; return 1; }
+  [ "$pe" = "$pd" ] || { echo "動いている engine（${running}）が ~/bin/oe の指す engine（${entry}）と違うので job を登録し直さない"; return 1; }
   if [ "$given" = "1" ]; then
     [ "$(_oe_lj_phys "$evdir")" = "$(_oe_lj_phys "${home}/.claude/state")" ] \
-      || { echo "OE_EVENT_DIR が上書きされている（${evdir}）ので再インストールしない（job は既定の置き場を読む）"; return 1; }
+      || { echo "OE_EVENT_DIR が上書きされている（${evdir}）ので job を登録し直さない（job は既定の置き場を読む）"; return 1; }
   fi
   return 0
 }
 
 oe_lj_guard_test() {
   local uid="$1" home="$2" realhome="$3" lc="$4" agents="$5" state="$6" ph pr lcr real
-  [ "$uid" != "0" ] || { echo "root で動いているので再インストールしない"; return 1; }
-  case "$home" in /|//|'') echo "HOME が使えない値なので再インストールしない"; return 1 ;; /*) ;; *) echo "HOME が使えない値なので再インストールしない"; return 1 ;; esac
+  [ "$uid" != "0" ] || { echo "root で動いているので job を登録し直さない"; return 1; }
+  case "$home" in /|//|'') echo "HOME が使えない値なので job を登録し直さない"; return 1 ;; /*) ;; *) echo "HOME が使えない値なので job を登録し直さない"; return 1 ;; esac
   ph="$(_oe_lj_phys "$home")" || { echo "HOME の物理のパスを決められない"; return 1; }
   pr="$(_oe_lj_phys "$realhome")" || { echo "実際のホームディレクトリを決められない"; return 1; }
-  [ -n "$pr" ] && [ "$ph" != "$pr" ] || { echo "OE_LAUNCHCTL が渡されているが HOME が実際のホームディレクトリなので再インストールしない"; return 1; }
+  [ -n "$pr" ] && [ "$ph" != "$pr" ] || { echo "OE_LAUNCHCTL が渡されているが HOME が実際のホームディレクトリなので job を登録し直さない"; return 1; }
   # 相対パスや symlink で本物の launchctl を渡されても止まるように、絶対パスだけを受け付け、実体までたどって比べる。
-  case "$lc" in /*) ;; *) echo "OE_LAUNCHCTL が絶対パスでない（${lc}）ので再インストールしない"; return 1 ;; esac
-  lcr="$(_oe_lj_resolve_file "$lc")" || { echo "OE_LAUNCHCTL（${lc}）の実体を決められないので再インストールしない"; return 1; }
+  case "$lc" in /*) ;; *) echo "OE_LAUNCHCTL が絶対パスでない（${lc}）ので job を登録し直さない"; return 1 ;; esac
+  lcr="$(_oe_lj_resolve_file "$lc")" || { echo "OE_LAUNCHCTL（${lc}）の実体を決められないので job を登録し直さない"; return 1; }
   real="$(_oe_lj_resolve_file /bin/launchctl)" || real="/bin/launchctl"
-  [ "$lcr" != "$real" ] || { echo "OE_LAUNCHCTL が本物の launchctl を指しているので再インストールしない"; return 1; }
-  _oe_lj_under "$(_oe_lj_phys "$agents")" "$ph" || { echo "plist の置き場（${agents}）が HOME の下に無いので再インストールしない"; return 1; }
-  _oe_lj_under "$(_oe_lj_phys "$state")" "$ph" || { echo "見張りの記録の置き場（${state}）が HOME の下に無いので再インストールしない"; return 1; }
+  [ "$lcr" != "$real" ] || { echo "OE_LAUNCHCTL が本物の launchctl を指しているので job を登録し直さない"; return 1; }
+  _oe_lj_under "$(_oe_lj_phys "$agents")" "$ph" || { echo "plist の置き場（${agents}）が HOME の下に無いので job を登録し直さない"; return 1; }
+  _oe_lj_under "$(_oe_lj_phys "$state")" "$ph" || { echo "見張りの記録の置き場（${state}）が HOME の下に無いので job を登録し直さない"; return 1; }
   return 0
 }
 
@@ -154,9 +154,9 @@ _oe_lj_state_dir() {
 oe_lj_guard() {
   local uid realhome state agents lc
   uid="$(id -u 2>/dev/null)" || { echo "uid を決められない"; return 1; }
-  _oe_home_usable || { echo "HOME が設定されていないか使えない値なので再インストールしない"; return 1; }
+  _oe_home_usable || { echo "HOME が設定されていないか使えない値なので job を登録し直さない"; return 1; }
   realhome="$(_oe_lj_real_home)" || realhome=""
-  state="$(_oe_lj_state_dir)" || { echo "見張りの記録の置き場が決まらないので再インストールしない"; return 1; }
+  state="$(_oe_lj_state_dir)" || { echo "見張りの記録の置き場が決まらないので job を登録し直さない"; return 1; }
   agents="${HOME}/Library/LaunchAgents"
   if [ -n "${OE_LAUNCHCTL:-}" ]; then
     lc="$OE_LAUNCHCTL"
@@ -207,7 +207,7 @@ _oe_lj_read_loaded() {
   return 0
 }
 
-# 何もしないでよいか。rc: 0 そろっている / 1 再インストールする / 5 読み込みの中身を確かめられない
+# 何もしないでよいか。rc: 0 そろっている / 1 job を登録し直す / 5 読み込みの中身を確かめられない
 _oe_lj_settled() { # <rendered> <plist> <sha_file>
   local rendered="$1" plist="$2" shaf="$3" want rc
   _oe_lj_read_loaded; rc=$?
@@ -236,7 +236,7 @@ _oe_lj_precheck() { # <rendered> — 駄目なら理由を1行出して 1
 }
 
 # --- ロック（lockf・#726 の実装SO の2回目の指摘で mkdir のロックから置き換えた） ---
-# 再インストールの本体（_oe_lj_install_locked）は子の bash で動かし、その bash 自身がロックのファイルを fd 9 で開いて、macOS の
+# job の再登録の本体（_oe_lj_install_locked）は子の bash で動かし、その bash 自身がロックのファイルを fd 9 で開いて、macOS の
 # lockf(1) の fd の形（`lockf -s -t 0 9`）でロック（flock(2)）を取る。ロックは、その fd を持つプロセスがすべて終われば
 # OS が外すので、持ち主が死んだロックは残らず、古いロックを引き取る処理も要らない。lockf にコマンドを渡す形にすると、
 # lockf の側だけが落ちたときに、本体が動いたままロックが外れる（実装SO の3回目の指摘・手元で確かめた）。
@@ -246,11 +246,11 @@ _oe_lj_precheck() { # <rendered> — 駄目なら理由を1行出して 1
 # 取った時刻を書く。これは飛ばしたときに理由を出すためだけで、ロックそのものではない。
 OE_LJ_LOCKF_BIN="/usr/bin/lockf"
 
-_oe_lj_lock_holder_note() { # <lockfile> — 「ほかの再インストール（pid N）が動いている[。取ってから X 秒が過ぎている]」を出す
+_oe_lj_lock_holder_note() { # <lockfile> — 「ほかの job の再登録（pid N）が動いている[。取ってから X 秒が過ぎている]」を出す
   local pid="" at="" now age
   read -r pid at < "$1" 2>/dev/null || true
-  case "$pid" in ''|*[!0-9]*) printf 'ほかの再インストールが動いている'; return 0 ;; esac
-  printf 'ほかの再インストール（pid %s）が動いている' "$pid"
+  case "$pid" in ''|*[!0-9]*) printf 'ほかの job の再登録が動いている'; return 0 ;; esac
+  printf 'ほかの job の再登録（pid %s）が動いている' "$pid"
   case "$at" in ''|*[!0-9]*) return 0 ;; esac
   now="$(date +%s)"; age=$((now - at))
   [ "$age" -le 120 ] || printf '。取ってから %s 秒が過ぎている' "$age"
@@ -288,13 +288,13 @@ _oe_lj_write_pending() { # <state_dir> — reinstall-pending.json を書く。�
 
 _oe_lj_out() { printf 'oe-vitals install: %s — %s\n' "$1" "$2"; }
 
-# --- 再インストールする ---
-# ガード・事前の確認・何もしないかの判定（読むだけ）をこの shell で行い、再インストールの本体はロックの中の子の bash で行う。
+# --- job を登録し直す ---
+# ガード・事前の確認・何もしないかの判定（読むだけ）をこの shell で行い、job の再登録の本体はロックの中の子の bash で行う。
 oe_lj_install() {
   local reason st plist bak shaf lockfile tmpd rendered rc with_lease=0
   reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}。plist も launchctl も触っていない"; return 3; }
   command -v jq >/dev/null 2>&1 || { _oe_lj_out "precheck-failed" "jq が無い"; return 4; }
-  [ -x "$OE_LJ_LOCKF_BIN" ] || { _oe_lj_out "precheck-failed" "${OE_LJ_LOCKF_BIN} が無い（再インストールを1つに絞るロックに使う）"; return 4; }
+  [ -x "$OE_LJ_LOCKF_BIN" ] || { _oe_lj_out "precheck-failed" "${OE_LJ_LOCKF_BIN} が無い（job の再登録を1つに絞るロックに使う）"; return 4; }
   st="$(_oe_lj_state_dir)"; plist="${HOME}/Library/LaunchAgents/${OE_LJ_LABEL}.plist"; bak="${plist}.bak"
   shaf="${st}/installed-plist.sha256"; lockfile="${st}/install.lock"
   tmpd="$(mktemp -d 2>/dev/null)" || { _oe_lj_out "precheck-failed" "一時ディレクトリを作れない"; return 4; }
@@ -305,7 +305,7 @@ oe_lj_install() {
   _oe_lj_settled "$rendered" "$plist" "$shaf"; rc=$?
   case "$rc" in
     0) rm -rf "$tmpd"; _oe_lj_out "unchanged" "中身が同じでロードされている。何もしていない"; return 0 ;;
-    5) rm -rf "$tmpd"; _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。読み込みの中身を確かめられないので再インストールしていない"; return 5 ;;
+    5) rm -rf "$tmpd"; _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。読み込みの中身を確かめられないので job を登録し直していない"; return 5 ;;
   esac
 
   mkdir -p "$st" 2>/dev/null || { rm -rf "$tmpd"; _oe_lj_out "failed" "見張りの記録の置き場（${st}）を作れない。いまの job に触れていない"; return 1; }
@@ -328,14 +328,14 @@ oe_lj_install() {
     if [ "$wl" = 1 ]; then
       . "$d/lease.sh" || { printf "oe-vitals install: failed — lease の lib（%s）を読み込めない。いまの job に触れていない\n" "$d/lease.sh"; exit 1; }
     fi
-    . "$d/launchd-job.sh" || { printf "oe-vitals install: failed — 再インストールの lib（%s）を読み込めない。いまの job に触れていない\n" "$d/launchd-job.sh"; exit 1; }
+    . "$d/launchd-job.sh" || { printf "oe-vitals install: failed — job の再登録の lib（%s）を読み込めない。いまの job に触れていない\n" "$d/launchd-job.sh"; exit 1; }
     _oe_lj_install_locked "$@"' _ "$lockfile" "$OE_LJ_LOCKF_BIN" "$_OE_LJ_LIB_DIR" "$with_lease" "$rendered" "$plist" "$bak" "$shaf" "$st" "$lockfile" || rc=$?
   rm -rf "$tmpd"
   case "$rc" in
     0|1|3|5) return "$rc" ;;
-    75) _oe_lj_out "busy" "$(_oe_lj_lock_holder_note "$lockfile")。待たずに飛ばした（次の交代で再インストールする）"; return 6 ;;
+    75) _oe_lj_out "busy" "$(_oe_lj_lock_holder_note "$lockfile")。待たずに飛ばした（次の交代で job を登録し直す）"; return 6 ;;
   esac
-  _oe_lj_out "failed" "再インストールのロックを取れないか、本体が途中で終わった（rc=${rc}）。手元の plist と launchctl print で状態を確かめる"
+  _oe_lj_out "failed" "job の再登録のロックを取れないか、本体が途中で終わった（rc=${rc}）。手元の plist と launchctl print で状態を確かめる"
   return 1
 }
 
@@ -350,31 +350,31 @@ _oe_lj_restore_bak() { # <bak> <plist>
   return 1
 }
 
-# 再インストールの本体。oe_lj_install が lockf のロックの中で、子の bash として呼ぶ。
-# <rendered> <plist> <bak> <sha_file> <state_dir> <lockfile>。rc: 0 再インストールした・何もしない / 1 失敗 / 5 確かめられない
+# job の再登録の本体。oe_lj_install が lockf のロックの中で、子の bash として呼ぶ。
+# <rendered> <plist> <bak> <sha_file> <state_dir> <lockfile>。rc: 0 job を登録し直した・何もしない / 1 失敗 / 5 確かめられない
 _oe_lj_install_locked() {
   local rendered="$1" plist="$2" bak="$3" shaf="$4" st="$5" lockfile="$6" uid lc rc raw loaded=0 bak_made=0 note="" id="" tries t2="" reason unsure=0
   # 子の bash の環境でガードを通し直す。呼んだ側で通ったガードと子の環境が食い違っても（export していない OE_LAUNCHCTL など）、
   # 本物の launchd に届かないようにする（実装SO の3回目の指摘から）。
-  reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}（再インストールの本体の環境で確かめた）。plist も launchctl も触っていない"; return 3; }
+  reason="$(oe_lj_guard)" || { _oe_lj_out "refused" "${reason}（job の再登録の本体の環境で確かめた）。plist も launchctl も触っていない"; return 3; }
   uid="$(id -u)"; lc="$(_oe_lj_launchctl)"
   printf '%s %s\n' "$$" "$(date +%s)" > "$lockfile" 2>/dev/null || true
-  # ロックを取る前の確認のあとに別の再インストールが済んでいれば、ここで何もしないと分かる（ロックの前の結果で動かない）。
+  # ロックを取る前の確認のあとに別の job の再登録が済んでいれば、ここで何もしないと分かる（ロックの前の結果で動かない）。
   _oe_lj_settled "$rendered" "$plist" "$shaf"; rc=$?
   case "$rc" in
     0) _oe_lj_out "unchanged" "中身が同じでロードされている（ロックを取ったあとに確かめ直した）。何もしていない"; return 0 ;;
-    5) _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。再インストールしていない"; return 5 ;;
+    5) _oe_lj_out "unconfirmed" "launchctl print の結果を読めない（rc=${_OE_LJ_PRINT_RC}）。job を登録し直していない"; return 5 ;;
   esac
   [ "$_OE_LJ_PRINT_RC" -eq 0 ] && loaded=1
 
-  # 前回の再インストールの reinstall-pending.json は、いまの job に触れる前に消す。消せなければ再インストールしない。消せないまま再インストールすると、
-  # 新しい job の最初の走査が前回の識別子と前回の未通知の分で「再インストールした」と知らせうる（実装SO の1回目と2回目の指摘）。
+  # 前回の job の再登録の reinstall-pending.json は、いまの job に触れる前に消す。消せなければ job を登録し直さない。消せないまま job を登録し直すと、
+  # 新しい job の最初の走査が前回の識別子と前回の未通知の分で「job を登録し直した」と知らせうる（実装SO の1回目と2回目の指摘）。
   rm -f "${st}/reinstall-pending.json" 2>/dev/null
   if [ -e "${st}/reinstall-pending.json" ] || [ -L "${st}/reinstall-pending.json" ]; then
     _oe_lj_out "failed" "前回の reinstall-pending.json（${st}/reinstall-pending.json）を消せない。いまの job に触れていない"; return 1
   fi
 
-  # 手元の plist が違うときだけ .bak に写す。同じとき（前回の再インストールが途中で止まった）は残っている .bak を上書きしない。
+  # 手元の plist が違うときだけ .bak に写す。同じとき（前回の job の再登録が途中で止まった）は残っている .bak を上書きしない。
   if [ -f "$plist" ] && [ "$(_oe_lj_sha "$plist")" != "$(_oe_lj_sha "$rendered")" ]; then
     cp -p "$plist" "$bak" 2>/dev/null || { _oe_lj_out "failed" ".bak を作れない。いまの job に触れていない"; return 1; }
     bak_made=1
@@ -396,17 +396,17 @@ _oe_lj_install_locked() {
     elif [ "$raw" -ne 113 ]; then
       # 外したかを確かめられない。外れていれば見張りが止まるので、前の plist（.bak）を戻せたときだけ、それをロードし直す
       # （前の job がまだロードされていれば、bootstrap が失敗するだけである）。戻せないときは新しい plist をロードしない。
-      # ロードすると、reinstall-pending.json の無い新しい job が動き、結果は「再インストールしていない」になる（実装SO の2回目の指摘）。
+      # ロードすると、reinstall-pending.json の無い新しい job が動き、結果は「job を登録し直していない」になる（実装SO の2回目の指摘）。
       if _oe_lj_restore_bak "$bak" "$plist"; then
         t2=0; "$lc" bootstrap "gui/${uid}" "$plist" >/dev/null 2>&1 || t2=$?
-        _oe_lj_out "failed" "前の job を外したかを launchctl print で確かめられない（rc=${raw}）。.bak の plist を戻してロードし直した（bootstrap rc=${t2}）。再インストールしていない"; return 1
+        _oe_lj_out "failed" "前の job を外したかを launchctl print で確かめられない（rc=${raw}）。.bak の plist を戻してロードし直した（bootstrap rc=${t2}）。job を登録し直していない"; return 1
       fi
       # 戻す plist（.bak）が無いか戻せなければ、新しい job をロードして見張りを続ける。前の job がまだロードされていれば
       # bootstrap が失敗し、下の戻す処理が、ロードされている job があるうちは手元の plist を消さずに止まる（実装SO の3回目の指摘）。
       # 前の job がまだ動いているかもしれないので、reinstall-pending.json は書かない。書くと、前の job（同じ label）の走査が
-      # 処理して、失敗した再インストールを「再インストールした」と知らせうる（実装SO の4回目の指摘）。
+      # 処理して、失敗した job の再登録を「job を登録し直した」と知らせうる（実装SO の4回目の指摘）。
       unsure=1
-      note="。前の job を外したかを launchctl print で確かめられず（rc=${raw}）、戻す plist（.bak）が無いので新しい job をロードする方へ進んだ。前の job が動いているかもしれないので reinstall-pending.json は書かず、「再インストールした」の知らせは出ない。開いたまま落ちている統括は最初の走査が個別の death として知らせる"
+      note="。前の job を外したかを launchctl print で確かめられず（rc=${raw}）、戻す plist（.bak）が無いので新しい job をロードする方へ進んだ。前の job が動いているかもしれないので reinstall-pending.json は書かず、「job を登録し直した」の知らせは出ない。開いたまま落ちている統括は最初の走査が個別の death として知らせる"
     fi
   fi
 
@@ -415,7 +415,7 @@ _oe_lj_install_locked() {
   if [ "$unsure" -eq 1 ]; then id=""
   elif id="$(_oe_lj_write_pending "$st")"; then :
   else
-    id=""; note="。reinstall-pending.json を書けなかったので「再インストールした」の知らせは出ず、開いたまま落ちている統括は最初の走査が個別の death として知らせる"
+    id=""; note="。reinstall-pending.json を書けなかったので「job を登録し直した」の知らせは出ず、開いたまま落ちている統括は最初の走査が個別の death として知らせる"
   fi
 
   tries=0
@@ -450,7 +450,7 @@ _oe_lj_install_locked() {
   # bootstrap が成功した時点で job はロードされ、RunAtLoad の走査が知らせうるので、ここから先は戻さない。
   if _oe_lj_settled_loaded_only "$plist"; then
     _oe_lj_sha "$plist" > "$shaf" 2>/dev/null || note="${note}。installed-plist.sha256 を書けなかった"
-    _oe_lj_out "installed" "再インストールしてロードした（識別子 ${id:-なし}${note}）。ロードしたことは job が動いたことではない（最初の走査が latest.json に識別子を書いたことで確かめる）"
+    _oe_lj_out "installed" "job を登録し直してロードした（識別子 ${id:-なし}${note}）。ロードしたことは job が動いたことではない（最初の走査が latest.json に識別子を書いたことで確かめる）"
     return 0
   fi
   _oe_lj_out "unconfirmed" "bootstrap は成功したが、launchctl print で読み込みを確かめられない（rc=${_OE_LJ_PRINT_RC}）。戻していない${note}"

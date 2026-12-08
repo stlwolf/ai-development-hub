@@ -25,8 +25,8 @@
 #       print_after_bootstrap_rc=<n>
 #                               bootstrap が成功したあとの print の終了コードを <n> にする（確かめだけが失敗する場合）。
 #       last_exit=<n>           print の last exit code に出す値（既定 0）。
-#       bootout_hold=<path>     bootout の始めに <path>.in を作り、<path> ができるまで（30秒まで）待つ（再インストールの本体の途中で
-#                               ほかの再インストールを動かす場合）。
+#       bootout_hold=<path>     bootout の始めに <path>.in を作り、<path> ができるまで（30秒まで）待つ（job の再登録の本体の途中で
+#                               ほかの job の再登録を動かす場合）。
 set -u
 
 log="${FAKE_LAUNCHCTL_LOG:-}"

@@ -7,12 +7,12 @@
   この job は書き換えない。
 
   置き方: 人が手で置かない。engine の lib/launchd-job.sh が、このひな形の __HOME__ を置き換えて
-  ~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist を再インストールし、launchd にロードし直させる。呼ぶのは
+  ~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist に書いて job を登録し直し、launchd にロードし直させる。呼ぶのは
   `oe handoff take` が成功で終わる経路と `oe vitals --install` である。中身が同じでロードされていれば何もしない。
   置き換えるのは __HOME__ だけである。
 
   指す先は ~/bin/oe（sync が正本のチェックアウトへ張る入口）で、リポジトリのパスを焼かない。
-  そのため、再インストールがどのチェックアウトから動いても、job が worktree を指すことは無い。
+  そのため、job の再登録がどのチェックアウトから動いても、job が worktree を指すことは無い。
 
   PATH・間隔・RunAtLoad・ログの置き場は、#726 の前に owner が手で置いていた job と同じ値である。
   PATH には __HOME__/bin を入れる（job から wez notify を呼ぶため）。HOME は launchd が渡す。

@@ -278,7 +278,7 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
 **確かめられないこと（正直に）**:
 
 - **`start` の待ちは「入力を受け付けられる」ことの確認ではない。** ペインの存在は作った直後から成立し、その中の TUI が初期化を終えたかは起動側から分からない。画面を読んで判定する形は採らない（バージョンで消える目印に頼る形になる）。到達は受領印（`oe-confirm` の照合）で見る
-- **`oe-vitals` の最終走査は、job の記録が古いことまでしか言えない。** #726 から `take` は `oe-selfcheck` の `vitals-freshness`（job が書く `latest.json` の古さ）を出し、古ければ `launchctl print` の材料（ロードされているか・最後の終了コード・`cron.log` を最後に書いた時刻）を並べる。記録が古い理由（job が無い・動いて失敗している・動いていない）は材料から人が読む。`take` は最後の終了の経路で job を再インストールするが、記録が古いだけでは中身が同じ job を再インストールしない
+- **`oe-vitals` の最終走査は、job の記録が古いことまでしか言えない。** #726 から `take` は `oe-selfcheck` の `vitals-freshness`（job が書く `latest.json` の古さ）を出し、古ければ `launchctl print` の材料（ロードされているか・最後の終了コード・`cron.log` を最後に書いた時刻）を並べる。記録が古い理由（job が無い・動いて失敗している・動いていない）は材料から人が読む。`take` は最後の終了の経路で job を登録し直すが、記録が古いだけでは中身が同じ job を登録し直さない
 - **pane がすぐ再利用され、新しいセッションがまだ拍動を書いていないあいだは、旧世代の session_id を採りうる。** セッションが自分の id を名乗る経路が無いかぎり、この逆引きの穴は閉じない。`take` と `prepare` は拍動の古さを出して、人が判断できる材料を残す
   - **`retire` が閉じる側では窓を狭めた**（2026-09-13）。`prepare` が前任のペインの pid**とその pid のコマンド名**を機械の節に記録し、`retire` は `kill-pane` の直前に両方を突き合わせる。記録に無い（古い形式の）引き継ぎ文書では閉じない（`prepare` を走らせ直す）。
   - **「塞いだ」とは書かない。** `#{pane_pid}` は tmux の定義では**そのペインの最初のプロセス**である。ペインのコマンドとして `claude` を起こした形（`oe-handoff start` と engine の spawn はこれ）なら claude 自身だが、**既存のシェルの中で手で起動した形ではシェルの pid**になり、**前任の claude が終わってシェルだけ残っていても pid は変わらない**（`canonical/skills/delegate-task/SKILL.md` に同じ性質が書いてある）。だから **pid のコマンド名が `claude` でなければ「確かめられない」として閉じない**。この形のペインでは、停止は人の判断に残る。
@@ -889,7 +889,7 @@ statusLine 拍動 producer（PR-A・`canonical/claude/statusline/statusline-oe-h
 ```bash
 oe vitals --all --write-latest     # 見張りの job が15分ごとに打つ形。開いている統括の lease を全員判定する（#726）
 oe vitals --all                    # 同じ判定を手で打つ。latest.json・blind-since・reinstall-pending.json は書かない
-oe vitals --install                # 見張りの launchd job を正本のひな形から再インストールする（冪等・#726）
+oe vitals --install                # 見張りの launchd job を正本のひな形から登録し直す（冪等・#726）
 oe vitals --probe                  # 作りを示す文字列（oe-vitals all-v1）を出すだけ。何も読まず何も書かない
 oe-vitals                          # 1人を見る走査（OE_BOARD_FILE か OE_VITALS_LEASE_ID）。既定 W=1800s / T=85%
 oe-vitals --window 3600            # 拍動 staleness 窓 W を 1 時間へ
@@ -902,17 +902,17 @@ oe-vitals -h | --help
   - `seen` … 知らせが届いたときだけ1件ずつ追記する（下の「出力」）。
   - `blind-since` … `latest.json` と同じく、launchd から動いた `--write-latest` の走査だけが書く（手で打った走査が時計を始めたり消したりしない）。拍動が見つからなかった最初の時刻を、lease と generation の組ごとに持つ。
   - `latest.json` … `--write-latest` を付け、かつ launchd から動いた走査（`XPC_SERVICE_NAME` が job の label）だけが書く。走査の時刻・動かした engine・統括ごとの判定・知らせの記録が入る。手で `--write-latest` を付けた走査は書かず、書かなかったことを出す（止まった job を、手で打った走査が新しく見せないため）。`oe-selfcheck` の `vitals-freshness` がこの古さを読む。
-  - `reinstall-pending.json` … 再インストール（`--install`）が書き、launchd から動いた `--write-latest` の走査のうち、走査を始めた時刻より前に書かれたものだけを処理して「見張りを再インストールした」を知らせる。知らせが届き、未通知の分のキーを `seen` に書けたら消す（`seen` を書けなければ残す。`seen` に `reinstall|<識別子>` があれば、二度は知らせず、未通知の分の振り分けにも使わずに消し直す）。未通知の分のうち、この走査も death と判定したものだけを人数に数えて `seen` に入れ、この走査で生きていると判定した binding は入れない（のちに落ちたら個別に知らせる）。
-- **見張りの job の置き方（#726）**: 人が手で置かない。`oe vitals --install` と、`oe handoff take` が成功で終わるすべての終了の経路（席の宣言が既に自分を指して早く終了する経路を含む）が、`lib/launchd-job.sh` で `~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist` をひな形 `../launchd/com.stlwolf.oe-vitals.plist.template` から再インストールし、launchd にロードし直させる。job は `~/bin/oe vitals --all --write-latest` を15分ごととロードしたときに打ち、ログは `~/.claude/state/oe-vitals/cron.log` に出す。
+  - `reinstall-pending.json` … job の再登録（`--install`）が書き、launchd から動いた `--write-latest` の走査のうち、走査を始めた時刻より前に書かれたものだけを処理して「見張りの job を登録し直した」を知らせる。知らせが届き、未通知の分のキーを `seen` に書けたら消す（`seen` を書けなければ残す。`seen` に `reinstall|<識別子>` があれば、二度は知らせず、未通知の分の振り分けにも使わずに消し直す）。未通知の分のうち、この走査も death と判定したものだけを人数に数えて `seen` に入れ、この走査で生きていると判定した binding は入れない（のちに落ちたら個別に知らせる）。
+- **見張りの job の置き方（#726）**: 人が手で置かない。`oe vitals --install` と、`oe handoff take` が成功で終わるすべての終了の経路（席の宣言が既に自分を指して早く終了する経路を含む）が、`lib/launchd-job.sh` で `~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist` をひな形 `../launchd/com.stlwolf.oe-vitals.plist.template` から登録し直し、launchd にロードし直させる。job は `~/bin/oe vitals --all --write-latest` を15分ごととロードしたときに打ち、ログは `~/.claude/state/oe-vitals/cron.log` に出す。
   - 手元の plist・ロードした plist の要約値（`installed-plist.sha256`）・`launchctl print` の中身がひな形と同じなら何もしない（`unchanged`）。違えば、手元の plist を `.bak` に写してから置き換え、前の job を `launchctl bootout` で外して `launchctl bootstrap` でロードする。`bootstrap` が失敗すれば `.bak` に戻す。`.bak` が無いときは、`launchctl print` で job がロードされていないと分かったときだけ手元の plist を消し、ロードされているか分からなければ消さずに `failed` と出す（下の2つの項目も見る）。
-  - 再インストールは1つずつ行う。再インストールの本体は子の bash で動き、その bash が `install.lock` を開いて `/usr/bin/lockf` でロックを取る。取れなければ待たずに `busy` で飛ばす。本体を呼んだプロセスが途中で落ちても、ロックは本体が終わるまで外れない。本体が終われば OS が外すので、落ちた再インストールのロックは残らない。本体は自分の環境でガードを通し直す。
-  - 前回の再インストールの `reinstall-pending.json` は、いまの job に触れる前に消す。消せなければ再インストールしない（`failed`）。前の job を外したあとに新しい `reinstall-pending.json` を書けなかったときは、止まらずにロードし、「再インストールした」の知らせが出ず、開いたまま落ちている統括を最初の走査が個別の death として知らせることを結果に出す。
-  - 前の job を外したあとに `launchctl print` で外れたかを確かめられなければ、`.bak` を戻せたときだけそれをロードし直して `failed` と出す。`.bak` が無ければ新しい job をロードする。このときは前の job が動いているかもしれないので `reinstall-pending.json` を書かず、「再インストールした」の知らせは出ない（結果の行に出る）。前の job が外れていなければ読み込めないので、手元の plist を消さずに `failed` と出す。`.bak` を戻すときは、一時ファイルに写して中身が同じと確かめてから置き換える。
-  - 再インストールする前に、job と同じ環境で `~/bin/oe vitals --probe` が新しい作りを返すことを確かめる。`~/bin/oe` が古い作りを指す環境（本体のチェックアウトがまだ古い・sync していない）では、いまの job に触れずに `precheck-failed` で止まる。
+  - job の再登録は1つずつ行う。job の再登録の本体は子の bash で動き、その bash が `install.lock` を開いて `/usr/bin/lockf` でロックを取る。取れなければ待たずに `busy` で飛ばす。本体を呼んだプロセスが途中で落ちても、ロックは本体が終わるまで外れない。本体が終われば OS が外すので、落ちた job の再登録のロックは残らない。本体は自分の環境でガードを通し直す。
+  - 前回の job の再登録の `reinstall-pending.json` は、いまの job に触れる前に消す。消せなければ job を登録し直さない（`failed`）。前の job を外したあとに新しい `reinstall-pending.json` を書けなかったときは、止まらずにロードし、「job を登録し直した」の知らせが出ず、開いたまま落ちている統括を最初の走査が個別の death として知らせることを結果に出す。
+  - 前の job を外したあとに `launchctl print` で外れたかを確かめられなければ、`.bak` を戻せたときだけそれをロードし直して `failed` と出す。`.bak` が無ければ新しい job をロードする。このときは前の job が動いているかもしれないので `reinstall-pending.json` を書かず、「job を登録し直した」の知らせは出ない（結果の行に出る）。前の job が外れていなければ読み込めないので、手元の plist を消さずに `failed` と出す。`.bak` を戻すときは、一時ファイルに写して中身が同じと確かめてから置き換える。
+  - job を登録し直す前に、job と同じ環境で `~/bin/oe vitals --probe` が新しい作りを返すことを確かめる。`~/bin/oe` が古い作りを指す環境（本体のチェックアウトがまだ古い・sync していない）では、いまの job に触れずに `precheck-failed` で止まる。
   - 本物の launchd を守るため、root で動いているとき・`HOME` が実際のホームディレクトリでないとき・動いている engine が `~/bin/oe` の指す engine でないとき・`OE_EVENT_DIR` が既定の置き場でないときは、plist も書かず `launchctl` も呼ばずに `refused` で止まる。worktree から打っても置かない。
-  - `take` は再インストールの結果を「済んだこと」か「済んでいないこと」に入れる。再インストールに失敗しても席を取ったことと終了コードは変えないので、直したら `oe vitals --install` を打ち直す。`oe register root` は再インストールせず、job の状態・鮮度・自分の lease が見張りの対象かを標準エラーに出すだけである。
-  - ロードしたことは、job が動いたことを意味しない。job が動いたことは、最初の走査が `latest.json` に再インストールの識別子を書いたことと、`oe selfcheck` の `vitals-freshness` が `ok` になったことで確かめる。
-- **戻し方（緊急の回避・人が手で打ってよい例外）**: 再インストールした job が動かないときに、前の job へ戻す。`.bak` は再インストールが手元の plist を置き換えたときにだけある（初めて置いたときは無い）。戻したあとの次の `oe handoff take` と `oe vitals --install` は、ひな形の job にもう一度再インストールする。
+  - `take` は job の再登録の結果を「済んだこと」か「済んでいないこと」に入れる。job の再登録に失敗しても席を取ったことと終了コードは変えないので、直したら `oe vitals --install` を打ち直す。`oe register root` は job を登録し直さず、job の状態・鮮度・自分の lease が見張りの対象かを標準エラーに出すだけである。
+  - ロードしたことは、job が動いたことを意味しない。job が動いたことは、最初の走査が `latest.json` に job の再登録の識別子を書いたことと、`oe selfcheck` の `vitals-freshness` が `ok` になったことで確かめる。
+- **戻し方（緊急の回避・人が手で打ってよい例外）**: 登録し直した job が動かないときに、前の job へ戻す。`.bak` は job の再登録が手元の plist を置き換えたときにだけある（初めて置いたときは無い）。戻したあとの次の `oe handoff take` と `oe vitals --install` は、ひな形の job をもう一度登録し直す。
 
   ```bash
   cp -p ~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist.bak ~/Library/LaunchAgents/com.stlwolf.oe-vitals.plist
@@ -955,7 +955,7 @@ oe-vitals -h | --help
 | `OE_VITALS_NOW_EPOCH` | oe-vitals: now（epoch 秒）の上書き。主にテストの鮮度決定論化用 | （`date +%s`） |
 | `OE_BOARD_FILE` | oe-vitals: 1人を見る走査で統括スコープ化に使う board（`現統括` pane を含む）の path。未設定なら scope 不能で no-op（`--all` は使わない） | （なし） |
 | `OE_SELFCHECK_VITALS_MAX_AGE_SEC` | oe-selfcheck: `vitals-freshness` が ok とする最終走査の古さの上限（秒） | `2700` |
-| `OE_LAUNCHCTL` | 見張りの job の再インストール（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ再インストールしない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも再インストールしない | `/bin/launchctl` |
+| `OE_LAUNCHCTL` | 見張りの job の再登録（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ job を登録し直さない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも job を登録し直さない | `/bin/launchctl` |
 | `OE_HEARTBEAT_DIR` | oe-vitals が読む sidecar dir（**producer PR-A と共有**の env ノブ） | `~/.claude/state/oe-heartbeat` |
 
 本体エンジン側（`OE_POLL_INTERVAL` / `OE_CB_*` / `OE_TARGET_AI_*` / `OE_VERIFY_AI_*` 等）は [`../lib/constants.sh`](../lib/constants.sh) を参照。
