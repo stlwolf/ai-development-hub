@@ -1224,12 +1224,22 @@ class Validator:
         return out
 
     def kind_board(self, types, paths, secs):
-        """判断ボード: 判定カードの節（0以上）を先に、表（0以上）をあとに置く。判定カードが無いページ
+        """判断ボード: 判定カードの節（0以上）を先に、表（0以上）をあとに置く。タブのあるページでは、この並びをタブごとに見る
+        （統括ごとのタブに、その統括の判定カードの節と表を元の並びのまま入れるため・#724）。判定カードが無いページ
         （開いた問いが0枚・決まったカードをすべて表へ移したページ）は、表が1つ以上あればよい。"""
         allowed = self.kind_allowed("board", types, paths, ("decisions", "table"))
         dec = [i for i in allowed if types[i] == "decisions"]
         tab = [i for i in allowed if types[i] == "table"]
-        self.unnamed_tables_after_cards(types, paths, allowed, dec, "表は判定カードの節のあとに置く（いま決めることを上に置く）")
+        msg = "表は判定カードの節のあとに置く（いま決めることを上に置く）"
+        if self.has_tabs:
+            groups = {}
+            for i in allowed:
+                t = secs[i].get("tab") if isinstance(secs[i], dict) else None
+                groups.setdefault(t if isinstance(t, str) else None, []).append(i)
+            for g in groups.values():
+                self.unnamed_tables_after_cards(types, paths, g, [i for i in g if types[i] == "decisions"], msg)
+        else:
+            self.unnamed_tables_after_cards(types, paths, allowed, dec, msg)
         self.select_runs(types, paths, secs, dec)
         # 開いた問いが0枚の判断ボードは、表だけで置ける（番号の列の無い作業の表だけでもよい）。
         if not dec and not tab:
@@ -2459,16 +2469,18 @@ class Renderer:
         return "\n".join(h)
 
     def bar(self):
-        """上に貼り付く箱。タブの帯は、答える部品の帯と同じ箱に入れる（2つの貼り付く帯を重ねない）。
-        回答済みのページの知らせは貼り付かないので、帯は知らせのあとの別の箱に入れる。"""
+        """ヘッダーの下の帯。上に貼り付く箱（hp-bar）にはタブの帯だけを入れ、箱はタブのあるページにだけ置く。
+        全部推奨どおりの案内と保存の状態（hp-guide）と、回答済みのページの知らせは、貼り付かずに箱の前に置く（#724）。"""
         tabbar = self.tab_bar()
+        box = '<div class="hp-bar">%s</div>' % tabbar if tabbar else ""
         if not self.has_answer_part():
-            return '<div class="hp-bar">%s</div>' % tabbar if tabbar else ""
+            return box
         if self.answered:
-            notice = '<p class="hp-notice">%s</p>' % esc(self.L["text.answered_notice"])
-            return notice + ('\n<div class="hp-bar">%s</div>' % tabbar if tabbar else "")
-        return ('<div class="hp-bar"><p class="hp-allrec">%s</p><p class="hp-store" id="hp-store" aria-live="polite">%s</p>%s</div>'
-                % (esc(self.L["text.all_recommended"]), esc(self.L["text.store_connecting"]), tabbar))
+            lead = '<p class="hp-notice">%s</p>' % esc(self.L["text.answered_notice"])
+        else:
+            lead = ('<div class="hp-guide"><p class="hp-allrec">%s</p><p class="hp-store" id="hp-store" aria-live="polite">%s</p></div>'
+                    % (esc(self.L["text.all_recommended"]), esc(self.L["text.store_connecting"])))
+        return lead + ("\n" + box if box else "")
 
     def tab_bar(self):
         """タブの帯。段ごとに1行で、段の名前（あれば）を左に置く。タブは #<key> へのふつうのリンクで、JS が動かない表示では目次になる。
@@ -2487,7 +2499,7 @@ class Renderer:
         for ri, (name, tabs) in enumerate(rows):
             out.append('<div class="hp-tabrow">')
             if name is not None:
-                out.append('<span class="hp-tabrow-name" id="hp-tabrow-%d">%s</span>' % (ri, esc(name)))
+                out.append('<span class="hp-tabrow-name" id="hp-tabrow-%d" title="%s">%s</span>' % (ri, esc(name), esc(name)))
             out.append('<div class="hp-tabrow-tabs">')
             for t in tabs:
                 k = t["key"]
