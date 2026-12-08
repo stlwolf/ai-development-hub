@@ -407,6 +407,12 @@ follow-up の候補（起票はしない。統括への報告に書く）:
 - 実装SO の採否は「実装SO の採否（4回分）」の表にある。Copilot の未返信のスレッドは0件である（返信のあとに数え直した）。
 - `adfeaaa` で、置き直しを呼ぶ5つの試験ファイル（`test_launchd_job.sh` 214件・`test_oe_vitals.sh` 184件・`test_handoff_take.sh` 169件・`test_oe_register.sh` 79件・`test_oe_selfcheck.sh` 17件）が通った。engine の全試験を bash 5 と bash 3.2 で回し直した結果は、閉じる節の前に書く。
 
+## 全試験の回し直し（2026-12-09・Copilot の直しのあと）
+
+- engine の試験 60 ファイルを、bash 5.2.37 と bash 3.2.57 で回した。版は `203f5d9` で、コードは Copilot の直しの `adfeaaa` と同じである（あいだの commit は文書だけ）。置き直しを呼ぶ5つの試験ファイルの件数は GATE I3 の節と同じだった。
+- 両方の bash で、59 ファイルが通り、`test_prompt_receipt.sh` の [8] の1件（「ok を名乗った検査は 0 件」が 1 件）だけが落ちた。GATE I1-0 で変更の前から落ちていた件で、GATE I1 と `6ffdd05` の回では通っていた。同じ呼び方の `oe-selfcheck` を手で2回打つと、ok を名乗ったのは2回とも `screen-marker` だった。この検査は手元の tmux のペインの画面を読むので、開いているペインの状態で結果が変わる。この PR で足した `vitals-freshness` は `indeterminate` を返した。
+- 回す前後で本物の状態の写しを取り、同じだった。
+
 ## Closure（2026-12-09）
 
 tier: heavy（意図して起動した設計SO と実装SO・途中の方針転回・棄却した選択肢がある）。
@@ -418,10 +424,14 @@ tier: heavy（意図して起動した設計SO と実装SO・途中の方針転�
 - follow-up routing:
   - 拍動が見つからない回のうち、時刻の直しのあとも残る分の原因 → #735（統括が起票済み）。
   - 時間帯（TZ）の違う端末から見ると、生きている binding を death と判定しうる（lease の開始時刻が地方時の文字列）→ 起票の案を統括への報告に書く（`本文: 1回目: 2レーンとも refuted`）。
-  - `lib/lease.sh` の引き取りにも、`mkdir` のロックの古い引き取りと同じ形の隙間がある → 起票の案を統括への報告に書く（`本文: 2回目: Codex は refuted、Claude は not-refuted`）。
+  - `lib/lease.sh` の引き取りにも、`mkdir` のロックの古い引き取りと同じ形の隙間があるかもしれない → 起票の案を統括への報告に書く（`本文: 2回目: Codex は refuted、Claude は not-refuted`）。`本文なし: 2回目の Codex の指摘を見て気づいたもので、lease.sh は調べておらず本文に書いていなかった`
   - 強 SO で、1つのレーンが回ごとに前より狭い経路を挙げ続けるときの止め方（設計SO と実装SO の両方で4回で止め、owner が判断した）→ peer-ai-review のスキルの話で、このブランチの変更と関係ない仕組みなので、起票の案を統括への報告に書く（`本文: 実装SO の採否（4回分）`）。
   - engine の「人が手で打つ」手順の一覧から直す候補 → 統括が起票する（`本文: I2: decision と「人が手で打つ」手順の一覧（2026-12-08）`）。
   - マージのあとの移行 → 統括が行う（plan の DJ-7・decision の9番）。
+  - plan の段で挙げた follow-up の候補（`本文: P3: plan を draft PR に載せ、問いを送って止まる（2026-12-07）`）の行き先は次のとおり。拍動が見つからない残りは #735。`oe-confirm` のひな形の古い `launchctl load` は「人が手で打つ」の表に載せた。いまの `oe_hs_watchdogs` が本物の `launchctl list` を読む件は、次の項目（手元の Mac の状態で結果が変わる試験）にまとめた。残りの4件（起動の仕組みと statusLine が閾値や終了の時点で知らせる形・別の常駐か statusLine が見張りの鮮度を読む形・記録が古いときの `launchctl kickstart`・`wez notify` が TTY に書けないときの `send-text` の経路）と `cron.log` が大きくなり続ける件は、起票の案として統括への報告に書く。
+  - 試験の結果が手元の Mac の状態で変わる → 起票の案を統括への報告に書く。`test_prompt_receipt.sh` の [8] は変更の前から回ごとに通ったり落ちたりし、原因は手元の tmux の画面を読む `screen-marker` の検査である（`本文: 全試験の回し直し（2026-12-09・Copilot の直しのあと）`）。`oe_hs_watchdogs` は本物の `launchctl list` を読む（`本文: 3回目: Codex は refuted、Claude と Cursor は survived`）。
+  - 配るスキル `doc-flow-guardrail` の「統括が複数いるとき」の段落に、「見張りの `oe-vitals` は統括ごとに job を1本ずつ動かし、それぞれにその統括の席の宣言を渡す（job の登録は owner の手元）」が残っている。マージのあとは誤りになる。plan の範囲に無い直しなので、この PR に足すか（承認のあとの変更になる）、別に直すかを統括に問う（統括への報告に書く）。`本文なし: 閉じる節の外部チェックが #671 の plan を挙げたのを受けて grep で見つけた`
+  - #671 の plan の DJ-12 と移行の手順（2人目の job を owner が足す・やめるときに外す）→ 追わない。実行を終えた計画の記録で、いまの判断の正本は decision にあり、#671 の decision の8番と帰結には置き換えを書いてある（`本文: I2: decision と「人が手で打つ」手順の一覧（2026-12-08）`）。人が読んで従う手順は上の `doc-flow-guardrail` の段落なので、そちらを直す。`本文なし: 閉じる節の外部チェックの指摘で検討した`
   - `.bak` が無く、新しい job を読み込ませられず、そのとき前の job が読み込まれている（`print` が0）分岐は試験していない → 追わない。偽物の launchctl でこの状態を作れず、同じ形の「確かめられない」分岐は試験 [23] の後半で通っているため。`本文なし: 実装の途中で気づき、本文に書いていなかった`
 - 昇格の判定（frontmatter の `promotion` に1件ずつ置いた。理由は次のとおり）:
   - 統括の列挙の正本を lease の記録にする → required。decision の2番に入れた（`本文: lease の記録から統括を列挙できる`）。
@@ -434,18 +444,29 @@ tier: heavy（意図して起動した設計SO と実装SO・途中の方針転�
   - 実装SO を4回で止めて先へ進む → not-required。この PR の判断は plan の H3 と判断ボードの Q186 に記録した。止め方を一般化するかは follow-up に回した（`本文: 実装SO の採否（4回分）`）。
   - 時間帯（TZ）の違いによる誤判定をこの PR で直さない → not-required。master にもある仕組みで、直すかは follow-up の起票の案で決める（`本文: 1回目: 2レーンとも refuted`）。
 - status: stable（達成）。plan も stable にした。decision は I2 で stable にしてある。
-- evidence anchor: 生の SO の出力とレビューのログは、本体のチェックアウトの `tmp/726-vitals-single-job/peer-review/` にあり、揮発する。結論と採否は本文の「設計SO」と「実装SO」の節、採否の表、plan の H2・H3 に転記してある。
-- SO 証跡: 閉じる節の外部チェックの結果は、この節の末尾に書く。
+- evidence anchor: 生の SO の出力とレビューのログは、本体のチェックアウトの `tmp/726-vitals-single-job/peer-review/` にあり、揮発する。結論と採否は本文の「設計SO」と「実装SO」の節、採否の表、plan の H2・H3 に転記してある。GATE I1-0 で比べた本物の状態の基準の値は次のとおり（`本文: GATE I1-0: 試験を回す前の本物の状態と件数（2026-12-08）`）。`本文なし: 写しのファイルが tmp/ にしか無かったので転記した`
+  - `com.stlwolf.oe-vitals.plist` の sha256 は `f137b76045e489e71449966f781d4634730209fda8e94466125e8844016f0fce`、`com.stlwolf.oe-confirm.plist` は `a990ea19d4aca39e012483ea1240451281e88399c66d6e1fa2da91b7c1916be0`。
+  - `oe-vitals` の job の `program` は `<本体のチェックアウト>/projects/orchestration-engine/bin/oe-vitals` で、`arguments` はそのパスだけ（引数なし）。
+  - `oe-confirm` の job の `program` は `<本体のチェックアウト>/projects/orchestration-engine/bin/oe-confirm` で、`arguments` はそのパスと `--notify --write-latest --reports <本体のチェックアウト>/.oe`。
+  - 見張りの記録の置き場のファイルは `cron.log` と `seen` の2つ。
+- SO 証跡: 閉じる節の外部チェックを `so-compare` の Codex のレーンで1回当てた（`gpt-6.2-sol`・`tool_status=not_observed`・出力は本体のチェックアウトの `tmp/726-vitals-single-job/peer-review/so-closure/` で揮発する）。判定は needs-fix の4点で、全部を本文の行と照らして採った。失敗の項目に本文への参照が足りない（「事実・失敗」に7項目を足した）、plan の段の follow-up の候補と、Copilot の直しのあとの全試験の結果が無い（follow-up routing と「全試験の回し直し」の節）、GATE I1-0 の基準の値が tmp/ にしか無い（evidence anchor に転記）、#726 の decision の5番と README が `.bak` の無い場合を書いていない・plan に Copilot の直しが無い・#671 の plan に古い手順が残る（前の2つは直し、#671 の plan は追わない）。#671 の plan を確かめる途中で、配るスキル `doc-flow-guardrail` の同じ古い手順を見つけた（follow-up routing）。
 - 観測の書き戻し: brief に注入された3件（`01KZKBS28N0D8JF7DKYF9MW56C`・`01KZVHE0KJ12W3NG6A4R0WSWS4`・`01M00KCCHNMFPHP5HAGX2DZ1MK`）に、ref `#726` で1件ずつ足した。3件とも `followed` で、それぞれの根拠は観測の note にある。
-- 認識合わせの抜け: 着手時の認識合わせに無かった要件で、あとから見つかったものは無い。実装SO と Copilot が挙げたのは、決めた要件を満たす実装の細部だった。
+- 認識合わせの抜け: 1件ある。人が手で job を足す工程をなくすなら、その工程を説明している配るスキル（`doc-flow-guardrail`）の文も直す必要があったが、着手時の認識合わせと plan の範囲に無かった。行き先は上の follow-up routing の `doc-flow-guardrail` の項目で、issue-intake の固定の問い（仕組みを変えるとき、その仕組みを説明している配るスキルの文も範囲に入れるか）に足す案も統括への報告に書く。実装SO と Copilot が挙げたものは、決めた要件を満たす実装の細部だった。`本文なし: 閉じる節の外部チェックのあとに見つけた`
 
 ### 事実・失敗
 
 - 2回目の報告で「shellcheck の警告は0件」と書いたが、`-x` を付けた回し方だけの結果だった（`本文: 2回目: Codex は refuted、Claude は not-refuted`）。
-- 統括に送った「全試験が bash 5 と 3.2 で通った」は、送った版（`d6f54d7`）の1つ前の版の結果だった。送ったあとに回し直して、`6ffdd05`（コードは `d6f54d7` と同じ）でも通ることを確かめた。`本文なし: 統括とのやりとりの中で起き、本文に書いていなかった`
+- 統括に送った「全試験が bash 5 と 3.2 で通った」は、送った版（`d6f54d7`）より前の `c55b5d5` の結果で、あいだの `a73022a` のコードの直し（実装SO の4回目の直し）を含んでいなかった。送ったあとに回し直して、`6ffdd05`（コードは `d6f54d7` と同じ）でも通ることを確かめた。`本文なし: 統括とのやりとりの中で起き、本文に書いていなかった`
 - 実装SO の1回目の must-fix（試験の形の守りの抜け道）は本物に届く経路だったので、peer-ai-review の「合意のあとに直す」を待たずに直した（`本文: 1回目: 2レーンとも refuted`）。
 - 通し試験 [27] で、`XPC_SERVICE_NAME` を prefix の代入で渡すと子に届かず、別の理由で落ちた。`env` で渡す既存の形に合わせた。`本文なし: I3 の直しの途中で起き、本文に書いていなかった`
 - 実装SO の4回は、まだ無いディレクトリの後ろの `..` の経路を挙げず、Copilot が挙げた（`本文: I3 の続き: PR を ready にし、Copilot のレビューを1回受けた（2026-12-09）`）。
+- 初版の推奨は、確定の前のゼロベースの代替探索で2レーンとも反証された（`本文: P2: ゼロベースの代替探索（2026-12-07・確定の前）`）。
+- 設計SO は4回とも Codex が反証し、全レーンの合意を待たずに4回で止めた。初版の「engine の試験はどれも `HOME` を差し替えている」は、grep で確かめずに置いた誤りだった（`本文: P2: 設計SO の結論（2026-12-07）`・`本文: 3回目: Codex は refuted、Claude と Cursor は survived`・`本文: 4回目（確認の回）: Codex は refuted、Claude と Cursor は survived`）。
+- `plutil -extract … raw` が値のあとに改行を付けるので、置いた直後の確かめが必ず「確かめられない」になっていた。試験が見つけた（`本文: I1-1 から I1-3: 偽物の launchctl・置き直しの lib・全員を見る走査（2026-12-08）`）。
+- I1-3 の実装は、plan の DJ-5 が決めた「走査を始めた時刻より前に書かれた `reinstall-pending.json` だけを受け持つ」条件を見ていなかった（`本文: 直したこと: 走査を始めたあとに書かれた reinstall-pending.json（2026-12-08）`）。
+- 受入 A3 のうち2つ（ロックを取ったあとの確かめ直し・記録が古いだけでは置き直さない）は、実装にあるのに試験が無かった（`本文: GATE I2: 受入 A1〜A9（2026-12-08）`）。
+- `test_prompt_receipt.sh` の [8] は、変更の前から、回ごとに通ったり落ちたりする。ok を名乗るのは、手元の tmux の画面を読む `screen-marker` だった（`本文: GATE I1-0: 試験を回す前の本物の状態と件数（2026-12-08）`・`本文: 全試験の回し直し（2026-12-09・Copilot の直しのあと）`）。
+- 実装SO の4回目の2件の直しは、SO で確かめ直していない（`本文: 4回目（目安を1回超えた確認の回）: Codex は refuted、Claude は not-refuted`）。
 
 ### 決定と根拠
 
@@ -453,8 +474,8 @@ tier: heavy（意図して起動した設計SO と実装SO・途中の方針転�
 
 ### 原則
 
-- 親で守りを通して子に操作させる形では、操作する側で守りを通し直す（knowledge item `01M9B4VDJ6372V6JBKQ17M7Z3K`）。
-- 本物の前後比較は、何もしないで2回写しを取って同じになるものだけをゲートに入れる（knowledge item `01M9B4VDJJR45QXEBPFCSC5G6R`）。
+- 親で守りを通して子に操作させる形では、操作する側で守りを通し直す（knowledge item `01M9B4VDJ6372V6JBKQ17M7Z3K`・`本文: 3回目: Codex は refuted、Claude は not-refuted`）。
+- 本物の前後比較は、何もしないで2回写しを取って同じになるものだけをゲートに入れる（knowledge item `01M9B4VDJJR45QXEBPFCSC5G6R`・`本文: 2回目: Codex は refuted、Claude と Cursor は survived`）。
 - 守りは「パスの文字列」でなく「実行されたときに何が起きるか」で書く。相対パス・symlink・途中の `..`・まだ無い部分の `..` は、どれも文字列では HOME の下や偽物に見えて、実行すると別の場所に届いた（`本文: I3 の続き: PR を ready にし、Copilot のレビューを1回受けた（2026-12-09）`）。
 
 ### 蒸留シグナル
