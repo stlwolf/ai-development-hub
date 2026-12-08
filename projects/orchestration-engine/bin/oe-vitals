@@ -70,7 +70,7 @@
 #   --all が書くもの（OE_VITALS_NOTIFY=0 ならどれも書かない）: 知らせが届いたときの seen・--write-latest の走査の
 #   blind-since（拍動が見つからない状態が始まった時刻）・launchd から動いた --write-latest の走査だけの latest.json
 #   （oe-selfcheck の vitals-freshness が古さを読む）。置き直しのあとの reinstall-pending.json は同じ走査が受け持って
-#   「見張りを置き直した」を知らせ、届いたら消す。job の置き方と戻し方は bin/README.md の oe-vitals の節にある。
+#   「見張りを置き直した」を知らせ、届いて seen に書けたら消す。job の置き方と戻し方は bin/README.md の oe-vitals の節にある。
 #
 # 既知の制約（新規導入でなく producer 契約 / 環境由来・開示）:
 #   - board 突合は sidecar の `pane` が埋まっている前提。producer は pane=${TMUX_PANE:-} を書くため、
@@ -366,8 +366,16 @@ run_all() {
     fi
     if [[ -n "$pending_json" ]]; then
       pending_id="$(printf '%s' "$pending_json" | jq -r '.id')"
-      while IFS= read -r row; do [[ -n "$row" ]] && backlog_keys="${backlog_keys}${row} "; done \
-        < <(printf '%s' "$pending_json" | jq -r '.backlog[]? | "\(.lease_id)/\(.generation)/\(.pid)/\(.started | gsub(" +"; " "))"' | tr ' ' '_')
+      if seen_has "reinstall|${pending_id}"; then
+        # 前の走査が知らせて seen に書いたが、reinstall-pending.json を消せなかった場合。二度は知らせず、積み残しの
+        # 振り分けにも使わない（使うと、そのあとで本当に落ちた binding を知らせなくなる・実装SO の3回目の指摘）。消し直す。
+        echo "oe-vitals: 置き直しの知らせ（識別子 ${pending_id}）は seen にあるので、知らせず積み残しにも使わない。reinstall-pending.json を消し直す。"
+        if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
+        pending_id=""; pending_json=""
+      else
+        while IFS= read -r row; do [[ -n "$row" ]] && backlog_keys="${backlog_keys}${row} "; done \
+          < <(printf '%s' "$pending_json" | jq -r '.backlog[]? | "\(.lease_id)/\(.generation)/\(.pid)/\(.started | gsub(" +"; " "))"' | tr ' ' '_')
+      fi
     fi
   fi
 
@@ -397,7 +405,7 @@ run_all() {
   [[ "$lookup_now" =~ ^[0-9]+$ ]] || lookup_now="$(date +%s)"
 
   echo "oe-vitals: 開いている統括 ${n} 人（lease の記録: ${OE_LEASE_DIR:-決まらない}）"
-  local plive pick prc ts ctx pane spid sid age kind reason verdict
+  local plive pick prc ts ctx pane sid age reason verdict
   local -a sid_arr
   for ((i = 0; i < n; i++)); do
     verdict=""; reason=""; ctx=""; age=""; pane=""; sid=""
@@ -416,7 +424,7 @@ run_all() {
         pick=""; prc=1
       fi
       if [[ "$prc" -eq 0 ]]; then
-        IFS=$'\t' read -r ts ctx pane spid sid <<< "$pick"
+        IFS=$'\t' read -r ts ctx pane _ sid <<< "$pick"
         [[ "$ts" =~ ^[0-9]+$ ]] || ts=0
         age=$(( lookup_now - ts )); [[ "$age" -lt 0 ]] && age=0
       else
@@ -448,7 +456,8 @@ run_all() {
   # --- blind（拍動が見つからない状態が窓より長く続いた統括）---
   local blind_file="${SEEN_DIR}/blind-since" blind_new="" first k
   local -a N_KIND=() N_KEY=() N_LINE=() N_IDX=() N_DISP=()
-  if [[ "$WRITE_LATEST" == "1" && "$notify" == "1" && -n "$OE_EVENT_DIR" ]]; then
+  # blind の時計は launchd から動いた --write-latest の走査だけが進める（手で打った走査が時計を始めたり消したりしない・実装SO の指摘）。
+  if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" ]]; then
     for ((i = 0; i < n; i++)); do
       [[ "${V_VERDICT[$i]}" == "heartbeat-not-found" ]] || continue
       first="$(grep -m1 "^${L_ID[$i]}|${L_GEN[$i]}|" "$blind_file" 2>/dev/null | cut -d'|' -f3)" || first=""
@@ -471,6 +480,7 @@ run_all() {
 
   # --- 新しく知らせること（context と death）---
   local bkey backlog_disp="" backlog_n=0
+  local -a B_SEEN=()
   for ((i = 0; i < n; i++)); do
     case "${V_VERDICT[$i]}" in
       context)
@@ -483,6 +493,7 @@ run_all() {
         bkey="${L_ID[$i]}/${L_GEN[$i]}/${L_PID[$i]}/$(squeeze "${L_ST[$i]}" | tr ' ' '_')"
         # 置き直しの直後の最初の走査では、reinstall-pending.json を書いた時点で落ちていた binding（積み残し）を個別に知らせず、「置き直した」に人数で載せる。
         if [[ -n "$pending_id" && "$backlog_keys" == *" ${bkey} "* ]]; then
+          B_SEEN+=("$k")
           backlog_n=$((backlog_n + 1))
           [[ "$backlog_n" -le 5 ]] && backlog_disp="${backlog_disp}${backlog_disp:+, }${L_DISP[$i]}"
           continue
@@ -492,14 +503,12 @@ run_all() {
         N_LINE+=("death ${L_DISP[$i]}（binding のプロセス ${L_PID[$i]} が無い・gen ${L_GEN[$i]}・lease …${L_ID[$i]: -6}）") ;;
     esac
   done
-  # 積み残しのうち、もう開いていない lease の分も人数に入れる（reinstall-pending.json を書いたあとに閉じられた lease）。
-  if [[ -n "$pending_id" ]]; then
-    local pb; pb="$(printf '%s' "$pending_json" | jq -r '.backlog | length' 2>/dev/null || echo 0)"
-    [[ "$pb" =~ ^[0-9]+$ && "$pb" -gt "$backlog_n" ]] && backlog_n="$pb"
-  fi
+  # 積み残しの人数と seen に入れるキーは、この走査も death と判定して突き合ったものだけにする。置き直した側が積み残しに
+  # 入れても、この走査で生きていると判定した binding（時間帯の違う端末から置き直した場合など）は seen に入れない。入れると、
+  # その binding がのちに本当に落ちたときの知らせを止めてしまう（実装SO の2回目の指摘）。閉じられた lease も数えない。
 
   # --- 知らせる ---
-  local last_title="" last_rc="" last_at="" title body m cnt
+  local last_title="" last_rc="" last_at="" title body m cnt pending_consumed=0
   local -a SENT_KEYS=()
   if [[ "$notify" == "1" ]] && command -v wez >/dev/null 2>&1; then
     if [[ -n "$pending_id" ]]; then
@@ -511,10 +520,12 @@ run_all() {
       last_title="$title"; last_rc="$m"; last_at="$(date +%s)"
       echo "oe-vitals: 置き直しの知らせ（識別子 ${pending_id}）: wez notify rc=${m}"
       if [[ "$m" -eq 0 ]]; then
-        # 積み残しの binding を seen に入れ、以後は個別に知らせない。reinstall-pending.json は、同じ識別子のままなら消す。
-        while IFS= read -r k; do [[ -n "$k" ]] && SENT_KEYS+=("$k"); done < <(printf '%s' "$pending_json" | jq -r '.backlog[]? | "death|\(.lease_id)|\(.generation)|\(.pid)|\(.started | gsub(" +"; " "))"')
+        # この走査が積み残しと突き合わせた death を seen に入れ、以後は個別に知らせない。
+        for ((j = 0; j < ${#B_SEEN[@]}; j++)); do SENT_KEYS+=("${B_SEEN[$j]}"); done
         SENT_KEYS+=("reinstall|${pending_id}")
-        if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
+        # reinstall-pending.json は、積み残しのキーを seen に書けたと確かめてから消す（下の seen の書き込みのあと）。
+        # 先に消すと、seen を書けなかったときに次の走査が積み残しを個別の death として知らせる（実装SO の指摘）。
+        pending_consumed=1
       fi
     fi
     # death は送る直前に lease を読み直し、まだ開いていて generation と binding が同じものだけを残す（交代の途中の取り違えを避ける）。
@@ -560,9 +571,19 @@ run_all() {
   elif [[ "${#N_KEY[@]}" -gt 0 ]]; then
     for ((j = 0; j < ${#N_KEY[@]}; j++)); do echo "  FLAG ${N_LINE[$j]}（知らせていない: $( [[ "$notify" == "0" ]] && echo 'OE_VITALS_NOTIFY=0' || echo 'wez が無い' )）"; done
   fi
+  local seen_ok=0
   if [[ "${#SENT_KEYS[@]}" -gt 0 && -n "$OE_EVENT_DIR" ]]; then
-    if mkdir -p "$SEEN_DIR" 2>/dev/null; then printf '%s\n' "${SENT_KEYS[@]}" >> "$SEEN_FILE" 2>/dev/null || true
+    if mkdir -p "$SEEN_DIR" 2>/dev/null; then
+      if printf '%s\n' "${SENT_KEYS[@]}" >> "$SEEN_FILE" 2>/dev/null; then seen_ok=1
+      else err "seen を書けませんでした（${SEEN_FILE}）— 二重通知抑止は無効・検知は継続"; fi
     else err "seen cache dir を作成できませんでした（${SEEN_DIR}）— 二重通知抑止は無効・検知は継続"; fi
+  fi
+  if [[ "$pending_consumed" == "1" ]]; then
+    if [[ "$seen_ok" == "1" ]]; then
+      if [[ "$(jq -r '.id // empty' "$pending_file" 2>/dev/null)" == "$pending_id" ]]; then rm -f "$pending_file" 2>/dev/null || true; fi
+    else
+      echo "oe-vitals: seen を書けなかったので reinstall-pending.json を残す（次の走査がもう一度「置き直した」を知らせうる）。"
+    fi
   fi
 
   # --- latest.json（launchd から動いた --write-latest の走査だけ）---

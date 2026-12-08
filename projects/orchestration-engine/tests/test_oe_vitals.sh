@@ -564,6 +564,8 @@ ckf "--write-latest の無い launchd の走査も reinstall-pending.json を受
 echo "[39] #726: 拍動が見つからない状態が窓より長く続いた統括に blind を1回だけ知らせる（sidecar を1度も書かない統括も）"
 mkall a39
 mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+OUT="$(runall "$((NOW - 3000))" --write-latest)"
+ckf "手で --write-latest を付けた走査は blind の記録を書かない（実装SO の指摘）" test ! -e "$EV/oe-vitals/blind-since"
 OUT="$(XPC=1 runall "$NOW" --write-latest)"
 ck  "最初の回は知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
 ckc "最初に見つからなかった時刻を残す" "$(cat "$EV/oe-vitals/blind-since")" "${LA1}|4|${NOW}"
@@ -619,6 +621,53 @@ rc=0; OUT="$(inst43)" || rc=$?
 ck  "2回目も rc 0" "0" "$rc"
 ckc "2回目は unchanged" "$OUT" "oe-vitals install: unchanged"
 ck  "bootstrap は1回だけ" "1" "$(grep -c '^bootstrap' "$I43/lc.log")"
+
+echo "[44] #726: seen を書けなかった回は reinstall-pending.json を消さず、seen に知らせ済みとあれば二度は知らせない（実装SO の指摘）"
+mkall a44
+mksup "$LA2" "$WSA" "pages" 1 2401 "$SA" sid-a2
+mkdir -p "$EV/oe-vitals/seen"
+jq -cn --arg l "$LA2" --arg st "$SA" '{id:"20261208T150000-aa44", written_at_epoch:1, backlog:[{lease_id:$l, generation:1, pid:"2401", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ckc "置き直しを知らせる" "$(cat "$WEZ_LOG")" "見張りを置き直した"
+ckf "seen を書けなければ reinstall-pending.json を消さない" test -e "$EV/oe-vitals/reinstall-pending.json"
+ckc "残したと出す" "$OUT" "reinstall-pending.json を残す"
+rmdir "$EV/oe-vitals/seen"
+printf '%s\n' "death|${LA2}|1|2401|$(printf '%s' "$SA" | tr -s ' ')" "reinstall|20261208T150000-aa44" > "$EV/oe-vitals/seen"
+: > "$WEZ_LOG"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ck  "seen に知らせ済みとあれば二度は知らせない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+ckf "消し直す" test ! -e "$EV/oe-vitals/reinstall-pending.json"
+
+echo "[45] #726: 積み残しに入っていても、この走査で生きていると判定した binding は seen に入れず人数にも数えない（のちに落ちたら個別に知らせる・実装SO の2回目の指摘）"
+mkall a45
+LC1=01CCCCCCCCCCCCCCCCCCCCC001; LC2=01CCCCCCCCCCCCCCCCCCCCC002
+fake_proc_add 2611 "$SA" claude ttys061 2611
+mksup "$LC1" "$WSA" "" 2 2611 "$SA" sid-c1; mksup "$LC2" "$WSB" "" 1 2612 "$SA" ""
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg a "$LC1" --arg b "$LC2" --arg st "$SA" '{id:"20261208T160000-cc45", written_at_epoch:1,
+  backlog:[{lease_id:$a, generation:2, pid:"2611", started:$st}, {lease_id:$b, generation:1, pid:"2612", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ckc "人数はこの走査も death と判定した1人" "$(cat "$WEZ_LOG")" "開いたまま落ちている統括 1 人（beta-repo/名前なし）"
+ckc "落ちていた binding は seen に入れる" "$(cat "$EV/oe-vitals/seen")" "death|${LC2}|1|2612|"
+ncc "生きていた binding は seen に入れない" "$(cat "$EV/oe-vitals/seen")" "death|${LC1}|2|2611|"
+fake_proc_del 2611
+: > "$WEZ_LOG"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ckc "その binding がのちに落ちたら個別に知らせる" "$(cat "$WEZ_LOG")" "process death · alpha-repo/名前なし"
+
+echo "[46] #726: 知らせ済み（seen に reinstall|<識別子> がある）の reinstall-pending.json が残っていても、積み残しに使わず、落ちた binding を個別に知らせる（実装SO の3回目の指摘）"
+mkall a46
+LD1=01DDDDDDDDDDDDDDDDDDDDD001
+mksup "$LD1" "$WSB" "" 1 2621 "$SA" ""
+mkdir -p "$EV/oe-vitals"
+jq -cn --arg a "$LD1" --arg st "$SA" '{id:"20261208T170000-dd46", written_at_epoch:1,
+  backlog:[{lease_id:$a, generation:1, pid:"2621", started:$st}]}' > "$EV/oe-vitals/reinstall-pending.json"
+printf '%s\n' "reinstall|20261208T170000-dd46" > "$EV/oe-vitals/seen"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ncc "知らせ済みなら置き直しを二度は知らせない" "$(cat "$WEZ_LOG")" "見張りを置き直した"
+ckc "積み残しに入っていた binding の death を個別に知らせる" "$(cat "$WEZ_LOG")" "process death · beta-repo/名前なし"
+ckc "知らせず積み残しにも使わないと出す" "$OUT" "知らせず積み残しにも使わない"
+ckf "消し直す（知らせ済み）" test ! -e "$EV/oe-vitals/reinstall-pending.json"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
