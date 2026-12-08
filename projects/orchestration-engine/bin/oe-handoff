@@ -273,6 +273,26 @@ if [ -z "$WORKSPACE" ]; then
 fi
 [ -d "$WORKSPACE" ] || { err "workspace がありません: ${WORKSPACE}"; exit 2; }
 
+# prepare が自分のプロセスを binding に持つ統括の lease を引けなかったとき、状況を見分けて次の手を出す（#710 の DJ-4）。
+#   退任した generation の binding（後継の take が lease を進めたあと）・session_id で引ける lease の binding が自分でない
+#   （claude --resume で戻ったあと）・どれでもない、の3つ。
+_prepare_no_lease() { # <pid> <started>
+  local r sid
+  if r="$(_lease_retired_by_proc "$1" "$2")"; then
+    err "自分のプロセスは、lease ${r%%"$_OE_TPI_TAB"*} の退任した generation ${r#*"$_OE_TPI_TAB"} の binding です（後継の take が lease を進めたあと）。prepare は打ち直せません。何も書いていません"
+    err "retire の下見が食い違いを出したなら、引き継ぎ文書の「前任の自己申告」の節を手で直し、後継が retire の下見を打ち直してください"
+    return 0
+  fi
+  sid="${CLAUDE_CODE_SESSION_ID:-}"
+  if [ -n "$sid" ] && r="$(oe_lease_find_by_session "$sid" 2>/dev/null)"; then
+    err "session_id ${sid} の lease（${r%%"$_OE_TPI_TAB"*}）はありますが、その binding が自分のプロセスではありません（claude --resume で戻ったあと）。何も書いていません"
+    err "oe recover で binding を自分に張り替えてから、prepare を打ち直してください"
+    return 0
+  fi
+  err "自分のプロセスを binding に持つ統括の lease がありません。何も書いていません"
+  err "oe register root で席を取り、oe lease whoami で lease ができたことを確かめてから、prepare を打ち直してください"
+}
+
 cmd_prepare() {
   if [ -z "$OUT" ]; then
     if [ -n "${OE_HANDOFF_FILE:-}" ]; then OUT="$OE_HANDOFF_FILE"
@@ -285,6 +305,58 @@ cmd_prepare() {
     exit 2
   fi
   [ -f "$TEMPLATE" ] || { err "テンプレートがありません: ${TEMPLATE}"; exit 2; }
+
+  # --- #710: 退任の申告を書く前の確かめ（何も書かない段。置き場もまだ作らない） ---
+  # 退任の申告を書けるのは、いまの generation の binding 本人だけである（DJ-4）。期限の設定・自分のプロセス・自分の
+  # 統括の lease・前任のペインのフォアグラウンドのプロセスが自分か・同じ文書を指すほかの統括の有効な退任の申告
+  # （DJ-9）を、置き場を作る前に確かめる。外れたら、引き継ぎ文書も lease も書かずに止まる。
+  local me_pid me_st me_lid me_hits fg fg_pid fg_st others drc
+  oe_lease_declaration_ttl >/dev/null \
+    || { err "OE_LEASE_DECLARATION_TTL_SEC が正の整数ではありません（${OE_LEASE_DECLARATION_TTL_SEC:-}）。何も書いていません"; exit 2; }
+  me_pid="${CLAUDE_PID:-}"
+  case "$me_pid" in
+    ''|*[!0-9]*)
+      err "自分のプロセスが分かりません（CLAUDE_PID が無い）。退任の申告は統括の claude のセッションからしか書けません。何も書いていません"
+      exit 1 ;;
+  esac
+  me_st="$(oe_tpi_proc_started "$me_pid" 2>/dev/null)" \
+    || { err "自分のプロセス（pid ${me_pid}）の開始時刻を読めません。何も書いていません"; exit 1; }
+  if ! me_hits="$(oe_lease_find_by_binding "$me_pid" "$me_st" 2>/dev/null)"; then
+    _prepare_no_lease "$me_pid" "$me_st"; exit 1
+  fi
+  if [ "$(printf '%s\n' "$me_hits" | grep -c .)" -ne 1 ]; then
+    err "自分のプロセスを binding に持つ lease が複数あります: $(printf '%s' "$me_hits" | tr '\n' ' ')（oe-lease show で確かめてください）。何も書いていません"
+    exit 1
+  fi
+  me_lid="$me_hits"
+  if [ "$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.kind // ""' 2>/dev/null)" != "supervisor" ]; then
+    err "自分のプロセスを binding に持つ lease（${me_lid}）は統括の lease ではありません。prepare は統括のセッションで打ちます。何も書いていません"
+    exit 1
+  fi
+  if ! fg="$(oe_tpi_pane_foreground "$PREDECESSOR" 2>/dev/null)"; then
+    err "前任のペイン ${PREDECESSOR} のフォアグラウンドのプロセスを確かめられません。何も書いていません"
+    exit 1
+  fi
+  fg_pid="${fg%%"$_OE_TPI_TAB"*}"; fg_st="${fg#*"$_OE_TPI_TAB"}"
+  if [ "$fg_pid" != "$me_pid" ] || [ "$(_oe_tpi_norm "$fg_st")" != "$(_oe_tpi_norm "$me_st")" ]; then
+    err "前任のペイン ${PREDECESSOR} のフォアグラウンドのプロセス（pid ${fg_pid}）が自分（pid ${me_pid}）ではありません。何も書いていません"
+    err "prepare は前任が自分のペインで打ちます（--predecessor に別のペインを渡さない）"
+    exit 1
+  fi
+  HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
+  others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
+  if [ -n "$others" ]; then
+    err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。何も書いていません"
+    err "別の置き場を --out で渡してください。その統括が止まっている（退任の申告のあとにプロセスが死に、まだ復帰していない）なら、その統括の oe recover か、退任の申告の期限が切れるのを待ってください"
+    exit 1
+  fi
+  # 文書を書く前に、いまの generation の退任の申告を消す（DJ-6）。打ち直しが途中で止まっても、前の退任の申告が
+  # 新しい文書を指したまま残らない。新しい退任の申告は、文書を置き終えてから最後の段で書く。
+  if ! oe_lease_clear_retire "$me_lid" "$me_pid" "$me_st"; then
+    drc=$?
+    err "いまの退任の申告を消せませんでした（lease ${me_lid}・rc ${drc}）。何も書いていません"
+    exit 1
+  fi
 
   # --- 状態を集める（read-only） ---
   SPID="$(oe_hs_server_pid)"
@@ -315,7 +387,7 @@ cmd_prepare() {
       prest="${pl#*"$_OE_TPI_TAB"}"
       # shellcheck disable=SC2016
       PRED_BIND_LINE="$(printf -- '- 前任の binding: pid `%s`・開始 `%s`' "${prest%%"$_OE_TPI_TAB"*}" "${prest#*"$_OE_TPI_TAB"}")" ;;
-    1) PRED_LEASE_LINE='- 前任の lease: 記録が無い（take が前任のペインのフォアグラウンドのプロセスを binding にして作る）' ;;
+    1) PRED_LEASE_LINE='- 前任の lease: 記録が無い（take は止まる。前任のセッションで oe register root を打ってから prepare を打ち直す）' ;;
     3) PRED_LEASE_LINE='- 前任の lease: 同じプロセスを binding に持つ lease が複数ある（take は止まる。oe-lease show で確かめる）' ;;
     *) PRED_LEASE_LINE='- 前任の lease: ペインのフォアグラウンドのプロセスを確かめられなかった' ;;
   esac
@@ -410,12 +482,15 @@ cmd_prepare() {
 
   # --- 書き出し（引き継ぎ文書だけを書く） ---
   mkdir -p "$(dirname "$OUT")" 2>/dev/null || { err "置き場を作れません: $(dirname "$OUT")"; exit 2; }
-  if [ ! -f "$OUT" ]; then
-    # 引き継ぎ文書は「会話にしか無かったもの」を載せる。umask 任せにせず最初から絞る。
-    if ! ( umask 077; cp "$TEMPLATE" "$OUT" ); then err "テンプレートを置けません: ${OUT}"; exit 2; fi
+  # 引き継ぎ文書は「会話にしか無かったもの」を載せる。umask 任せにせず最初から絞る。
+  # ひな形は在れば失敗する作り方（noclobber）で置く（#710 の DJ-6）。在るかを確かめてから cp で書くと、確かめたあと
+  # 書くまでのあいだに別の prepare が文書を作って人が書く節が埋まったとき、ひな形で上書きして人が書いた節を消す。
+  if ( set -C; umask 077; cat "$TEMPLATE" >"$OUT" ) 2>/dev/null; then
     CREATED=1
-  else
+  elif [ -f "$OUT" ]; then
     CREATED=0
+  else
+    err "テンプレートを置けません: ${OUT}"; exit 2
   fi
 
   # 目印は「在るか」だけでなく「1組だけか」「順序が正しいか」まで見る。
@@ -481,6 +556,19 @@ cmd_prepare() {
   mv -f "$TMP" "$OUT" || { err "書き戻せませんでした: ${OUT}"; exit 2; }
   rm -f "$MACHINE_FILE"
 
+  # --- 最後の段: 自分の lease のいまの generation に退任の申告を書く（#710 の DJ-2・DJ-6・DJ-9） ---
+  # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作る前は親のディレクトリが無いことがあるので、
+  # ここで計算し直す）。後継の take は、start から受け取ったこのパスを --handoff で渡す。
+  HANDOFF_ABS="$(_oe_supervisor_abs "$OUT")"
+  if ! oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS"; then
+    drc=$?
+    err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
+    err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
+    exit 1
+  fi
+  DECL_INFO="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.current_generation as $g | .generations[] | select(.generation == $g)
+    | "generation \($g)・期限 \(.retire_declaration.expires_at // "?")（UTC）"' 2>/dev/null)" || DECL_INFO=""
+
   # --- 表示 ---
   printf '=== oe-handoff prepare ===\n'
   if [ "$CREATED" -eq 1 ]; then
@@ -490,11 +578,15 @@ cmd_prepare() {
   fi
   printf '前任 %s / session_id %s / context%% %s / 生きた委譲子 %s 件\n' \
     "$PREDECESSOR" "$SID" "$CTX" "$CHILD_COUNT"
+  printf '退任の申告を lease %s に書きました（%s・文書 %s）\n' "$me_lid" "${DECL_INFO:-?}" "$HANDOFF_ABS"
   printf '\n'
   printf '次にやること:\n'
   printf '  1. %s の「人が書く」節を埋める（機械の節は触らない）\n' "$OUT"
   printf '     とくに「渡らないもの」と自己申告の残余は、ここでしか書けません。\n'
-  printf '  2. oe-handoff start で後継のペインを起こす\n'
+  printf '  2. oe-handoff start で後継のペインを起こす（文書を既定から動かしたなら --handoff %s を付ける）\n' "$HANDOFF_ABS"
+  printf '     後継の take は、start から受け取った文書のパスを --handoff で渡す。退任の申告の期限を過ぎると take は止まるので、\n'
+  printf '     そのときは prepare を打ち直す（人が書いた節は消えない・退任の申告も書き直される）。\n'
+  printf '     prepare が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、prepare を打ち直す。\n'
   if [ "$SID" = "unknown" ]; then
     # **session_id が引けないことは交代を止めない**（owner 裁定 2026-09-13・2件目）。
     # 以前はここで「まだ交代できません」と言っていた。根拠は「引けない＝停止が取り消せない」

@@ -216,16 +216,25 @@ echo "=== (E) prepare: 機械の節に lease の記録の表示が出る ==="
 rm -rf "$OE_LEASE_DIR"; mkdir -p "$OE_LEASE_DIR"
 P="$(lib oe_lease_create supervisor cockpit "$WS" "" 7)"; lib oe_lease_bind "$P" 0 910 "$S910" claude
 rm -f "$HANDOFF"
-TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" >/dev/null 2>&1 || true
+# #710: prepare は自分のプロセス（CLAUDE_PID）を binding に持つ統括の lease に退任の申告を書く。CLAUDE_PID が無ければ止まる
+set +e; oute="$(TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" 2>&1)"; rce=$?; set -e
+ck  "#710: CLAUDE_PID が無ければ 1 で止まる" "1" "$rce"
+ckc "#710: 理由を言う" "$oute" "CLAUDE_PID が無い"
+ck  "#710: 文書を作らない" "no" "$([ -f "$HANDOFF" ] && echo yes || echo no)"
+set +e; CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" >/dev/null 2>&1; rce=$?; set -e
+ck  "#710: CLAUDE_PID を渡せば 0 で終わる" "0" "$rce"
 m="$(sed -n '/oe-handoff:machine:begin/,/oe-handoff:machine:end/p' "$HANDOFF")"
 ckc "lease_id と generation を出す" "$m" "- 前任の lease: \`${P}\`（generation \`7\`）"
 ckc "binding を出す" "$m" "- 前任の binding: pid \`910\`"
 ckc "表示だと書く" "$m" "この節は表示である"
 nck "ペインの pid の行は出さない" "$m" "前任のペインの pid"
+ck  "#710: 退任の申告を書く" "valid" "$(lib oe_lease_declaration_state "$(cat "$OE_LEASE_DIR/$P.json")" "$(cd -P "$(dirname "$HANDOFF")" && pwd)/$(basename "$HANDOFF")")"
 fake_proc_del 910
 rm -f "$HANDOFF"
-TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" >/dev/null 2>&1 || true
-ckc "プロセスを確かめられなければそう書く" "$(cat "$HANDOFF")" "- 前任の lease: ペインのフォアグラウンドのプロセスを確かめられなかった"
+set +e; oute="$(CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" 2>&1)"; rce=$?; set -e
+ck  "#710: 自分のプロセスを確かめられなければ 1 で止まる" "1" "$rce"
+ckc "#710: 理由を言う（開始時刻を読めない）" "$oute" "開始時刻を読めません"
+ck  "#710: 文書を作らない" "no" "$([ -f "$HANDOFF" ] && echo yes || echo no)"
 reset_proc
 
 echo "=== (F) oe-register root: 統括の lease ができる前に起こした子の lease の親を埋める ==="
@@ -335,7 +344,11 @@ ck  "名前のある統括の席の宣言を張り替えた" "1" "$(grep -c '現
 ck  "名前の無い統括の席の宣言は触らない" "1" "$(grep -c '現統括: pane `%10`' "$BOARD")"
 # 次の交代の前任になった後継が、--out を省いて prepare を打つと、自分の lease の名前のフォルダに書く
 rm -f "$HANDOFF"
-CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" prepare -w "$WS" >/dev/null 2>&1 || true
+# #710: 後継（911）は lease のいまの binding なので、CLAUDE_PID を渡せば prepare が通る。成功と文書の書き換えを明示して見る
+set +e; CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" prepare -w "$WS" >/dev/null 2>&1; rcp=$?; set -e
+ck  "#710: 次の交代の prepare は 0 で終わる" "0" "$rcp"
+ckc "#710: 機械の節を書き換えた（生成時刻が入る）" "$(cat "$HANDOFF_B")" "- 生成時刻: "
+ckc "#710: 人の節は残る" "$(cat "$HANDOFF_B")" "人の節（beta）"
 ckc "prepare の既定は名前のフォルダの引き継ぎ文書" "$(sed -n '/oe-handoff:machine:begin/,/oe-handoff:machine:end/p' "$HANDOFF_B")" "前任の lease: \`${SUPB}\`"
 ck  "prepare は名前の無い統括の引き継ぎ文書を作らない" "no" "$([ -f "$HANDOFF" ] && echo yes || echo no)"
 outs="$(CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" start -w "$WS" --dry-run 2>&1)" || true

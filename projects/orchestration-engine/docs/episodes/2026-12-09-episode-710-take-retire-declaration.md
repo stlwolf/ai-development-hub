@@ -158,3 +158,11 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 - 期限の設定 `OE_LEASE_DECLARATION_TTL_SEC` は、空なら既定（7200秒）として読む。engine のほかの設定（`OE_LEASE_LOCK_RETRY` など）が空を既定として読むのに合わせた。正の整数でない値（`abc`・`0`・`-5`）は rc 2 で断る。
 - `test_lease.sh` の (6) は、委譲の lease `L1` を planned で進めていた。退任の申告は統括の lease にしか書けないので、`L1` は planned では 12 で止まる。あとの節が `L1` の generation 2 と 3 を前提にしているので、`L1` は前の binding を死なせて recover で進める形に変え、planned の場合は新しい節 (6b) の統括の lease で組んだ。(6b) で作った lease は節の終わりに閉じる。閉じないと、あとの `oe-lease` の verb の節が「自分のプロセスを binding に持つ lease が複数ある」で止まった。
 - この commit の時点では take が `oe_lease_advance` に引き継ぎ文書を渡していないので、`test_lease_handoff.sh` は (A) の take で止まる。take は I1-3 で直す（plan の GATE I2 の注記のとおり、途中の commit は単独では通らない）。`test_lease.sh`（250件）・`test_oe_recover.sh`（137件）・`test_target_resolve.sh`（68件）・`test_handoff_retire.sh`（205件）は包みの中で bash 5 で通った。`test_lease.sh` は bash 3.2 でも通った。
+
+## I1-2: prepare が本人を確かめて退任の申告を書く（2026-12-09）
+
+- 前任のペインが自分かは、`_lease_of_pane` でなく `oe_tpi_pane_foreground` で見た。`_lease_of_pane` は lease が無いと rc 1 を返すので、「ペインのプロセスが自分か」と「lease があるか」が1つの rc に混ざる。prepare では、先に自分の lease を引き（`oe_lease_find_by_binding`）、そのあとペインのフォアグラウンドのプロセスと自分の pid・開始時刻を比べる順にした。
+- この形にすると、機械の節の「前任の lease」の行のうち「記録が無い」と「プロセスを確かめられなかった」は、prepare が先に止まるので、ふつうの順では出なくなる。行そのものは、ペインのプロセスが確かめのあとに入れ替わる形のために残し、「記録が無い」の文だけを DJ-10 のとおり直した。`test_lease_handoff.sh` の (E) の「プロセスを確かめられなければそう書く」は、止まって文書を作らないことを見る形に変えた。
+- ひな形を上書きしない作り（DJ-6）の試験は、確かめと書き込みのあいだの窓を決まった順で作れない。`cp` の偽物を PATH に置き、偽物が呼ばれたら人の節の入った文書を先に書いてから本物の `cp` を呼ぶ形にして、「ひな形を置く段で `cp` を呼ばない」ことを見た。変更の前のコードはここで `cp` を呼ぶので、陽性対照で落ちるはずである（I1-3 のあとに確かめる）。
+- `test_handoff_prepare.sh` は、自分（pid 910）を binding に持つ統括の lease と、`fake-proc.sh` の偽物の ps と tmux の足場に組み直した。session_id の書き分けを試す場合が前任のペインとして渡す `%11`・`%16`・`%98`・`%99` は、どれも自分の端末を指すペインにした（plan の「打ち消す側」の「プロセスとペインは確かめられるが session_id だけ引けない場合として残す」）。止まる場合（期限の設定・`CLAUDE_PID` 無し・lease 無し・resume のあと・退任済み・委譲の lease・前任のペインが自分でない・確かめられない）は、まだ無い文書のパスを渡し、文書ができないことと lease の記録が1バイトも変わらないことを見る。
+- 結果: `test_handoff_prepare.sh` は 142件が bash 5 と bash 3.2 の両方で通った。`test_handoff_retire.sh`（205件）と `test_handoff_start.sh` は変わらず通った。`test_lease_handoff.sh` の (E) と (I) の prepare は直したが、このファイルは take の (A) で止まるので、確かめるのは I1-3 のあとである。
