@@ -89,6 +89,8 @@ _realdir() { (cd "$1" 2>/dev/null && pwd -P); }
 _same_dir() { [ -d "${1:-}" ] && [ -d "${2:-}" ] && [ "$1" -ef "$2" ]; }
 # シェルにそのまま貼れるように、単引用符で囲む（中の ' は '\'' にする）。
 _shq() { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
+# ファイルの同一性（デバイスと inode）を出す。GNU の stat を先に試す（BSD の stat -f は GNU では別の意味になるため）。
+_file_id() { stat -c '%d:%i' "${1:-}" 2>/dev/null || stat -f '%d:%i' "${1:-}" 2>/dev/null; }
 
 # ペインのフォアグラウンドのプロセスから、そのプロセスを binding に持つ lease を引く（#577 PR-4）。
 # 出力は "<lease_id>\t<pid>\t<started>"（lease が無いときは lease_id が空）。
@@ -515,6 +517,18 @@ cmd_prepare() {
 
   # --- 書き出し（引き継ぎ文書だけを書く） ---
   mkdir -p "$(dirname "$OUT")" 2>/dev/null || { err "置き場を作れません: $(dirname "$OUT")"; exit 2; }
+  # 置き場の親を作ったあと、文書に何か書く前に、もう一度照らす（実装SO の4回目）。親が在るので正規化は実のパスになり、
+  # 文書が在れば `-ef` も効く。無い部分の `..` と symlink を重ねたパスで、ほかの統括の在る文書の機械の節を書き換えて
+  # から気づく形を、書く前に止める。
+  HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
+    err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れません）。文書は書いていません"
+    exit 2; }
+  others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
+  if [ -n "$others" ]; then
+    err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。文書は書いていません"
+    err "別の置き場を --out で渡して prepare を打ち直してください（自分の退任の申告は消えているので、それまで後継の take は止まります）"
+    exit 1
+  fi
   # 引き継ぎ文書は「会話にしか無かったもの」を載せる。umask 任せにせず最初から絞る。
   # ひな形は在れば失敗する作り方（noclobber）で置く（#710 の DJ-6）。在るかを確かめてから cp で書くと、確かめたあと
   # 書くまでのあいだに別の prepare が文書を作って人が書く節が埋まったとき、ひな形で上書きして人が書いた節を消す。
@@ -588,6 +602,7 @@ cmd_prepare() {
     || chmod "$(stat -f %Lp "$OUT" 2>/dev/null || printf '644')" "$TMP" 2>/dev/null || true
   mv -f "$TMP" "$OUT" || { err "書き戻せませんでした: ${OUT}"; exit 2; }
   rm -f "$MACHINE_FILE"
+  OUT_ID="$(_file_id "$OUT")" || OUT_ID=""
 
   # --- 最後のステップ: 自分の lease のいまの generation に退任の申告を書く（#710 の DJ-2・DJ-6・DJ-9） ---
   # 指すのは mv で文書を置いた場所を正規化したパスである（置き場を作ったあとの実のパスで計算し直す）。後継の take は、
@@ -600,15 +615,20 @@ cmd_prepare() {
   # ファイルが無いので `-ef` で確かめられず、無い部分の `..` の先の symlink や、ファイルシステムが同じ名前と読む
   # 別の綴り（Unicode の正規化の違いなど）を、文字の上の照合では見落とす。文書を置いたあとなら `-ef` で確かめられる。
   # 見つかれば退任の申告を書かずに止まり、この prepare が作った文書なら消す（その統括の退任の申告が、こちらの文書を
-  # 指したまま残らないように）。
+  # 指したまま残らないように）。消すのは、置いたときと同じファイル（デバイスと inode）のときだけである（置いたあとで
+  # 別のプロセスが置き換えた文書を消さない・実装SO の4回目）。
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
-    err "引き継ぎ文書を置いたあとで、別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、同じ文書（${HANDOFF_ABS}）を指していると分かりました。退任の申告は書いていません"
+    local others_s; others_s="$(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')"
+    err "引き継ぎ文書を置いたあとで、別の統括（lease ${others_s}）の有効な退任の申告が、同じ文書（${HANDOFF_ABS}）を指していると分かりました。退任の申告は書いていません"
     if [ "$CREATED" -eq 1 ]; then
-      rm -f "$OUT"
-      err "この prepare が作った文書は消しました"
+      if [ -n "$OUT_ID" ] && [ "$(_file_id "$OUT")" = "$OUT_ID" ] && rm -f -- "$OUT"; then
+        err "この prepare が作った文書は消しました"
+      else
+        err "この prepare が作った文書を消せませんでした（置いたあとで別のプロセスが置き換えたか、消すのに失敗した）。${OUT} を確かめ、その統括（lease ${others_s}）に知らせてください"
+      fi
     else
-      err "文書は前から在ったので残しています（機械の節は書き換えました）"
+      err "文書は前から在ったので残しています（機械の節は書き換えました）。その統括（lease ${others_s}）に、prepare を打ち直してもらってください"
     fi
     err "別の置き場を --out で渡して prepare を打ち直してください"
     exit 1
@@ -637,7 +657,8 @@ cmd_prepare() {
   printf '次にやること:\n'
   printf '  1. %s の「人が書く」節を埋める（機械の節は触らない）\n' "$OUT"
   printf '     とくに「渡らないもの」と自己申告の残余は、ここでしか書けません。\n'
-  printf '  2. oe-handoff start -w %s --handoff %s で後継のペインを起こす\n' "$(_shq "$WORKSPACE")" "$(_shq "$HANDOFF_ABS")"
+  printf '  2. 後継のペインを起こす。次の行をそのまま走らせる:\n'
+  printf '       oe-handoff start -w %s --handoff %s\n' "$(_shq "$(cd -P "$WORKSPACE" 2>/dev/null && pwd || printf '%s' "$WORKSPACE")")" "$(_shq "$HANDOFF_ABS")"
   printf '     後継の take は、start から受け取った文書のパスを --handoff で渡す。退任の申告の期限を過ぎると take は止まるので、\n'
   printf '     そのときは prepare を打ち直す（人が書いた節は消えない・退任の申告も書き直される）。\n'
   printf '     prepare が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、prepare を打ち直す。\n'
@@ -739,7 +760,8 @@ cmd_start() {
     printf '引き継ぎ文書のパスを送れませんでした。ペイン %s に手で貼ってください:\n' "$pane"
     printf '  %s を読んで進めて。\n' "$handoff"
   fi
-  printf '\n次にやること: 後継のセッションで oe-handoff take --handoff %s を走らせる\n' "$handoff"
+  printf '\n次にやること: 後継のセッションで、次の行を走らせる（席の宣言は --board か OE_BOARD_FILE で渡す）\n'
+  printf '  oe-handoff take --handoff %s\n' "$(_shq "$handoff")"
   printf '（take は、このパスと前任の退任の申告が指す文書が同じときだけ lease を進める）\n'
   exit 0
 }

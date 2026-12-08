@@ -576,7 +576,7 @@ LNA="$(lib oe_lease_create supervisor cockpit "$WSN" "" 1 "" alpha)"; lib oe_lea
 rc43=0; o43="$(CLAUDE_PID=915 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %15 2>&1)" || rc43=$?
 ck  "名前のある統括の prepare は --out が無くても 0 で終わる" "0" "$rc43"
 ckc "名前のある統括の prepare は退任の申告を書いたと言う" "$o43" "退任の申告を lease ${LNA} に書きました"
-ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe-handoff start -w '${WSN}' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
+ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe-handoff start -w '$(cd -P "$WSN" && pwd)' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
 ck  "文書は名前のフォルダに置かれる" "present" "$([ -f "$WSN/.oe/supervisors/alpha/handoff.md" ] && echo present || echo absent)"
 ck  "退任の申告は名前のフォルダの文書を指す" "$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LNA.json")"
 rc43b=0; o43b="$(CLAUDE_PID=916 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %16b 2>&1)" || rc43b=$?
@@ -643,8 +643,8 @@ ckc "workspace が違うと言う" "$o48" "この prepare の workspace（${WSN}
 ck  "文書を作らない" "absent" "$([ -e "$WSN/.oe/ws48.md" ] && echo present || echo absent)"
 ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before48" "$ME_FILE"; echo $?)"
 
-echo "[49] #710: 置いた文書が、ほかの統括の退任の申告の文書と同じファイルなら、退任の申告を書かず、作った文書を消す（実装SO の3回目）"
-# 無い部分の .. の先に symlink がある形。走査のときは文字の上で畳むので alias のパスになり、文書は symlink の先
+echo "[49] #710: 置き場の親を作ったあとの照合で、ほかの統括の退任の申告の文書と同じなら、文書を書かずに止まる（実装SO の3回目と4回目）"
+# 無い部分の .. の先に symlink がある形。初めの走査は文字の上で畳むので alias のパスになるが、文書は symlink の先
 # （real）に置かれる。別の統括 X の退任の申告は、いまは無い real の文書を指している
 mkdir -p "$_TMP_DIR/w49/real"; ln -s "$_TMP_DIR/w49/real" "$_TMP_DIR/w49/alias"
 fake_proc_add 918 "$S916" claude ttys018 918
@@ -652,9 +652,8 @@ LX9="$(lib oe_lease_create supervisor other-x9 "$WS" "" 1)"; lib oe_lease_bind "
 lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/w49/real/handoff.md" >/dev/null
 rc49=0; o49="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/w49/missing/../alias/handoff.md" --predecessor %10 2>&1)" || rc49=$?
 ck  "1 で止まる" "1" "$rc49"
-ckc "置いたあとで別の統括の退任の申告が同じ文書を指すと分かったと言う" "$o49" "別の統括（lease ${LX9}）の有効な退任の申告が、同じ文書（${RT}/w49/real/handoff.md）を指していると分かりました"
-ckc "作った文書を消したと言う" "$o49" "この prepare が作った文書は消しました"
-ck  "作った文書は残っていない" "absent" "$([ -e "$_TMP_DIR/w49/real/handoff.md" ] && echo present || echo absent)"
+ckc "別の統括の退任の申告がこの文書を指すと言う" "$o49" "別の統括（lease ${LX9}）の有効な退任の申告が、この文書（${RT}/w49/real/handoff.md）を指しています。文書は書いていません"
+ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/w49/real/handoff.md" ] && echo present || echo absent)"
 ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
 ck  "X の退任の申告はそのまま" "$RT/w49/real/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LX9.json")"
 
@@ -669,6 +668,51 @@ if [ -e "$_TMP_DIR/u50/probe-$NFC" ]; then
   ck  "1 で止まる" "1" "$rc50"
   ckc "別の統括の退任の申告が同じ文書を指すと言う" "$o50" "別の統括（lease ${LX9}）の有効な退任の申告が、同じ文書"
   ck  "作った文書は残っていない" "absent" "$([ -e "$_TMP_DIR/u50/$NFD.md" ] && echo present || echo absent)"
+  ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+else
+  echo "  SKIP: Unicode の正規化の違いを同じ名前と読まないファイルシステムなので回さない"
+fi
+
+echo "[52] #710: 在るほかの統括の文書を、.. と symlink を重ねたパスで指しても、機械の節を書き換えない（実装SO の4回目）"
+# 初めの走査は無い部分を文字の上で畳むので w/docs のパスになるが、親を作ると other/docs の在る文書を指す
+mkdir -p "$_TMP_DIR/w52/w" "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/other/docs"; ln -s "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/w/link"
+cp "$PROJECT_DIR/templates/handoff.md.template" "$_TMP_DIR/w52/other/docs/handoff.md"; printf '\n人の節の目印 X52\n' >> "$_TMP_DIR/w52/other/docs/handoff.md"
+cp "$_TMP_DIR/w52/other/docs/handoff.md" "$_TMP_DIR/x52.before"
+lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/w52/other/docs/handoff.md" >/dev/null
+rc52=0; o52="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/w52/w/missing/../link/../docs/handoff.md" --predecessor %10 2>&1)" || rc52=$?
+ck  "1 で止まる" "1" "$rc52"
+ckc "別の統括の退任の申告がこの文書を指すと言う" "$o52" "別の統括（lease ${LX9}）の有効な退任の申告が、この文書（${RT}/w52/other/docs/handoff.md）を指しています。文書は書いていません"
+ck  "ほかの統括の文書は1バイトも変わらない" "0" "$(cmp -s "$_TMP_DIR/x52.before" "$_TMP_DIR/w52/other/docs/handoff.md"; echo $?)"
+ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+
+echo "[53] #710: 置いたあとで別のプロセスが置き換えた文書は消さない（実装SO の4回目）"
+# Unicode の正規化の違いで、置いたあとの照合まで届く形を使う。stat の偽物は、置いた文書の同一性（%d:%i）を初めて
+# 答えた直後に、同じ中身の別のファイルで置き換える（inode が変わる）。prepare が記録した同一性と、消す前に見る同一性が
+# 食い違う形になる
+mkdir -p "$_TMP_DIR/u53"; : > "$_TMP_DIR/u53/probe-$NFD"
+if [ -e "$_TMP_DIR/u53/probe-$NFC" ]; then
+  rm -f "$_TMP_DIR/u53/probe-$NFD"
+  lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/u53/$NFC.md" >/dev/null
+  SWSHIM="$_TMP_DIR/swshim"; mkdir -p "$SWSHIM"
+  cat > "$SWSHIM/stat" <<'EOF'
+#!/usr/bin/env bash
+f="${*: -1}"
+out="$(/usr/bin/stat "$@" 2>/dev/null)"; rc=$?
+case "$*" in
+  *'%d:%i'*)
+    if [ "$rc" -eq 0 ] && [ "$f" = "$STAT_TRIGGER" ] && [ ! -e "$STAT_DONE" ]; then
+      : > "$STAT_DONE"; /bin/cp -p "$f" "$f.swap" && /bin/mv -f "$f.swap" "$f"
+    fi ;;
+esac
+[ "$rc" -eq 0 ] && printf '%s\n' "$out"
+exit "$rc"
+EOF
+  chmod +x "$SWSHIM/stat"
+  OUT53="$_TMP_DIR/u53/$NFD.md"
+  rc53=0; o53="$(STAT_TRIGGER="$OUT53" STAT_DONE="$_TMP_DIR/stat53.done" PATH="$SWSHIM:$PATH" "$OE_HANDOFF" prepare -w "$WS" --out "$OUT53" --predecessor %10 2>&1)" || rc53=$?
+  ck  "1 で止まる" "1" "$rc53"
+  ckc "消せなかったと言う" "$o53" "この prepare が作った文書を消せませんでした"
+  ck  "置き換えられた文書は残る" "present" "$([ -e "$OUT53" ] && echo present || echo absent)"
   ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
 else
   echo "  SKIP: Unicode の正規化の違いを同じ名前と読まないファイルシステムなので回さない"
