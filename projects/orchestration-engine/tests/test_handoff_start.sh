@@ -80,6 +80,13 @@ ck  "split-window を呼ばない" "0" "$(grep -c 'split-window' "$CALL_LOG" | t
 ckc "割る先を出す" "$out" "割る先"
 ckc "割る先が自分のペインである" "$out" "%11"
 
+echo "[4] 次にやることの take の行は、入口 oe から呼ぶ形で、パスを引用符で囲む（#710・Copilot）"
+: > "$CALL_LOG"
+out="$(TMUX_PANE="%11" bash "$OE_HANDOFF" start -w "$WS" 2>&1)"; rc=$?
+ck  "exit 0 で終わる" "0" "$rc"
+ckc "take の行を oe handoff take --handoff '<パス>' の形で出す" "$out" "  oe handoff take --handoff '"
+ck  "PATH に無い oe-handoff の名前で take の行を出さない" "0" "$(printf '%s\n' "$out" | grep -c '^ *oe-handoff take' | tr -d ' ')"
+
 echo
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
 [ "$FAIL" -eq 0 ]

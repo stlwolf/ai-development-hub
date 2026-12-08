@@ -658,7 +658,7 @@ cmd_prepare() {
   printf '  1. %s の「人が書く」節を埋める（機械の節は触らない）\n' "$OUT"
   printf '     とくに「渡らないもの」と自己申告の残余は、ここでしか書けません。\n'
   printf '  2. 後継のペインを起こす。次の行をそのまま走らせる:\n'
-  printf '       oe-handoff start -w %s --handoff %s\n' "$(_shq "$(cd -P "$WORKSPACE" 2>/dev/null && pwd || printf '%s' "$WORKSPACE")")" "$(_shq "$HANDOFF_ABS")"
+  printf '       oe handoff start -w %s --handoff %s\n' "$(_shq "$(cd -P "$WORKSPACE" 2>/dev/null && pwd || printf '%s' "$WORKSPACE")")" "$(_shq "$HANDOFF_ABS")"
   printf '     後継の take は、start から受け取った文書のパスを --handoff で渡す。退任の申告の期限を過ぎると take は止まるので、\n'
   printf '     そのときは prepare を打ち直す（人が書いた節は消えない・退任の申告も書き直される）。\n'
   printf '     prepare が exit 0 で終わらなかったときは、退任の申告がどの文書を指しているかを当てにせず、prepare を打ち直す。\n'
@@ -761,7 +761,7 @@ cmd_start() {
     printf '  %s を読んで進めて。\n' "$handoff"
   fi
   printf '\n次にやること: 後継のセッションで、次の行を走らせる（席の宣言は --board か OE_BOARD_FILE で渡す）\n'
-  printf '  oe-handoff take --handoff %s\n' "$(_shq "$handoff")"
+  printf '  oe handoff take --handoff %s\n' "$(_shq "$handoff")"
   printf '（take は、このパスと前任の退任の申告が指す文書が同じときだけ lease を進める）\n'
   exit 0
 }

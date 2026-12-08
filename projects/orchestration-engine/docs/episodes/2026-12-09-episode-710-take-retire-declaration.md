@@ -286,3 +286,10 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 
 - PR の本文を、変わること（期限の既定・prepare の3回の照合・workspace の `-ef` の照合・案内の1行）・確かめたこと・手当てしていない経路・実装SO の4回の表に合わせて書き直し、`gh pr ready 743` で ready にした。同じときに plan と decision を stable にし、episode を in-development にした（episode は closure で stable にする）。
 - Copilot のレビューを1回依頼した（`gh pr edit 743 --add-reviewer @copilot`・PR の timeline に `review_requested` が 22:12:04Z に入った）。
+
+## I3: Copilot のレビュー（2026-12-09・1回）
+
+- Copilot のレビューは、インラインの指摘が0件で、概要に1件だけあった。prepare と start の案内が `oe-handoff` を呼んでいるが、通常の sync はこの名前を PATH に置かないので、貼ると `command not found` になる、という指摘である。
+- 確かめると正しかった。sync が `~/bin` に置く engine のコマンドは `oe`・`oe-tree`・`oe-hookfire` などで、`oe-handoff` は無い。`doc-flow-guardrail` も「verb は入口 `oe` から `oe <verb>` で呼び、`oe-<verb>` の素の名前は使わない」と決めている。master も案内の中で `oe-handoff` の名前を使っているが、実装SO の4回目の修正で、prepare の案内の start の行と start の案内の take の行を「そのまま走らせる」1行にしたので、この PR で貼って走らせる行になった。
+- この2行を `oe handoff start …` と `oe handoff take …` の形にし、`test_handoff_prepare.sh` の期待を直し、`test_handoff_start.sh` に take の行の場合 [4] を足した。元の名前に戻した写しで、足した確認が落ちることを見た。README の案内の説明にも入口から呼ぶ形を書いた。
+- master から残っている、`oe-handoff` の名前を走らせる行として出す箇所（retire の下見のあとの `oe-handoff retire --execute` など）は、この PR では直さない。統括への報告に書く。

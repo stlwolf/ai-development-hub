@@ -305,7 +305,8 @@ echo "[22] session_id が引けなくても「次は start」と言う（owner �
 OUT6="$WS/.oe/handoff6.md"
 rc6=0; out6="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT6" --predecessor '%11' 2>&1)" || rc6=$?
 ck "#710: プロセスとペインを確かめられれば 0 で終わる（[22]）" "0" "$rc6"
-ckc "start を勧める（-w と --handoff を付ける・#710）" "$out6" "oe-handoff start -w '"
+ckc "start を勧める（-w と --handoff を付ける・#710）" "$out6" "oe handoff start -w '"
+ck  "案内の start の行は入口 oe から呼ぶ形で、PATH に無い oe-handoff の名前を使わない（Copilot）" "0" "$(printf '%s\n' "$out6" | grep -c '^ *oe-handoff start' | tr -d ' ')"
 ckc "引けないことも書く"     "$out6" "session_id は引けていません"
 nck "止める言い方をしない"   "$out6" "まだ交代できません"
 
@@ -576,7 +577,7 @@ LNA="$(lib oe_lease_create supervisor cockpit "$WSN" "" 1 "" alpha)"; lib oe_lea
 rc43=0; o43="$(CLAUDE_PID=915 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %15 2>&1)" || rc43=$?
 ck  "名前のある統括の prepare は --out が無くても 0 で終わる" "0" "$rc43"
 ckc "名前のある統括の prepare は退任の申告を書いたと言う" "$o43" "退任の申告を lease ${LNA} に書きました"
-ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe-handoff start -w '$(cd -P "$WSN" && pwd)' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
+ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe handoff start -w '$(cd -P "$WSN" && pwd)' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
 ck  "文書は名前のフォルダに置かれる" "present" "$([ -f "$WSN/.oe/supervisors/alpha/handoff.md" ] && echo present || echo absent)"
 ck  "退任の申告は名前のフォルダの文書を指す" "$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LNA.json")"
 rc43b=0; o43b="$(CLAUDE_PID=916 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %16b 2>&1)" || rc43b=$?
