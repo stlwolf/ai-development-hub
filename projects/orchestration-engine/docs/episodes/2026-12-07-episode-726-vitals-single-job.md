@@ -287,3 +287,13 @@ follow-up の候補（起票はしない。統括への報告に書く）:
 - 開いている統括7人が全員判定された。この Mac のほかのリポジトリの統括と、hub の名前の無い統括と、2人目の統括 pages を含む。pages は、いまの job では見張られていなかった統括である。判定は、健全5人・閾値を超えた統括（context）1人・death 1人だった。death の1人は、binding のプロセスが無いまま開いている lease で、移行のときは積み残しとして「見張りを置き直した」の知らせに人数で載る分である。拍動が見つからない統括と、拍動が古い統括は0人だった。拍動が見つからない回が減ったかは、この1回では言えない（#735 で調べる）。
 - `--write-latest` の回は、launchd から動いた走査ではないので `latest.json` を書かないと出し、書かなかった。
 - 回す直前と直後に、見張りの記録の置き場のファイルの一覧と要約値を取った。ファイルは `cron.log` と `seen` の2つのままで、`seen` の要約値も `cron.log` の要約値も変わらなかった（あいだにいまの job は動いていない）。新しい名前のファイルは無かった。出力は本体のチェックアウトの `tmp/726-vitals-single-job/impl/i1-6/` にある（ほかのリポジトリの名前を含むので commit しない）。
+
+## I2: decision と「人が手で打つ」手順の一覧（2026-12-08）
+
+- I2-1（`02e970c`）: 新しい decision（`docs/decisions/2026-12-08-decision-726-vitals-single-job.md`）に、owner の方針と、plan の設計判断の決定を書いた。`related` の `supersedes` で #671 の decision を指した。#671 の decision は status を変えず、「決定」の8番と「帰結」の1行に置き換えを足した。README の1文（置き直しの先の確かめで止まる場合）も、移行の手順と合わせて直した（`0166968`）。
+- I2-2: engine の `bin/`・`lib/`・`launchd/`・`templates/`・`bin/README.md` と、engine を使う4つのスキルを、読むだけのサブエージェントに読ませて「人が手で打つ」手順を集めさせた。報告の主張のうち、表に載せた手順の書いてある場所を、元のファイルで grep して確かめた（oe-confirm のひな形・oe-undelivered の cron の例・oe-selfcheck と oe-hookfire の「人が打つまで動かない」・Codex の信頼・oe-recover の手順・oe-delegate の承認・oe-handoff の手で貼る1行・oe-send の手動の送り直し・oe-ack の注記）。表は #726 のコメント（https://github.com/stlwolf/ai-development-hub/issues/726#issuecomment-7515406873 ）に置き、PR の本文から指した。直す候補の起票の案は統括への報告に書く。
+
+## GATE I2: 受入 A1〜A9（2026-12-08）
+
+- 受入を1項目ずつ試験と照らした。A3（置き直し）のうち「ロックを取ったあとに確かめ直す」と「記録が古いだけでは置き直さない」の2つは、実装にあるのに試験が無かったので、`tests/test_launchd_job.sh` に [20]・[21] を足した（`00069aa`・115件から 125件）。[20] は、1回目の `launchctl print` の結果を返す前にほかの置き直しを最後まで走らせる launchctl で、ロックの前の確かめとロックのあいだに別の置き直しが済んだ場合を組んだ。確かめ直しを外した写しでは、置き直しが2回起きて [20] が落ちた。
+- A1: `test_oe_vitals.sh` の [27]〜[37b]（陽性対照は I1-3 の記録）。A2: 既存の試験が変更の前後で同じ件数（GATE I1）。A3: `test_launchd_job.sh` の [1]〜[21] と `test_handoff_take.sh` の [39]〜[43]・`test_oe_register.sh` の [18]。A4: `test_oe_selfcheck.sh`・`test_launchd_job.sh` の [19]・`test_handoff_take.sh` の [38]・`test_oe_vitals.sh` の [37]・[38]。A5: `test_oe_vitals.sh` の [33]・[37]・[38]・[39]。A6: GATE I1-3・GATE I1・I1-6 と `test_oe_vitals.sh` の [40]。A7: I2-1。A8: I2-2。A9: GATE I1 と、足した試験のファイルの `shellcheck`。
