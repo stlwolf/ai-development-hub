@@ -209,4 +209,11 @@ plan を書いた子は文脈の使用量が上限に近かったので閉じ、
 ## I2-1: engine の decision（2026-12-09）
 
 - `docs/decisions/2026-12-09-decision-710-take-retire-declaration.md` を置いた。決定は、take が前任の有効な退任の申告と `--handoff` の文書を照らすこと・退任の申告を lease の記録に置き binding 本人だけが prepare で書くこと・期限・`--handoff` を必須にすること・1つの文書を指す有効な退任の申告を1つにすること・take が前任の lease を作らないこと・修正の前に prepare した交代に例外を作らないこと・ひな形の置き方の8つである。決めていないことに、2つの統括の prepare が重なったときの競合・席の宣言と文書の両方の取り違え・codex で動く統括の交代・#495 との関係を書いた。
-- decision の中の lib と oe-handoff についての記述（期限の検査が `CLAUDE_PID` の確かめより先・退任の申告を書いても消しても epoch を増やさない・同じ文書かを文字列か `-ef` で決める・ひな形を noclobber で置く）は、`lib/lease.sh` と `bin/oe-handoff` を読んで合わせた。status は draft にし、PR を ready にするときに plan・episode とそろえる。
+- decision の中の lib と oe-handoff についての記述（prepare が期限の設定を検査してから `CLAUDE_PID` を確かめること・退任の申告を書いても消しても epoch を増やさない・同じ文書かを文字列か `-ef` で決める・ひな形を noclobber で置く）は、`lib/lease.sh` と `bin/oe-handoff` を読んで合わせた。status は draft にし、PR を ready にするときに plan・episode とそろえる。
+
+## GATE I2: 受入と言葉（2026-12-09）
+
+- 受入 A1〜A12 を、I1-4 の commit の写しで回した試験の出力の行と照らした。A1（`test_handoff_take_declaration.sh` の [1]・[1b]）、A2（`test_lease_handoff.sh` の通しの場合と既存の試験）、A3（同じファイルの [2]・[3] と `test_multi_supervisor.sh` の (c)・(d)）、A4・A6・A11 の prepare の側（`test_handoff_prepare.sh`）、A5・A11 の take の側・A12（`test_lease_handoff.sh`）、A7（`test_lease.sh` の 12 と 3 の場合）、A9（GATE I1 の2回）は、試験の行があって通っていた。
+- 漏れが2つあった。1つは A8 の「形の違う値を断る」で、検査のスクリプトに退任の申告の型の検査はあったが、落ちる側を通す試験が無かった。`test_lease.sh` の (9) に、正しい形が通る2件と、知らない項目・相対パス・UTC でない時刻・期限の欠け・整数でない pid・オブジェクトでない値が落ちる6件を足し、両方の lane で通した（258件）。もう1つは A10 で、README の oe-handoff の節の retire の箇条と `doc-flow-guardrail` の ④ に、retire が照らす自己申告の表を「申告」とだけ書いた箇所が5つ残っていた。DJ-10 が名前を挙げた2か所だけを直していたためで、「自己申告」に直し、plan の「ゲート3 のあとの変更」節に補正として書いた。
+- 言葉: `git diff origin/master...HEAD` の足した行から、動詞の連用形を名詞にした語（「直し」「確かめ」の形）を取り出し、master の文書とコードに無いものを数えた。承認した plan の commit `001f444` に無い文で当たったのは、「`CLAUDE_PID` の確かめ」と「`test_handoff_retire.sh` の直し」の2つで、目的語と動詞の形に直した。足した行の「段」「足場」「包み」「塞」は、どれも `001f444` の時点の plan と episode の文で、そのまま残した。助詞をまたいだ語句を拾う最初の数え方は、普通の言い回しばかりを拾ったので使わなかった。
+- `test_lease.sh` を触ったので、実装SO のあとに GATE I1 をもう一度通すときに、この直しも含めて全体を回す。

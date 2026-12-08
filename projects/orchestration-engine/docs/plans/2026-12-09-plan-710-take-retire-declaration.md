@@ -345,5 +345,6 @@ GATE 3 で owner が承認したあとの変更を、記録（plan の意図ど�
 
 - 補正（I1-3）: 陽性対照に回す場合（完了の条件の1つ目・(a)・(b)）を、新しい試験のファイル `tests/test_handoff_take_declaration.sh` に置いた。「確かめ方」節は (a)・(b) を `test_multi_supervisor.sh` に足すと書き、同じ節の陽性対照の段落は「新しい lib の関数を使わない試験のファイルに分けて置く」と書いていて、食い違っていた。`test_multi_supervisor.sh` は (2) の prepare で新しい振る舞いを前提にするので、陽性対照の段落に合わせた。(c)・(d) は `test_multi_supervisor.sh` に足した。
 - 記録（I1-3）: take は `--handoff` が無ければ終了コード 2 で止まる（board が無いときと同じく使い方の誤りとして扱う）。plan は終了コードを決めていなかった。
-- 記録（I1-1）: I1-3 に挙げた `tests/test_handoff_retire.sh` の直しは、I1-1 の commit で行った。この試験は take を呼ばず、`oe_lease_advance` の planned を直に呼ぶ箇所だけが直す対象で、planned が退任の申告と引き継ぎ文書の引数を求めるのは I1-1 からだったためである。
+- 記録（I1-1）: I1-3 に挙げた `tests/test_handoff_retire.sh` は、I1-1 の commit で直した。この試験は take を呼ばず、`oe_lease_advance` の planned を直に呼ぶ箇所だけが直す対象で、planned が退任の申告と引き継ぎ文書の引数を求めるのは I1-1 からだったためである。
+- 補正（GATE I2）: DJ-10 が名前を挙げた2か所（④ の手順6 と retire の usage）のほかにも、README の oe-handoff の節の retire の箇条（3か所）と、`doc-flow-guardrail` の ④ の retire の止まり方の行（2か所）に、retire が照らす自己申告の表を「申告」とだけ書いた箇所があり、受入 A10 を満たしていなかった。DJ-10 の「配る文書では「申告」とだけ書かない」に合わせて「自己申告」に直した。「前任が自分の状態を申告できるか」のような動詞の使い方と、委譲の話の「申告」は直していない。
 - 記録（I1-3）: take が lib の終了コード 12 を「済んでいないこと」の文にする分岐は、試験で通していない。写しを取ってからロックを取るまでのあいだに別の書き込みを決まった順で入れる方法が無いためで、12 を返すこと自体は lib の試験（`test_lease.sh` の (6b) の競合の4つの場合）で見ている。

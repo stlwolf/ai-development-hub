@@ -423,6 +423,16 @@ ck "rebinds の要素に replaced_at が無い" "1" "$(bad '.generations[0].rebi
 ck "rebinds が並びでない" "1" "$(bad '.generations[0].rebinds={}')"
 ck "rebinds の形が正しければ通る" "0" "$(bad '.generations[0].rebinds=[{pid:1,started:"x",comm:"claude",bound_at:"",replaced_at:""}]')"
 ck "successor が整数でない" "1" "$(bad '.generations[0].successor=1.5')"
+# #710: 退任の申告の型（受入 A8）。正しい形は、いまの generation にも退任した generation にも置ける
+DECL='{declared_at:"2026-12-09T00:00:00Z",expires_at:"2026-12-09T02:00:00Z",pid:1,started:"x",handoff:"/w/.oe/handoff.md"}'
+ck "退任の申告: 正しい形なら通る" "0" "$(bad ".generations[-1].retire_declaration=$DECL")"
+ck "退任の申告: 退任した generation に置いても通る" "0" "$(bad ".generations[0].retire_declaration=$DECL")"
+ck "退任の申告: 知らない項目" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {extra:1})")"
+ck "退任の申告: handoff が相対パス" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {handoff:\"w/handoff.md\"})")"
+ck "退任の申告: declared_at が UTC の形でない" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {declared_at:\"2026-12-09T09:00:00+09:00\"})")"
+ck "退任の申告: expires_at が無い" "1" "$(bad ".generations[-1].retire_declaration=($DECL | del(.expires_at))")"
+ck "退任の申告: pid が整数でない" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {pid:1.5})")"
+ck "退任の申告: オブジェクトでない" "1" "$(bad '.generations[-1].retire_declaration="x"')"
 
 echo "=== (9b) #562: 許す名前の集合（claude・codex）と agent の項目 ==="
 ck "binding のコマンドが codex なら通る" "0" "$(bad '.generations[-1].binding.comm="codex"')"
