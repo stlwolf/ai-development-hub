@@ -534,6 +534,20 @@ ckc "ログに時刻の行" "$OUT" "oe-vitals: --all の走査を始めた"
 OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
 ck  "次の走査では積み残しも置き直しも知らせない（合わせて2回のまま）" "2" "$(awk 'END{print NR}' "$WEZ_LOG")"
 
+echo "[37b] #726: 走査を始めた時刻より後に書かれた reinstall-pending.json は受け持たず、次の走査に残す"
+mkall a37b
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$FRESH" 30 "%21" "$ALIVE_SPID"
+mkdir -p "$EV/oe-vitals"
+jq -cn --argjson at "$((NOW + 5))" '{id:"20261208T140000-ef56", written_at_epoch:$at, backlog:[]}' > "$EV/oe-vitals/reinstall-pending.json"
+OUT="$(XPC=1 runall "$NOW" --write-latest)"
+ncc "走査のあとに書かれたものは知らせない" "$(cat "$WEZ_LOG")" "見張りを置き直した"
+ckf "reinstall-pending.json を残す" test -e "$EV/oe-vitals/reinstall-pending.json"
+ckc "次の走査に残したと出す" "$OUT" "次の走査で受け持つ"
+OUT="$(XPC=1 runall "$((NOW + 900))" --write-latest)"
+ckc "次の走査が受け持って知らせる" "$(cat "$WEZ_LOG")" "見張りを置き直した 統括 1 人を見ている · 開いたまま落ちている統括 0 人 · 識別子 20261208T140000-ef56"
+ckf "知らせが届いたら消す" test ! -e "$EV/oe-vitals/reinstall-pending.json"
+
 echo "[38] #726: reinstall-pending.json を受け持つのは launchd から動いた --write-latest の走査だけ・手で --write-latest を付けた走査は latest.json を書かない"
 mkall a38
 mksup "$LA2" "$WSA" "pages" 1 2401 "$SA" sid-a2

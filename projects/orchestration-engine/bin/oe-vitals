@@ -342,10 +342,15 @@ run_all() {
     echo "oe-vitals: note: launchd から動いた走査ではないので、latest.json を書かず、置き直しの知らせ（reinstall-pending.json）も受け持たない。"
   fi
 
-  # 置き直しの知らせ（reinstall-pending.json）は、走査を始めた時点で既にあるものだけを受け持つ（あとから書かれたものは次の走査）。
+  # 置き直しの知らせ（reinstall-pending.json）は、走査を始めた時刻より前に書かれたものだけを受け持つ（DJ-5）。
+  # 走っている途中の走査が、あとから書かれたものを受け持たないようにする（あとから書かれたものは次の走査が受け持つ）。
   pending_file="${SEEN_DIR}/reinstall-pending.json"
   if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" && -r "$pending_file" ]]; then
-    pending_json="$(jq -c 'select(type=="object" and (.id|type)=="string")' "$pending_file" 2>/dev/null || true)"
+    pending_json="$(jq -c --argjson s "$scan_start" 'select(type=="object" and (.id|type)=="string"
+      and (.written_at_epoch|type)=="number" and .written_at_epoch <= $s)' "$pending_file" 2>/dev/null || true)"
+    if [[ -z "$pending_json" ]]; then
+      echo "oe-vitals: note: reinstall-pending.json は走査を始めたあとに書かれたか読めないので、この走査では受け持たない（次の走査で受け持つ）。"
+    fi
     if [[ -n "$pending_json" ]]; then
       pending_id="$(printf '%s' "$pending_json" | jq -r '.id')"
       while IFS= read -r row; do [[ -n "$row" ]] && backlog_keys="${backlog_keys}${row} "; done \
