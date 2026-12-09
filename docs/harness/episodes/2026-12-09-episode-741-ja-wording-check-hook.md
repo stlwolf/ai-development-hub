@@ -403,4 +403,4 @@ I2 と I3 は、2レーンの SO と Copilot の1ラウンドを含み、この�
 3. GATE I3: decision に検査を当て直す（直したなら）。
 4. episode の closure（`episode-retrospective`）。tier は heavy である（実装SO と設計SO を明示して起動した・撤回がある・設計判断を比べた）。昇格の印は本文に 12 件ある（S1 に2件・S3 に2件・S6・S7・S10・S11・S14・S15 に2件・S16）。印1件につき `promotion` のエントリを1件置き、判定を書く。「decision-571 で退けた機械の検査を入れる判断」の印は、この PR の decision で `required` を満たしている。Step 4 の外部チェックを行うか、辞退の定型を書く。Step 6 で、書面の negative knowledge の6件（この episode の「negative knowledge（着手時に当てたもの）」節の上の6件）に観測を1件ずつ書き戻す（`ref` は `#741`）。自分で足した `01M07QDKE73BTK0Q3K90FE4G9T` は書面の slot に載っていないので、書き戻しは任意である。
 5. status をそろえる。episode と decision は `stable`、plan は `stable`（PR を ready にした時点で4層の status をそろえる）。
-6. 報告 `.oe/report-741-impl.md`（統括のワークスペースの根の作業層）を書き、統括へ1行で送る。
+6. 報告 `.oe/report-741-impl.md`（統括のワークスペースのルートの作業層）を書き、統括へ1行で送る。
