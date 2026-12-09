@@ -306,3 +306,27 @@ I1-4 の途中で止めた。実装の子の文脈の使用量が 73% になり�
 - 作業層の補助のスクリプト（`tmp/741-ja-wording/check_added.py`）を、hook と同じ R1〜R3 で当てる形に直し、分岐点からこのブランチで足した行の全部に当てた。
 - 当たったのは 17 行で、すべて I1-4 で R1 の表に足した「道具」「打つ」だった（plan 11 行・episode 6 行）。前の担当が書いた時点では表に無かった語である。「道具」を「ツール」に、「打つ」を「実行する」「行う」「入力する」に直し、当て直すと0件になった。plan の承認した節の言い回しを直したので、plan の entry 4 に補正として申告した。
 - 残す理由を書いて残した行は無い。当てる語を挙げる表の行（本体の `R1_WORDS` と、テストの材料）は、受入 A6 の例外として見ていない。
+
+## S13: GATE I1 と、続きの位置（2人目の実装の担当・文脈の使用量 70%）
+
+GATE I1（受入 A1〜A8）を確かめた。
+
+- A1: 単体テストの `TestA1Examples` で、H5 節の語は R1 か R2 から、R3 と R4 の例も期待した規則と行から当たる。hook では R4 を返さない（plan の「測った結果」節）。
+- A2: 単体テスト（27 件）で通る。
+- A3: S8 と S9 で確かめた。そのあと hooks.json と sync のスクリプトは変えていない。Codex での発火はマージのあとに統括が確かめる。
+- A4: hook のテスト（57 件・bash 5 と `/bin/bash` 3.2）で通る。
+- A5: plan の「測った結果」節にある。R4 と R5 は hook で返さない。
+- A6: S12 で0件になった。
+- A7: `shellcheck` は終了コード 0、変数の直後の全角の検査は当たり無し（終了コード 1）。
+- A8: `test_hook_judgment.sh` と `test_hook_firing.sh`（80 件）は通る。`check-claude-settings.sh` は、S8 のあと配線を変えていないので実行し直していない。
+- 未決: plan の entry 3（「版」）は owner の再承認の答えを待っている。答えが「足す」なら、本体の `R1_WORDS` に「版」の行（当て方は `(?<![一-龥])版(?![一-龥])`、置き換え先の例は「バージョン」、直した記録は #571）を足し、`TestR1Table` に1行足し、entry 3 と「測った結果」節に結果を書く。「足さない」なら entry 3 に結果を書く。
+
+### 続きの位置（次の担当へ）
+
+I2 と I3 は、2レーンの SO と Copilot の1ラウンドを含み、この担当の文脈の残りでは 80% を超えるので、ここで止める。commit はすべて push してある。次の担当は次の順に進める。
+
+1. entry 3 の答えを反映する（上の「未決」）。
+2. I2 の実装SO（弱・Codex と Cursor・`so-compare --with codex,cursor`）。差分は分岐点 `b98c13a` から HEAD まで。依頼文に `.oe/` の中身とほかのリポジトリの名前を入れない。
+3. PR を作る（`pr-conventions`）。本文には、plan の「測った結果」節の値と、マージのあとにすること（sync・Codex の信頼の登録・Codex の2段階目の対照と、そのあとの issue の close）と、follow-up を書く。follow-up の行き先は、R4 と R5 と「版」のバージョンの意味だけに当てる方法の直し方（新しい issue の案）、「席」（#564）、「張り直し」「入口層」「級」「出どころ」とコードの文字列の日本語と体言止めの連続（#742）、commit の本文の検査と `hypothesis-gate.sh` の `user_message` の欄と Cursor への配布（#24）、`oe-hookfire` に載せること（#301）、指摘のあり・なしで AI が直す割合を比べること（止める形に強めるかを決めるときの issue の案）である。
+4. Copilot の1ラウンド（`copilot-review-response`）と GATE I2。PR の本文はファイルに書いてから `ja-wording-check.py --file` で検査を当てる。
+5. I3: decision を `docs/harness/decisions/` に書く（`spec-card`）。R1 の表を入れた判断・止めずに返す形・配る先・外した規則（R4 と R5）・decision-571 の G4 の判断を変えたことを書く。GATE I3、episode の closure（`episode-retrospective`。昇格の印は S1・S3・S6・S7・S10・S11 にある）、報告 `.oe/report-741-impl.md`。
