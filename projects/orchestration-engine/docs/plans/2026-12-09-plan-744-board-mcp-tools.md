@@ -3,7 +3,7 @@ id: "01M9D7E9D2FPDC1E29NFHXRAV4"
 title: "#744 判断ボードのスキルに、MCP の Artifact のツールで公開と読み取りをする手順を足す"
 date: 2026-12-09
 type: plan
-status: draft
+status: in-development
 so:
   design: weak
   impl: weak

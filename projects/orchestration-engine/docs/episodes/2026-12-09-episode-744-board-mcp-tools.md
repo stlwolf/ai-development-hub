@@ -3,7 +3,7 @@ id: "01M9D7E9D2WYZT8ATNGNA68MTG"
 title: "#744 判断ボードのスキルに、MCP の Artifact のツールで公開と読み取りをする手順を足す"
 date: 2026-12-09
 type: episode
-status: draft
+status: in-development
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/744"
@@ -112,3 +112,17 @@ tags: [orchestration, judgment-board, html-one-pager, artifact, mcp]
 - ツールごとの手順を別のファイルに分ける・ハーネスがツールの対応表を書き出す（Cursor）: 読む所が増えるか、engine とハーネスの変更になるので採らない。
 - 新しいカテゴリの案は出たが、どれも範囲（ドキュメントだけ）を変える案である。範囲を変えるかは owner が決めることなので、GATE 3 の承認の問いの「ほかの案」に書いた。探索木は plan の「ゼロベースの代替探索」節にある。
 - 2回目の SO は回さない。弱 SO は1周で終えてよく、Codex の反証の中心のうち範囲の中のもの（検査と I3）は plan を直して受けた。範囲の外のもの（URL の切り替えとの競合）は follow-up にした。
+
+## GATE 3: plan の承認（2026-12-09）
+
+- 統括 artifact-viewer から、owner の答えが届いた。判断ボードの3つの問いは、3件とも推奨どおりで補足は無い。12節の外にあるツールに依る文を12節に集める（10節の1か所を範囲に足すことを含む）。書き直す節の中の「道具」はすべて「ツール」にし、その外は #742 に残す。この plan で実装に進む。
+- 承認した plan は commit `c64826f` の版である。plan と episode の status を `in-development` にした。
+- 委譲時の書面は変わらない。統括の記録では、同じ子が plan の I1〜I5 へ進む。
+
+## I1 の前: 変更の前の写しと、固定した検査の語（2026-12-09）
+
+- 2つの SKILL.md の変更の前の写しを、本体のチェックアウトの `tmp/744-board-mcp-tools/before/` に置いた（gitignore の対象）。GATE I1 の手順の照合（C7）と、一部だけを戻した写しを作る検査に使う。
+- C3（組み込みのツールの項目で残す決め手の語）を、書き直す前に次のとおり固定した。
+  - `judgment-board-flow` の12節: `ArtifactData` の `list`・collection `decisions`・`<カードの key>--<番号の数字>`・`capabilities: {db: {}}`・同じファイルのパスか同じ URL へ公開する・`read` で同じページを読む・拒否と一緒に今のページが渡される・`url` を渡す（13節の手順6 から移す）・新しい版を渡す（同じ）・前の URL へ出しに行き（10節から移す）。
+  - `html-one-pager` の「公開と回収」節: Artifact のツールで公開する・`capabilities: {db: {}}`・同じファイルのパスか同じ URL へ公開する・`ArtifactData` の `list`（公開したあとに読む所と、回答済みにする前に読む所の2か所）。
+  - `html-one-pager` の「隣の指示との順序」節: Artifact のツールの説明・`artifact-design`。
