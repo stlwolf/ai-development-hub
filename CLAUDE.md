@@ -113,6 +113,35 @@ issue に着手するときの背景・過去の判断・失敗の記録は、�
 - hub は public のリポジトリである。ほかのリポジトリ（業務のもの）の名前、社名、ドメイン、issue や PR の番号、プロジェクト名を書かない。対象はファイルの中身だけでなく、commit の本文、issue、PR、コメントの本文も含む。書く必要があるときは「ほかのリポジトリ」「別の作業」のように伏せる。
 - 伏せなくてよいものは、hub 自身の issue 番号と、公開されているツールやサービスの名前である。
 
+## issue のラベル（hub 固有）
+
+hub の issue には、種別のラベルを必ず1つ付ける。領域のラベルは、その issue が触る場所に当たるものをすべて付け、どれにも当たらなければ付けない。ラベルの名前と短い説明は `gh label list` で見られる。ラベルを新しく作るのは、owner に確かめてからにする。
+
+種別は、振る舞いをどうするかで選ぶ。スキルとルールはエージェントの振る舞いを決める仕組みなので、形が文書でも機能として扱う。
+
+| 種別 | 使う場面 | PR の型の見込み |
+|---|---|---|
+| `bug` | いまの振る舞いが間違っている。直し方が構造の変更でも `bug` | `fix` |
+| `enhancement` | 振る舞いを足す、変える。スキルやルールの手順や決まりを足す・変えるもの、新しい hook・スクリプトを作るものも含む | `feat` |
+| `refactor` | 振る舞いを変えずに、構造だけを直す | `refactor` |
+| `research` | 調べる、測る、決める。成果が判断か文書で終わる。作るところまで含むなら `enhancement` | PR を出さないか `docs` |
+| `documentation` | 読むための資料（README・調査ノート・説明の文書など）を書く、直す | `docs` |
+
+種別に加えて、`epic`（子 issue を束ねる親）と `pending`（着手を止めている）を付けてよい。
+
+| 領域 | 範囲 |
+|---|---|
+| `area:engine` | orchestration-engine（oe-*、統括、委譲、cockpit） |
+| `area:harness` | rules、hooks、sync、CLAUDE.md と AGENTS.md など、スキルより広い範囲 |
+| `area:skills` | `canonical/skills/` のスキルだけを直すもの（html-one-pager や判断ボードのスキルを含む） |
+| `area:4層ドキュメント` | discussion、plan、episode、decision と、その流れ |
+| `area:research-notes` | `docs/research/` の調査ノートと、それを作る research-intake と oss-research-session |
+| `area:second-opinion` | so-compare、arena-compare、レビューのレーン |
+| `area:codex` | Codex との連携と、Codex 向けの配布 |
+| `area:ui` | 人が見る画面と使い勝手（html-one-pager のページ、判断ボード、cockpit の表示、ダッシュボード） |
+
+`area:skills` と `area:harness` は、どちらか一方を付ける。直すのがスキルだけなら `area:skills`、スキルより広い範囲に及ぶなら `area:harness` にする。部品ごとのまとまりで引きたいときは、領域のラベルでなく、Epic とそのサブ issue で引く。
+
 ## コミット規約
 
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`（スコープ付き可: `feat(verification): ...`）
