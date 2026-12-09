@@ -8,7 +8,11 @@ prediction: "受け手は、道具 X が無いことを確認の上限として�
 source:
   ref: "docs/harness/episodes/2026-12-08-episode-736-memo-conclusion-fixes.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-09
+    ref: "#744"
+    state: followed
+    note: "組み込みのツールが無いことを理由に確かめを止めず、同じセッションの claude-artifacts の MCP のツールで、ページを読む・出し直す・保存先を続きまで読む・宣言するを実際に通した（P1 と I3）。引数の形が読み込まれていないツールは ToolSearch で読み込んでから呼び、試す経路を plan の I3 に書いた"
 exclusions:
   - "別の経路を試すこと自体が外向きの操作や権限の変更になる場合（判定器に止められた操作を、迂回の経路で試し直すことは含まない）"
   - "上流が、別の経路も試したうえで確かめられないと書いている場合"
