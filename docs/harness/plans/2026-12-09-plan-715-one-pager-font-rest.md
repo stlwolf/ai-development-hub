@@ -3,7 +3,7 @@ id: "01M9D96SQM5DV4K9Q3VDK0CT1H"
 title: "#715 html-one-pager のフォントの残り（太さの決まりと等幅の部分の日本語）を片づける"
 date: 2026-12-09
 type: plan
-status: draft
+status: stable
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/715"
@@ -79,7 +79,7 @@ episode の Step 1 と「観測: issue の並べ方では、日本語でない�
 - 規則の中だけを見る検査は、別の規則がフォントだけを上書きすると破れる（「ゲート1」節と「設計SO」節の表）。たとえば `.hp-card-head .hp-tag { font-family: var(--font-body); }` を足すと、既存の `.hp-tag` の 500 は等幅の規則として通り、足した規則には太さが無いので通るが、ブラウザは本文のフォントに 500 を求める。`status.css` の `.hp-state-waiting .hp-state-title { font-family: var(--font-body); }` のように、見本で描かないページで同じことをすると、描いた値を見る層でも見えない（設計SO の Codex の反例）。
 - そこで層1 で、本文のフォントになる道を1つに絞る。本文のフォントは `body` の規則で決め、ほかの要素はそれを受け継ぐ。ほかの規則がフォントを本文のフォントへ戻すことを禁じれば、等幅の規則が書いた 500 が本文のフォントに付くことは起きない。いまの CSS は、`var(--font-body)` を `body` の規則（`page.css` の 81 行目）にだけ書き、ほかの `font-family` はすべて `var(--font-mono)` で、`font:` は3か所とも `inherit` である。この形を決まりにする。
 - 層1（文字の検査）: `tests/test_build.py` に class `FontWeightCss` を足し、`StickyBarCss` と同じくファイルの文字を読んで見る（ブラウザは要らない）。描いていない状態（押したボタン・フォーカス・狭い画面）の規則と、見本で描かないページ（状況の部品）の規則も見られる。`StickyBarCss` は `page.css` だけを読むが、層1 は `page.css`・`status.css`・`template.html` を読むので、規則を分ける処理が少し重くなる。
-  - `template.html` の Google Fonts の読み込みの行から、フォントごとに読み込む太さを読む（いまは BIZ UDPGothic が 400 と 700、IBM Plex Mono が 400 と 500）。テストに太さを直接書かないので、読み込みを変えたときに決まりもテストもそれに従う。
+  - `template.html` の Google Fonts の読み込みの行から、フォントごとに読み込む太さを読む（いまは BIZ UDPGothic が 400 と 700、IBM Plex Mono が 400 と 500）。テストに太さを直接書かないので、読み込みを変えたときに決まりもテストもそれに従う。（実装の注記: 実装SO で、読み込みの太さをテストに固定することに変えた。`page.css` の注記が太さを名指ししているので、読み込みを変えたら注記も直すよう止めるためである。理由は「実装SO」節の表にある。）
   - `page.css` の `--font-body` と `--font-mono` の最初のフォントが、読み込むフォントであることを見る。`--font-body` と `--font-mono` を定義してよいのは `:root` の規則だけにする（要素ごとに定義し直すと、`var(--font-mono)` が本文のフォントを指しうる）。`--font-mono` の値が DJ-3 で決めた並びと全文で一致することを見る。
   - `page.css` と `status.css`（`build.py` が埋め込む2つ）の規則ごとに見る。`font-family` は `var(--font-mono)` だけを許し、`var(--font-body)` は `body` の規則にだけ許す。フォントの名前を直接書いた規則と、`font-family: inherit` は落とす。
   - `font:` の一括の指定は `inherit` だけを許す。`font: inherit` はフォントと太さを一緒に受け継ぐので、フォントだけを本文のフォントに戻すことにならない。
@@ -285,14 +285,14 @@ DJ-6 画面を PR に残す方法
 | ゲート3（plan の承認・owner） | S2 のあと | DJ-6 の答え（失敗したときの代わりの方法を含む）を含めて、plan を owner が承認する。DJ-3 の並びと issue の本文の違いは、承認の要点に書く | 通過（2026-12-09・承認した plan の版は 6c2bdfc。DJ-6 は推奨の「gh を上げて添付する」） |
 | GATE I1〜I3 | S3・S4 | 下のステップの各ゲート | 通過（episode の Step 8〜Step 10） |
 | ゲート4（実装SO・テスト・Copilot） | S4〜S5 | 弱・Codex と Cursor。テストは2つの Python で通す。Copilot は1ラウンド | 実装SO は通過（Codex は refuted・Cursor は survived。「実装SO」節の表のとおり取り込んだ）。テストは2つの Python で 553 件。Copilot は1ラウンドで2件の指摘を直して返信した |
-| ゲート5（episode の closure → owner のマージ） | S6 | closure・status をそろえて PR を ready にする | 未 |
+| ゲート5（episode の closure → owner のマージ） | S6 | closure・status をそろえて PR を ready にする | closure は通過（heavy・外部チェックの指摘5つを採った）。plan と episode を stable にして PR を ready にした。owner のマージを待つ |
 | ゲート6（マージのあと） | 統括 | issue の close・sync・worktree の掃除 | 統括 |
 
 ## 受入
 
 - A1: `page.css` の `--font-body` の前に、本文のフォントの太さを 400 と 700 に限ることと理由（BIZ UDPGothic が持つ太さと `template.html` の読み込み）の注記がある。`--font-mono` の前に、等幅のフォントの並びの理由（日本語は BIZ UDPGothic・記号は Menlo）と、等幅の規則の太さ（400 と 500・札の日本語は 400 で描かれる）の注記がある。
 - A2: `--font-mono` の値が、DJ-3 の並び（`"IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace`）になっている。
-- A3: 層1（`FontWeightCss`）と層2（`BrowserLayout` に足す検査）が、直したスキルで通る。層1 の陽性対照の12が、それぞれ期待した規則と値の誤りで落ちる。層2 の陽性対照のページが `.hp-tag` の 500 の誤りで落ち、ほかのすべての測定は落ちない。落ちた文を1つずつ読み、理由が壊した箇所と対応しているかを見る。部分ごとに戻した写しの表（値を戻すと落ちる・注記を戻しても落ちない）を PR に書く。
+- A3: 層1（`FontWeightCss`）と層2（`BrowserLayout` に足す検査）が、直したスキルで通る。層1 の陽性対照の12が、それぞれ期待した規則と値の誤りで落ちる（実装の注記: 実装で23になった。22個は期待した誤りで落ち、1個は誤りが無いことを確かめる。経緯は「実装SO」節にある）。層2 の陽性対照のページが `.hp-tag` の 500 の誤りで落ち、ほかのすべての測定は落ちない。落ちた文を1つずつ読み、理由が壊した箇所と対応しているかを見る。部分ごとに戻した写しの表（値を戻すと落ちる・注記を戻しても落ちない）を PR に書く。
 - A4: `tests/` が、`HP_REQUIRE_BROWSER=1` を立てて、Python 3.13 と `/usr/bin/python3`（3.9）の両方で通る。件数は変更前の 546 件に、足したテストの件数を足したものになる。両方の Python で `BrowserLayout` が飛ばずに走ったことを、`unittest` の出力の件数と skip の数（0）で記録する。
 - A5: `examples/` の JSON の 12 件を、master とブランチのスキルで同じ引数（`--standalone --tmux off --now` を固定）で作り、HTML の差分が `page.css` の注記と `--font-mono` の行だけである。`grasp`・`map-tabs`・`map-status` は、同じ名前の `-body.html` を `--body` で渡す（渡さないと3件とも検証で止まる）。
 - A6: DJ-5 の測定で、ブランチの見本の等幅の4か所の日本語の 51 字がすべて BIZ UDPGothic で描かれ、英数字が IBM Plex Mono で描かれる（字数が master と同じ）。字の種類ごとの対照の `pre` が、日本語は BIZ UDPGothic、英数字は IBM Plex Mono で描かれる。返答の文の欄は、表示されていて値が入っている状態で測る。DJ-3 で推奨を採ったときは、矢印・数式の記号・丸や四角の記号が master と同じフォントで描かれる。測った表を PR の本文に書く。
