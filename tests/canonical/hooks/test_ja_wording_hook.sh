@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# test_ja_wording_hook.sh — ja-wording-check.sh（日本語の言い回しの検査の hook・#741）の入力の形と、
+# 作業を止めないこと（受入 A4）と、発火の記録（DJ-9 の対照の1段階目）を見る。
+#
+# 実物のツールもホストの hook の配線も使わない（hook の入力を標準入力で渡すだけ）。
+# ツールは $0 で見分けるので、配るときと同じ symlink を一時の HOME に作って呼ぶ。
+# 発火の記録は HOOK_FIRING_DIR で一時の置き場に向ける。
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+HOOK="$REPO_ROOT/canonical/hooks/scripts/ja-wording-check.sh"
+
+command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
+command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 required"; exit 0; }
+
+HB="${HOOK_BASH:-$BASH}"
+PY="$(command -v python3)"
+T="$(mktemp -d)"
+T="$(cd "$T" && pwd -P)"
+trap 'rm -rf "$T"' EXIT
+
+PASS=0
+FAIL=0
+ck() {
+  local label="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    echo "  PASS: $label"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $label (want=[$expected] got=[$actual])"; FAIL=$((FAIL + 1))
+  fi
+}
+
+export HOOK_FIRING_DIR="$T/hf"
+mkdir -p "$T/home/.claude/hooks" "$T/home/.codex/hooks"
+ln -s "$HOOK" "$T/home/.claude/hooks/ja-wording-check.sh"
+ln -s "$HOOK" "$T/home/.codex/hooks/ja-wording-check.sh"
+CL="$T/home/.claude/hooks/ja-wording-check.sh"
+CX="$T/home/.codex/hooks/ja-wording-check.sh"
+
+# 比べる相手の default ブランチを持つ一時のリポジトリ（日本語が少ないので R5 は当たらない）
+R="$T/repo"
+mkdir -p "$R"
+git -C "$R" init -q -b main
+git -C "$R" config user.email t@example.com
+git -C "$R" config user.name t
+printf 'readme\n' > "$R/README.md"
+git -C "$R" add README.md
+git -C "$R" commit -qm init
+
+tally() { # <tool> <slot>
+  local f="$HOOK_FIRING_DIR/tally/$1/ja-wording-check.$2"
+  if [ -f "$f" ]; then wc -c < "$f" | tr -d ' '; else echo 0; fi
+}
+
+OUT="$T/out"
+RC=0
+ELAPSED=0
+run() { # <deploy> <payload>
+  local start end
+  start=$("$PY" -c 'import time; print(time.time())')
+  set +e
+  printf '%s' "$2" | "$HB" "$1" > "$OUT" 2>"$T/err"
+  RC=$?
+  set -e
+  end=$("$PY" -c 'import time; print(time.time())')
+  ELAPSED=$("$PY" -c "print(1 if $end - $start <= 3.0 else 0)")
+}
+
+ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' < "$OUT"; }
+no_stop_keys() { jq -r 'if (has("decision") or has("continue")) then "bad" else "ok" end' < "$OUT" 2>/dev/null || echo empty; }
+out_shape() { # 何も出さないか、完全な JSON 1つだけか
+  if [ ! -s "$OUT" ]; then echo none; elif jq -e . < "$OUT" >/dev/null 2>&1; then echo json; else echo broken; fi
+}
+
+payload_edit() { # <path> <structuredPatch JSON>
+  jq -cn --arg p "$1" --argjson sp "$2" --arg cwd "$R" \
+    '{hook_event_name:"PostToolUse",tool_name:"Edit",cwd:$cwd,tool_input:{file_path:$p,old_string:"x",new_string:"y"},tool_response:{filePath:$p,structuredPatch:$sp}}'
+}
+
+echo "== Claude Code の Edit（structuredPatch）: 今回足した行だけに指摘が出る"
+printf '既存の行で受け持つ。\njob の置き直しをする。\n' > "$R/doc.md"
+run "$CL" "$(payload_edit "$R/doc.md" '[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":2,"lines":[" 既存の行で受け持つ。","+job の置き直しをする。"]}]')"
+ck "exit 0" 0 "$RC"
+ck "出力は完全な JSON" json "$(out_shape)"
+ck "hookEventName" PostToolUse "$(jq -r .hookSpecificOutput.hookEventName < "$OUT")"
+ck "足した行の R1 が規則と行つきで出る" 1 "$(ctx | grep -c 'doc.md:2 \[R1\] 「置き直し」')"
+ck "前からの未コミットの言い回しは出ない" 0 "$(ctx | grep -c '受け持つ' || true)"
+ck "decision も continue も出さない" ok "$(no_stop_keys)"
+ck "記録 claude run" 1 "$(tally claude run)"
+ck "記録 claude hit" 1 "$(tally claude hit)"
+
+echo "== Claude Code の Write（新しく作る）"
+printf '先の確かめをする。\n' > "$R/new.md"
+run "$CL" "$(jq -cn --arg p "$R/new.md" '{tool_name:"Write",tool_input:{file_path:$p,content:"先の確かめをする。\n"},tool_response:{type:"create",filePath:$p,structuredPatch:[]}}')"
+ck "R2 が1行目から出る" 1 "$(ctx | grep -c 'new.md:1 \[R2\] 「の確かめ」')"
+
+echo "== Claude Code の Write（上書き・差分あり／差分なし）"
+printf '一行目\n穴がある。\n' > "$R/over.md"
+run "$CL" "$(jq -cn --arg p "$R/over.md" '{tool_name:"Write",tool_input:{file_path:$p,content:"x"},tool_response:{type:"update",filePath:$p,structuredPatch:[{newStart:1,lines:[" 一行目","-前の行","+穴がある。"]}]}}')"
+ck "差分ありは検査する" 1 "$(ctx | grep -c 'over.md:2 \[R1\] 「穴」')"
+before=$(tally claude skip)
+run "$CL" "$(jq -cn --arg p "$R/over.md" '{tool_name:"Write",tool_input:{file_path:$p,content:"x"},tool_response:{type:"update",filePath:$p}}')"
+ck "差分なしは何も出さない" none "$(out_shape)"
+ck "差分なしは skip に数える" $((before + 1)) "$(tally claude skip)"
+
+echo "== Claude Code の Edit（structuredPatch なし）: 引用の行と地の文に同じ文があっても正しい行を返す"
+printf '> 置き直しをする。\n置き直しをする。\n' > "$R/quote.md"
+run "$CL" "$(jq -cn --arg p "$R/quote.md" '{tool_name:"Edit",tool_input:{file_path:$p,old_string:"前の文。",new_string:"置き直しをする。"},tool_response:{filePath:$p}}')"
+ck "地の文の2行目を返す" 1 "$(ctx | grep -c 'quote.md:2 \[R1\]')"
+ck "引用の1行目は返さない" 0 "$(ctx | grep -c 'quote.md:1 ' || true)"
+
+echo "== 位置が一通りに決まらないときは返さない"
+printf '置き直しをする。\n置き直しをする。\n' > "$R/twice.md"
+before=$(tally claude skip)
+run "$CL" "$(jq -cn --arg p "$R/twice.md" '{tool_name:"Edit",tool_input:{file_path:$p,old_string:"前",new_string:"置き直しをする。"},tool_response:{filePath:$p}}')"
+ck "何も出さない" none "$(out_shape)"
+ck "skip に数える" $((before + 1)) "$(tally claude skip)"
+
+echo "== Codex の apply_patch（Add と Update）"
+printf '出口を決める。\n' > "$R/cx.md"
+printf '# 見出し\n既存の受け持つ行。\n新しく穴がある。\n末尾\n' > "$R/up.md"
+patch=$'*** Begin Patch\n*** Add File: cx.md\n+出口を決める。\n*** Update File: up.md\n@@\n 既存の受け持つ行。\n+新しく穴がある。\n 末尾\n*** End Patch'
+run "$CX" "$(jq -cn --arg c "$patch" --arg cwd "$R" '{hook_event_name:"PostToolUse",tool_name:"apply_patch",cwd:$cwd,tool_input:{command:$c}}')"
+ck "exit 0" 0 "$RC"
+ck "Add の行" 1 "$(ctx | grep -c 'cx.md:1 \[R1\] 「出口」')"
+ck "Update の足した行" 1 "$(ctx | grep -c 'up.md:3 \[R1\] 「穴」')"
+ck "Update の前後の行は出ない" 0 "$(ctx | grep -c '受け持つ' || true)"
+ck "記録 codex hit" 1 "$(tally codex hit)"
+
+echo "== Codex の hunk が書いたあとのファイルに無いときは返さない"
+patch=$'*** Begin Patch\n*** Update File: up.md\n@@\n 無い行\n+穴がある。\n*** End Patch'
+run "$CX" "$(jq -cn --arg c "$patch" --arg cwd "$R" '{tool_name:"apply_patch",cwd:$cwd,tool_input:{command:$c}}')"
+ck "何も出さない" none "$(out_shape)"
+ck "skip に数える" 1 "$(tally codex skip)"
+
+echo "== 日本語の無い行・git の外・種類の外は skip"
+printf 'alpha\n' > "$R/en.md"
+before=$(tally claude skip)
+run "$CL" "$(jq -cn --arg p "$R/en.md" '{tool_name:"Write",tool_input:{file_path:$p},tool_response:{type:"create"}}')"
+mkdir -p "$T/nogit"
+printf '置き直し\n' > "$T/nogit/x.md"
+run "$CL" "$(jq -cn --arg p "$T/nogit/x.md" '{tool_name:"Write",tool_input:{file_path:$p},tool_response:{type:"create"}}')"
+printf '置き直し\n' > "$R/x.csv"
+run "$CL" "$(jq -cn --arg p "$R/x.csv" '{tool_name:"Write",tool_input:{file_path:$p},tool_response:{type:"create"}}')"
+ck "3回とも skip" $((before + 3)) "$(tally claude skip)"
+ck "何も出さない" none "$(out_shape)"
+
+echo "== 名簿の path: で外したファイルは検査しない"
+printf 'path:fixtures/*\t\tテストの材料\n' > "$R/.ja-wording-allow.tsv"
+mkdir -p "$R/fixtures"
+printf '置き直し\n' > "$R/fixtures/a.md"
+run "$CL" "$(jq -cn --arg p "$R/fixtures/a.md" '{tool_name:"Write",tool_input:{file_path:$p},tool_response:{type:"create"}}')"
+ck "何も出さない" none "$(out_shape)"
+rm -f "$R/.ja-wording-allow.tsv"
+
+echo "== 作業を止めない（受入 A4）"
+before=$(tally claude error)
+run "$CL" '{not json'
+ck "壊れた入力: exit 0" 0 "$RC"
+ck "壊れた入力: 何も出さない" none "$(out_shape)"
+ck "壊れた入力: error に数える" $((before + 1)) "$(tally claude error)"
+
+mkdir -p "$T/lonely/.claude"
+cp "$HOOK" "$T/lonely/.claude/ja-wording-check.sh"
+before=$(tally claude error)
+run "$T/lonely/.claude/ja-wording-check.sh" "$(payload_edit "$R/doc.md" '[]')"
+ck "本体が無い: exit 0" 0 "$RC"
+ck "本体が無い: 何も出さない" none "$(out_shape)"
+ck "本体が無い: error に数える" $((before + 1)) "$(tally claude error)"
+
+mkdir -p "$T/nopy"
+for c in cat dirname readlink date mkdir; do ln -s "$(command -v "$c")" "$T/nopy/$c"; done
+before=$(tally claude error)
+start_path="$PATH"
+PATH="$T/nopy" run "$CL" "$(payload_edit "$R/doc.md" '[]')"
+PATH="$start_path"
+ck "python3 が無い: exit 0" 0 "$RC"
+ck "python3 が無い: 何も出さない" none "$(out_shape)"
+ck "python3 が無い: error に数える" $((before + 1)) "$(tally claude error)"
+
+for mode in crash partial; do
+  mkdir -p "$T/$mode/.claude"
+  cp "$HOOK" "$T/$mode/.claude/ja-wording-check.sh"
+  if [ "$mode" = crash ]; then
+    printf 'raise SystemExit(1 / 0)\n' > "$T/$mode/.claude/ja-wording-check.py"
+  else
+    printf 'import sys\nsys.stdout.write("{\\"hookSpecificOutput\\": {")\nsys.exit(3)\n' > "$T/$mode/.claude/ja-wording-check.py"
+  fi
+  before=$(tally claude error)
+  run "$T/$mode/.claude/ja-wording-check.sh" "$(payload_edit "$R/doc.md" '[]')"
+  ck "本体が落ちる（${mode}）: exit 0" 0 "$RC"
+  ck "本体が落ちる（${mode}）: 何も出さない" none "$(out_shape)"
+  ck "本体が落ちる（${mode}）: error に数える" $((before + 1)) "$(tally claude error)"
+done
+
+# 5秒待つ git を PATH の先頭に置く。2 秒の期限で打ち切り、そこまでの指摘だけを返す。
+mkdir -p "$T/slowgit"
+real_git="$(command -v git)"
+printf '#!/bin/bash\nsleep 5\nexec "%s" "$@"\n' "$real_git" > "$T/slowgit/git"
+chmod +x "$T/slowgit/git"
+before=$(tally claude error)
+PATH="$T/slowgit:$PATH" run "$CL" "$(payload_edit "$R/doc.md" '[{"newStart":1,"lines":[" 既存の行で受け持つ。","+job の置き直しをする。"]}]')"
+ck "遅い git: exit 0" 0 "$RC"
+ck "遅い git: 3 秒以内" 1 "$ELAPSED"
+ck "遅い git: 完全な JSON" json "$(out_shape)"
+ck "遅い git: そこまでの指摘を返す" 1 "$(ctx | grep -c 'doc.md:2 \[R1\]')"
+ck "遅い git: 飛ばした規則を書く" 1 "$(ctx | grep -c 'R5（時間の上限）')"
+ck "遅い git: decision も continue も出さない" ok "$(no_stop_keys)"
+ck "遅い git: error に数える" $((before + 1)) "$(tally claude error)"
+
+echo "== 指摘の無い日本語の行は clean"
+printf '設定を確認する。\n' > "$R/ok.md"
+run "$CL" "$(jq -cn --arg p "$R/ok.md" '{tool_name:"Write",tool_input:{file_path:$p},tool_response:{type:"create"}}')"
+ck "何も出さない" none "$(out_shape)"
+ck "記録 claude clean" 1 "$(tally claude clean)"
+
+echo "== 1回に結果を1つだけ書く"
+runs=$(tally claude run)
+sum=$(( $(tally claude skip) + $(tally claude clean) + $(tally claude hit) + $(tally claude error) ))
+ck "claude の run と結果の合計が等しい" "$runs" "$sum"
+runs=$(tally codex run)
+sum=$(( $(tally codex skip) + $(tally codex clean) + $(tally codex hit) + $(tally codex error) ))
+ck "codex の run と結果の合計が等しい" "$runs" "$sum"
+
+echo
+echo "PASS: $PASS  FAIL: $FAIL"
+[ "$FAIL" -eq 0 ]

@@ -11,7 +11,8 @@ Python 3 の標準ライブラリだけを使う。
   R4 AI に多い言い回し   予告・言い直し・あいまいな評価
   R5 前から無い語         default ブランチに一度も出ない語（副次の規則）
 
-単体で使うとき:
+使い方:
+  ja-wording-check.py --hook             hook の入力（JSON）を標準入力から読む
   ja-wording-check.py --file PATH        ファイルの全行を「足した行」として検査する
   ja-wording-check.py --stdin PATH       標準入力の文を PATH の種類として検査する
 """
@@ -20,8 +21,10 @@ import fnmatch
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 # ---------------------------------------------------------------------------
@@ -36,7 +39,7 @@ R1_WORDS = [
     ("読み込ませる", r"読み込ま[せさ]", "ロードする", "#726"),
     ("積み残し", r"積み残", "何が残っているかを書く（例: 未通知の分）", "#726"),
     ("受け持つ", r"受け持[つちたっ]", "処理する・担当する", "#726"),
-    ("守り", r"(?<![見おに])守り(?![抜神])", "ガード", "#726"),
+    ("守り", r"(?<![見おに])守り(?![抜神方])", "ガード", "#726"),
     ("穴", r"(?<!落とし)穴(?!埋)", "不具合・抜け・何が見られていないかを書く", "#726・#742"),
     ("〜の口", r"(?<=[ぁ-んァ-ヶ一-龥ー])の口(?![調座頭元述径コ])", "実際の仕組みの名前（例: 差し替え用の環境変数）", "#726"),
     ("〜の根", r"の根(?![拠本底源幹回付強っ])", "ルートディレクトリなど、実際の名前", "#726"),
@@ -382,15 +385,37 @@ class Timeout(Exception):
     pass
 
 
-def _git(repo_root, args, deadline, check=False):
+def _kill_group(proc):
+    """プロセスを、その子（git が起こした別のプロセス）ごと止める。"""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+class _GitResult:
+    def __init__(self, returncode, stdout):
+        self.returncode, self.stdout = returncode, stdout
+
+
+def _git(repo_root, args, deadline):
+    """git を残りの時間を上限にして呼ぶ。期限に達したら子ごと止めて Timeout を上げる。"""
     left = deadline.left()
     if left <= 0.05:
         raise Timeout()
+    proc = subprocess.Popen(["git", "-C", repo_root] + args, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
+                            start_new_session=True)
     try:
-        return subprocess.run(["git", "-C", repo_root] + args, capture_output=True, text=True,
-                              timeout=left, check=check)
+        out, _ = proc.communicate(timeout=left)
     except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        proc.communicate()
         raise Timeout()
+    return _GitResult(proc.returncode, out)
 
 
 def default_ref(repo_root, deadline):
@@ -415,7 +440,11 @@ def has_enough_japanese(repo_root, ref, deadline, minimum=R5_MIN_NO_LINES):
     if left <= 0.05:
         raise Timeout()
     proc = subprocess.Popen(["git", "-C", repo_root, "grep", "-c", "-F", "-e", HAS_HIRAGANA_NO, ref],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                            text=True, start_new_session=True)
+    # git が出力を返さないまま止まっても読み取りで待ち続けないよう、期限で子ごと止める
+    timer = threading.Timer(left, _kill_group, args=(proc,))
+    timer.start()
     total = 0
     try:
         for line in proc.stdout:
@@ -428,11 +457,14 @@ def has_enough_japanese(repo_root, ref, deadline, minimum=R5_MIN_NO_LINES):
             if deadline.expired():
                 raise Timeout()
         proc.wait(timeout=max(deadline.left(), 0.01))
+        if deadline.expired():
+            raise Timeout()
     except subprocess.TimeoutExpired:
         raise Timeout()
     finally:
+        timer.cancel()
         if proc.poll() is None:
-            proc.kill()
+            _kill_group(proc)
             proc.wait()
         proc.stdout.close()
     return total >= minimum
@@ -475,6 +507,7 @@ class Result:
         self.findings = []
         self.skipped_rules = []  # 期限などで当てなかった規則の説明
         self.timed_out = False
+        self.segments = 0  # 日本語の文として検査した行の数（0 なら対象外）
 
 
 def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=None, use_r5=True):
@@ -483,6 +516,7 @@ def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=No
     allow = allow or AllowList()
     deadline = deadline or Deadline(2.0)
     segments = extract_segments(relpath, lines, targets)
+    res.segments = len(segments)
     seen = set()
     for no, text, prose in segments:
         for f in check_segment(relpath, no, text, prose, allow):
@@ -563,7 +597,239 @@ def format_findings(res, limit=10, max_chars=4000):
     return text
 
 
+# ---------------------------------------------------------------------------
+# hook の入力から足した行と位置を取り出す（DJ-4）
+# ---------------------------------------------------------------------------
+
+# 本体の終了コード。包みのスクリプトはこれで発火の記録を分け、どの場合も exit 0 で終わる（DJ-9）。
+EXIT_CLEAN, EXIT_HIT, EXIT_SKIP, EXIT_ERROR = 0, 3, 4, 5
+
+
+def _added_from_patch(hunks, lines):
+    """Claude Code の structuredPatch から、書いたあとのファイルで足した行の番号を返す。
+
+    位置が書いたあとのファイルと合わない hunk は外す（返り値の2つ目に数える）。
+    """
+    added, bad = [], 0
+    for h in hunks:
+        no = h.get("newStart")
+        body = h.get("lines")
+        if not isinstance(no, int) or not isinstance(body, list):
+            bad += 1
+            continue
+        mine, ok = [], True
+        for raw in body:
+            if not isinstance(raw, str) or raw.startswith("\\"):
+                continue
+            tag, text = raw[:1], raw[1:]
+            if tag == "-":
+                continue
+            if no < 1 or no > len(lines) or lines[no - 1] != text:
+                ok = False
+                break
+            if tag == "+":
+                mine.append(no)
+            no += 1
+        if ok:
+            added += mine
+        else:
+            bad += 1
+    return added, bad
+
+
+def _find_unique(lines, block):
+    """block（行の並び）が lines に1か所だけ現れるなら、その始まり（0始まり）を返す。"""
+    if not block:
+        return None
+    hit = None
+    first = block[0]
+    n = len(block)
+    for i in range(len(lines) - n + 1):
+        if lines[i] == first and lines[i:i + n] == block:
+            if hit is not None:
+                return None
+            hit = i
+    return hit
+
+
+def _added_from_strings(old, new, lines):
+    """old_string と new_string を比べて足した行を作り、new_string の位置で番号にする。"""
+    import difflib
+    new_lines = new.split("\n")
+    start = _find_unique(lines, new_lines)
+    if start is None:
+        return [], 1
+    added = []
+    sm = difflib.SequenceMatcher(a=old.split("\n"), b=new_lines, autojunk=False)
+    for tag, _i1, _i2, j1, j2 in sm.get_opcodes():
+        if tag in ("replace", "insert"):
+            added += [start + j + 1 for j in range(j1, j2)]
+    return added, 0
+
+
+def parse_apply_patch(patch):
+    """Codex の apply_patch の本文を、ファイルごとの [(種類, パス, hunk の並び)] にする。
+
+    hunk は [(印, 文)] の並びで、印は " " か "+" か "-"。
+    """
+    files = []
+    cur = None
+    for raw in patch.split("\n"):
+        if raw.startswith("*** Add File: "):
+            cur = ("add", raw[len("*** Add File: "):].strip(), [[]])
+            files.append(cur)
+        elif raw.startswith("*** Update File: "):
+            cur = ("update", raw[len("*** Update File: "):].strip(), [])
+            files.append(cur)
+        elif raw.startswith("*** Move to: ") and cur and cur[0] == "update":
+            files[-1] = cur = ("update", raw[len("*** Move to: "):].strip(), cur[2])
+        elif raw.startswith("*** "):
+            cur = None
+        elif cur is None:
+            continue
+        elif cur[0] == "add":
+            if raw.startswith("+"):
+                cur[2][0].append(("+", raw[1:]))
+        elif raw.startswith("@@"):
+            cur[2].append([])
+        elif raw[:1] in (" ", "+", "-"):
+            if not cur[2]:
+                cur[2].append([])
+            cur[2][-1].append((raw[:1], raw[1:]))
+    return files
+
+
+def _added_from_codex_hunks(kind, hunks, lines):
+    if kind == "add":
+        n = len([1 for tag, _ in hunks[0] if tag == "+"]) if hunks else 0
+        return list(range(1, min(n, len(lines)) + 1)), 0
+    added, bad = [], 0
+    for h in hunks:
+        block = [text for tag, text in h if tag != "-"]
+        start = _find_unique(lines, block)
+        if start is None:
+            bad += 1
+            continue
+        no = start
+        for tag, _text in h:
+            if tag == "-":
+                continue
+            no += 1
+            if tag == "+":
+                added.append(no)
+    return added, bad
+
+
+def targets_from_hook(data):
+    """hook の入力から [(絶対パス, 足した行の番号の並び, 外した hunk の数)] を返す。対象外なら []。"""
+    tool = data.get("tool_name")
+    tin = data.get("tool_input") or {}
+    tres = data.get("tool_response")
+    cwd = data.get("cwd") or os.getcwd()
+    out = []
+    if tool in ("Write", "Edit"):
+        path = tin.get("file_path")
+        if not isinstance(path, str):
+            return []
+        lines = _read_lines(path)
+        if lines is None:
+            return []
+        tres = tres if isinstance(tres, dict) else {}
+        patch = tres.get("structuredPatch")
+        if tool == "Write" and tres.get("type") == "create":
+            out.append((path, list(range(1, len(lines) + 1)), 0))
+        elif isinstance(patch, list) and patch:
+            added, bad = _added_from_patch(patch, lines)
+            out.append((path, added, bad))
+        elif tool == "Edit" and isinstance(tin.get("new_string"), str):
+            added, bad = _added_from_strings(tin.get("old_string") or "", tin["new_string"], lines)
+            out.append((path, added, bad))
+        else:
+            # 上書きの Write で差分が無いときは検査しない（承認の条件）
+            out.append((path, [], 1))
+    elif tool == "apply_patch":
+        cmd = tin.get("command")
+        if isinstance(cmd, list):
+            cmd = "\n".join(x for x in cmd if isinstance(x, str))
+        if not isinstance(cmd, str):
+            return []
+        for kind, rel, hunks in parse_apply_patch(cmd):
+            path = rel if os.path.isabs(rel) else os.path.join(cwd, rel)
+            lines = _read_lines(path)
+            if lines is None:
+                continue
+            added, bad = _added_from_codex_hunks(kind, hunks, lines)
+            out.append((path, added, bad))
+    return out
+
+
+def _read_lines(path):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE_BYTES:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text.split("\n")
+
+
+def run_hook(raw, deadline):
+    """hook の標準入力を受けて (終了コード, 標準出力に書く文) を返す。"""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return EXIT_ERROR, ""
+    if not isinstance(data, dict):
+        return EXIT_ERROR, ""
+    total = Result()
+    checked = False
+    allows = {}
+    for path, added, _bad in targets_from_hook(data):
+        if not added or file_kind(path) is None:
+            continue
+        root = repo_root_of(path)
+        if not root:
+            continue
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
+        if rel.startswith("..") or any(rel.startswith(d) or ("/" + d) in rel for d in SKIP_DIRS):
+            continue
+        if root not in allows:
+            allows[root] = AllowList.load(root)
+        if allows[root].allows_path(rel):
+            continue
+        lines = _read_lines(path) or []
+        res = check_lines(rel, lines, added, repo_root=root, allow=allows[root], deadline=deadline)
+        checked = checked or res.segments > 0
+        total.findings += res.findings
+        for sk in res.skipped_rules:
+            if sk not in total.skipped_rules:
+                total.skipped_rules.append(sk)
+        total.timed_out = total.timed_out or res.timed_out
+        if deadline.expired():
+            total.timed_out = True
+            break
+    text = format_findings(total)
+    out = ""
+    if text:
+        out = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}},
+                         ensure_ascii=False)
+    if total.timed_out:
+        return EXIT_ERROR, out
+    if not checked:
+        return EXIT_SKIP, ""
+    return (EXIT_HIT, out) if out else (EXIT_CLEAN, "")
+
+
 def _cli(argv):
+    if len(argv) == 2 and argv[1] == "--hook":
+        deadline = Deadline(float(os.environ.get("JA_WORDING_DEADLINE", "2.0")))
+        code, out = run_hook(sys.stdin.read(), deadline)
+        if out:
+            sys.stdout.write(out)
+        return code
     if len(argv) == 3 and argv[1] in ("--file", "--stdin"):
         path = argv[2]
         if argv[1] == "--file":

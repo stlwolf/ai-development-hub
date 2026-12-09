@@ -206,3 +206,31 @@ plan の commit `063e9fc` が承認された。owner は統括の判断ボード
 - 時間: hub の worktree の中で、R5 を含めて1ファイル 0.22〜0.26 秒だった（12 行の Markdown・3回）。
 
 昇格の印: 漢字とかなの交互の形で語の候補を作ると、活用と助詞でつながった句も語の候補にする。間のかなを連用形の送りがな1文字に限ると減る
+
+## S7: I1-2 hook の入力と包みのスクリプト
+
+### 確かめたこと: Claude Code の hook の入力に structuredPatch が入る（承認の条件の1つ目）
+
+一時の git のリポジトリ（scratchpad・hub の外）で、入力をファイルに書き出すだけの hook を `PostToolUse` の matcher `Write|Edit` に配線した一時の設定のファイルを作り、`claude -p --settings` で `Edit`・新しく作る `Write`・上書きの `Write` を1回ずつ打たせた（Claude Code 2.1.340・モデルは haiku）。記録した入力は次のとおりである。
+
+| ツール | `tool_response` の `type` | `structuredPatch` |
+|---|---|---|
+| `Edit` | 無い | あり（`[{"oldStart":1,"oldLines":2,"newStart":1,"newLines":2,"lines":[" alpha","-beta","+gamma"]}]`） |
+| `Write`（新しく作る） | `create` | 空の配列 |
+| `Write`（上書き） | `update` | あり（` 一行目`・`-二行目`・`+変えた二行目`） |
+
+`tool_response` は会話記録の `toolUseResult` と同じ形で、`originalFile` と `userModified` も入っていた。上書きの `Write` は差分から足した行を取り出せるので、承認の条件の1つ目（差分が無ければ検査しない）は、差分が入らない古い版や想定外の入力のときだけ効く。差分が無いときの扱いはテストで見た。
+
+### 作ったもの
+
+- 本体に hook の入力の扱いを足した（`--hook`）。Claude Code の `Edit` と上書きの `Write` は `structuredPatch` の `newStart` から行の番号を数え、書いたあとのファイルの行と合わない hunk は外す。`structuredPatch` の無い `Edit` は `difflib` で足した行を作り、`new_string` が書いたあとのファイルに1か所だけ現れるときだけ返す。Codex の `apply_patch` は、patch の本文を `*** Add File:`・`*** Update File:`（`*** Move to:` を含む）で分け、hunk の前後の行と足した行の並びが1か所だけ現れるときだけ返す。
+- 包みのスクリプト `ja-wording-check.sh`: 自分の symlink を `readlink` でたどって本体を求め、`python3 -I` で呼ぶ。本体の終了コード（0 clean・3 hit・4 skip・5 error）で発火の記録を分ける。出すのは完全な JSON 1つだけで、本体が hit と返しても JSON として読めなければ何も出さずに error に数える。
+- テスト `tests/canonical/hooks/test_ja_wording_hook.sh`（52 件・bash 5 と `/bin/bash` 3.2 の両方で通る）。今回足した行だけに指摘が出ること、引用の行と地の文に同じ文があっても地の文の行を返すこと、位置が一通りに決まらないときに返さないこと、壊れた入力・本体が無い・`python3` が無い・本体が落ちる・半端な JSON・5秒待つ `git` のどれでも3秒以内に exit 0 で終わり、何も出さないか完全な JSON だけを出すことを見た。1回に結果を1つだけ書くことは、`.run` の数と4つの結果の合計が等しいことで見た。
+
+### 直したこと
+
+- 遅い `git` の試験で、期限を過ぎても終わらない作りに気づいて直した。`subprocess.run` の `timeout` で止めるのは `git` のプロセスだけで、その子（試験では `sleep`）が標準出力の pipe を持ったまま残ると、読み終わるまで待ち続ける。`git` を新しいプロセスグループで起動し、期限に達したらグループごと止める形にした。「の」を含む行を数える読み取りにも、期限でグループごと止めるタイマーを付けた。
+- テストのスクリプトの `（$mode）` で、knowledge item `01M579XZNAT7EXY4VPGRM9J8JW` のとおりに変数の名前が全角の先頭バイトを食い、`set -u` で止まった。`${mode}` で囲み、item の `LC_ALL=C grep -nE` で残りが0件（終了コード 1）であることを確かめた。
+- 検査を包みのスクリプトのコメントに当てると、R1 の「守り」が「記録の守り方」に当たった。名簿に足さず、当て方の後ろ読みで「守り方」を外した（knowledge item `01KZXFJCT0QWR8WVMM8BZN7T1S`）。
+
+昇格の印: subprocess の timeout は子のプロセスを止めない。期限を守るには、新しいプロセスグループで起動してグループごと止める
