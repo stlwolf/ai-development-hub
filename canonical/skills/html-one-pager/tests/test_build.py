@@ -3556,6 +3556,210 @@ class StickyBarCss(unittest.TestCase):
         self.assertNotIn('class="hp-bar"', f)
 
 
+# ---------------------------------------------------------------- 本文のフォントの太さ（#715）
+
+# 等幅のフォントの並び。日本語は本文と同じ BIZ UDPGothic で描き、日本語でない記号は Menlo に残す（page.css の注記）
+MONO_STACK = '"IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace'
+# ゲート1 の反例: 札の規則のフォントだけを本文のフォントへ戻す。規則の中だけを見る検査を抜け、札の 500 が本文のフォントに付く
+FONT_OVERRIDE_CSS = "\n.hp-card-head .hp-tag { font-family: var(--font-body); }\n"
+_FONT_LOAD_RE = re.compile(r"family=([^:&\"]+):wght@([0-9;]+)")
+_FONT_DECL_RE = re.compile(r"(?<![-\w])(font-family|font-weight|font|--font-body|--font-mono)\s*:\s*([^;}]*)")
+_CSS_RULE_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_FONT_CODE_RE = re.compile(r"font-weight|font-family|fontWeight|fontFamily")
+
+
+def read_file(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def font_loads(template_text):
+    """template.html の Google Fonts の読み込みから、フォントごとに読み込む太さを {名前: {太さ}} で返す。"""
+    m = re.search(r'href="https://fonts\.googleapis\.com/css2\?([^"]*)"', template_text)
+    if not m:
+        return {}
+    return {name.replace("+", " "): {int(w) for w in ws.split(";") if w}
+            for name, ws in _FONT_LOAD_RE.findall(html.unescape(m.group(1)))}
+
+
+def css_rules(css_text):
+    """CSS の文字を、注記を除いて (選び方, 宣言の文字) の並びにする。@media の中の規則も1つずつ返す。"""
+    text = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
+    return [(" ".join(sel.split()), body) for sel, body in _CSS_RULE_RE.findall(text)]
+
+
+def first_family(value):
+    return value.split(",")[0].strip().strip("\"'")
+
+
+def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_stack=MONO_STACK):
+    """本文のフォントの太さの決まり（page.css の --font-body と --font-mono の注記）を破る宣言を、
+    (ファイル, 選び方, 性質, 値, 理由) の並びで返す。本文のフォントになる道を body の規則からの受け継ぎだけに絞るので、
+    規則の文字だけで、本文のフォントに読み込まない太さが付かないことを言える（#715 の plan の設計SO）。"""
+    errs = []
+    loads = font_loads(template_text)
+    files = (("page.css", css_rules(page_css)), ("status.css", css_rules(status_css)))
+    defs = {}
+    for fname, rules in files:
+        for sel, body in rules:
+            for prop, val in _FONT_DECL_RE.findall(body):
+                val = val.strip()
+                if prop.startswith("--"):
+                    if sel != ":root":
+                        errs.append((fname, sel, prop, val, "%s を定義してよいのは :root の規則だけ"
+                                     "（要素ごとに定義し直すと、var(--font-mono) が本文のフォントを指しうる）" % prop))
+                    elif "!important" not in val:
+                        defs[prop] = val
+    for prop in ("--font-body", "--font-mono"):
+        if prop not in defs:
+            errs.append(("page.css", ":root", prop, "", "%s の定義が :root に無い" % prop))
+        elif first_family(defs[prop]) not in loads:
+            errs.append(("page.css", ":root", prop, defs[prop], "最初のフォントを template.html で読み込んでいない（読み込むのは %s）"
+                         % "・".join(sorted(loads))))
+    if defs.get("--font-mono", mono_stack) != mono_stack:
+        errs.append(("page.css", ":root", "--font-mono", defs["--font-mono"], "等幅のフォントの並びが %s でない"
+                     "（BIZ UDPGothic を IBM Plex Mono のすぐ後ろに置くと、日本語でない記号まで全角の幅に変わる）" % mono_stack))
+    body_font = first_family(defs.get("--font-body", ""))
+    mono_font = first_family(defs.get("--font-mono", ""))
+    for fname, rules in files:
+        for sel, body in rules:
+            decls = [(p, v.strip()) for p, v in _FONT_DECL_RE.findall(body) if not p.startswith("--")]
+            fams = [v for p, v in decls if p == "font-family"]
+            mono = bool(fams) and fams[-1] == "var(--font-mono)"
+            font = mono_font if mono else body_font
+            allowed = loads.get(font, set())
+            for prop, val in decls:
+                if "!important" in val:
+                    errs.append((fname, sel, prop, val, "フォントと太さの宣言に !important を付けない"
+                                 "（font: inherit で受け継いだ要素に、別の規則の太さだけが残りうる）"))
+                elif prop == "font-family":
+                    if val == "var(--font-body)" and sel != "body":
+                        errs.append((fname, sel, prop, val, "var(--font-body) を書いてよいのは body の規則だけ（ほかの規則で"
+                                     "フォントを本文のフォントへ戻すと、等幅の規則に書いた 500 が本文のフォントに付きうる）"))
+                    elif val not in ("var(--font-mono)", "var(--font-body)"):
+                        errs.append((fname, sel, prop, val, "font-family は var(--font-mono) か、body の規則の var(--font-body) だけにする"
+                                     "（フォントの名前や inherit を直接書かない）"))
+                elif prop == "font":
+                    if val != "inherit":
+                        errs.append((fname, sel, prop, val, "font の一括の指定は inherit だけにする（太さとフォントを一緒に決めてしまう）"))
+                elif val != "inherit":
+                    w = {"normal": 400, "bold": 700}.get(val, int(val) if val.isdigit() else None)
+                    if w is None:
+                        errs.append((fname, sel, prop, val, "font-weight は数か normal・bold・inherit で書く"
+                                     "（bolder・lighter・var() では、描く太さがこの規則から決まらない）"))
+                    elif w not in allowed:
+                        errs.append((fname, sel, prop, val, "%s の読み込む太さ（%s）に無い。ブラウザは黙って近い太さで描く%s"
+                                     % (font, "・".join(str(x) for x in sorted(allowed)),
+                                        "" if mono else "（等幅の太さにするなら、font-family: var(--font-mono) と同じ規則に書く）")))
+    for fname, text in code_texts:
+        for m in _FONT_CODE_RE.finditer(text):
+            errs.append((fname, "", "", m.group(0), "太さとフォントは page.css と status.css の規則だけで指定する"))
+    return errs
+
+
+def font_errors_text(errs):
+    return "\n".join("%s の `%s` の %s: %s … %s" % e for e in errs)
+
+
+def body_font_weights():
+    """本文のフォントの名前と、template.html が読み込むその太さ。"""
+    defs = dict((p, v.strip()) for sel, body in css_rules(read_file(build.CSS)) if sel == ":root"
+                for p, v in _FONT_DECL_RE.findall(body) if p == "--font-body")
+    name = first_family(defs["--font-body"])
+    return name, font_loads(read_file(build.TEMPLATE)).get(name, set())
+
+
+class FontWeightCss(unittest.TestCase):
+    """本文のフォント（BIZ UDPGothic）に、読み込まない太さ（500 など）が付かないことを、規則の文字で見る（#715）。
+    ブラウザが無くても走り、描かない状態（押したボタン・フォーカス）や描かないページの規則も見る。描いた要素の計算値は
+    BrowserLayout の test_body_font_weights_are_loaded が見る。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = read_file(build.CSS)
+        cls.status = read_file(build.STATUS_CSS)
+        cls.template = read_file(build.TEMPLATE)
+        cls.code = tuple((os.path.basename(p), read_file(p)) for p in (BUILD, build.JS, build.TABS_JS))
+
+    def errors(self, page=None, status=None, template=None, code=None):
+        return font_rule_errors(self.page if page is None else page, self.status if status is None else status,
+                                self.template if template is None else template, self.code if code is None else code)
+
+    def test_skill_follows_the_rule(self):
+        errs = self.errors()
+        self.assertEqual(errs, [], font_errors_text(errs))
+
+    def test_loads_and_stacks(self):
+        self.assertEqual(font_loads(self.template), {"BIZ UDPGothic": {400, 700}, "IBM Plex Mono": {400, 500}})
+        self.assertIn("  --font-mono: %s;\n" % MONO_STACK, self.page)
+
+    @staticmethod
+    def sub(text, pattern, repl):
+        new, n = re.subn(pattern, repl, text, count=1, flags=re.M | re.S)
+        assert n == 1, pattern
+        return new
+
+    def test_positive_controls(self):
+        # 本物の CSS の写しを1か所ずつ壊し、期待した規則と値の誤りだけが出ることを見る
+        tab_400 = r"(^\.hp-tab \{[^}]*?)font-weight: 400;"
+        cases = [
+            ("本文のフォントの規則に 500", {"page": self.sub(self.page, tab_400, r"\1font-weight: 500;")},
+             [("page.css", ".hp-tab", "font-weight", "500")]),
+            ("札の規則から等幅の指定を消す",
+             {"page": self.sub(self.page, r"(^\.hp-tag \{[^}]*?)  font-family: var\(--font-mono\);\n", r"\1")},
+             [("page.css", ".hp-tag", "font-weight", "500")]),
+            ("状況の部品の題を 600",
+             {"status": self.sub(self.status, r"(^\.hp-state-title \{[^}]*?)font-weight: 700;", r"\1font-weight: 600;")},
+             [("status.css", ".hp-state-title", "font-weight", "600")]),
+            ("一括の指定で太さとフォント", {"page": self.page + "\n.hp-x { font: 500 16px/1.5 var(--font-body); }\n"},
+             [("page.css", ".hp-x", "font", "500 16px/1.5 var(--font-body)")]),
+            ("フォントの名前を直接書く",
+             {"page": self.sub(self.page, r"(^\.hp-tag \{[^}]*?)font-family: var\(--font-mono\);",
+                               r'\1font-family: "IBM Plex Mono", monospace;')},
+             [("page.css", ".hp-tag", "font-family", '"IBM Plex Mono", monospace'), ("page.css", ".hp-tag", "font-weight", "500")]),
+            ("太さを変数で書く", {"page": self.sub(self.page, tab_400, r"\1font-weight: var(--w);")},
+             [("page.css", ".hp-tab", "font-weight", "var(--w)")]),
+            ("札のフォントだけを本文のフォントへ戻す（ゲート1 の反例）",
+             {"page": self.page + FONT_OVERRIDE_CSS},
+             [("page.css", ".hp-card-head .hp-tag", "font-family", "var(--font-body)")]),
+            ("状況の部品の題のフォントだけを本文のフォントへ戻す（設計SO の反例）",
+             {"status": self.status + "\n.hp-state-waiting .hp-state-title { font-family: var(--font-body); }\n"},
+             [("status.css", ".hp-state-waiting .hp-state-title", "font-family", "var(--font-body)")]),
+            ("フォントを inherit で受け継ぐ", {"page": self.page + "\n.hp-y { font-family: inherit; }\n"},
+             [("page.css", ".hp-y", "font-family", "inherit")]),
+            ("等幅の変数を要素ごとに定義し直す", {"page": self.page + "\n.hp-card { --font-mono: var(--font-body); }\n"},
+             [("page.css", ".hp-card", "--font-mono", "var(--font-body)")]),
+            ("太さに !important",
+             {"page": self.sub(self.page, r"(^\.hp-tag \{[^}]*?)font-weight: 500;", r"\1font-weight: 500 !important;")},
+             [("page.css", ".hp-tag", "font-weight", "500 !important")]),
+            ("等幅の並びを issue の本文の並びにする",
+             {"page": self.page.replace(MONO_STACK, '"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace')},
+             [("page.css", ":root", "--font-mono", '"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace')]),
+            ("script で太さを指定する", {"code": self.code + (("page.js", 'el.style.fontWeight = "500";'),)},
+             [("page.js", "", "", "fontWeight")]),
+        ]
+        for name, change, want in cases:
+            with self.subTest(name):
+                errs = self.errors(**change)
+                self.assertEqual([e[:4] for e in errs], want, font_errors_text(errs))
+                self.assertTrue(all(e[4] for e in errs))
+
+    def test_why_is_readable(self):
+        # 落ちた文から、どの規則のどの値を、どのフォントの読み込む太さと比べたかが読める
+        errs = self.errors(page=self.sub(self.page, r"(^\.hp-tab \{[^}]*?)font-weight: 400;", r"\1font-weight: 500;"))
+        self.assertEqual(len(errs), 1)
+        self.assertIn("BIZ UDPGothic の読み込む太さ（400・700）に無い", errs[0][4])
+        self.assertIn("font-family: var(--font-mono) と同じ規則に書く", errs[0][4])
+        errs = self.errors(page=self.page + FONT_OVERRIDE_CSS)
+        self.assertIn("等幅の規則に書いた 500 が本文のフォントに付きうる", errs[0][4])
+
+    def test_template_loads_bound_the_weights(self):
+        # 読み込みから 700 を外すと、本文のフォントの 700 の規則がすべて落ちる（テストに太さを直接書いていない）
+        errs = self.errors(template=self.template.replace("BIZ+UDPGothic:wght@400;700", "BIZ+UDPGothic:wght@400"))
+        self.assertGreater(len(errs), 10)
+        self.assertEqual({(e[2], e[3]) for e in errs}, {("font-weight", "700")}, font_errors_text(errs))
+
+
 _CHROME_GLOBS = ("~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
                  "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell")
 _CHROME_APPS = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",)
@@ -3641,6 +3845,21 @@ MEASURE_JS = r"""
               name: n ? {w: n.getBoundingClientRect().width, h: n.getBoundingClientRect().height, lh: parseFloat(ns.lineHeight) || parseFloat(ns.fontSize) * 1.2,
                          title: n.getAttribute("title"), text: n.textContent} : null};
     });
+    // 要素と、content のある ::before・::after の、計算されたフォントの最初の名前と太さの組（#715）。
+    // 表示を切り替える要素の値も見るため、表示されていない要素も集める。組ごとに例の要素を1つだけ返す
+    var seen = {};
+    o.fonts = [];
+    [].forEach.call(document.querySelectorAll("body *"), function (e) {
+      [null, "::before", "::after"].forEach(function (ps) {
+        var cs = getComputedStyle(e, ps);
+        if (ps && (cs.content === "none" || cs.content === "normal")) { return; }
+        var fam = cs.fontFamily.split(",")[0].trim().replace(/^["']|["']$/g, ""), k = fam + "|" + cs.fontWeight;
+        if (seen[k]) { return; }
+        seen[k] = 1;
+        var cls = typeof e.className === "string" && e.className ? "." + e.className.split(" ")[0] : "";
+        o.fonts.push({family: fam, weight: cs.fontWeight, where: e.tagName.toLowerCase() + cls + (ps || "")});
+      });
+    });
     return o;
   }
   async function scrolled() {
@@ -3721,6 +3940,7 @@ class BrowserLayout(unittest.TestCase):
             "review": ("review", None, None), "map-tabs": ("map-tabs", None, example_body("map-tabs-body.html")),
             "rows3": ("board", rows_n(3), None), "rows6": ("board", rows_n(6), None), "longrow": ("board", long_row, None),
             "longref": ("approve", long_ref, None), "per-supervisor": ("board", per_supervisor_tabs, None),
+            "map-status": ("map-status", None, example_body("map-status-body.html")),
         }
         # 描けない見本（検証で止まる）は測らず、その見本を使う検査だけを「描けない」で落とす（遮蔽の再現と分ける）
         cls.pages, cls.render_errors = {}, {}
@@ -3729,6 +3949,11 @@ class BrowserLayout(unittest.TestCase):
                 cls.pages[k] = render_page(n, m, body=b)
             except AssertionError as e:
                 cls.render_errors[k] = str(e)[:300]
+        # 本文のフォントの太さの陽性対照（#715）: 札の規則のフォントだけを本文のフォントへ戻すと、札の 500 が本文のフォントに付く
+        if "approve" in cls.pages:
+            cls.pages["font-override"] = cls.pages["approve"].replace("</style>", FONT_OVERRIDE_CSS + "</style>", 1)
+        else:
+            cls.render_errors["font-override"] = cls.render_errors.get("approve", "approve を描けない")
         runs = []
         for w in cls.WIDTHS:
             for k in cls.ANSWER_PAGES + ("review",):
@@ -3739,6 +3964,10 @@ class BrowserLayout(unittest.TestCase):
             runs += [("decide", w, False, cls.hash_target("decide")), ("board-tabs", w, False, cls.hash_target("board-tabs")),
                      ("longrow", w, False, None), ("longref", w, False, None), ("per-supervisor", w, False, None)]
         runs += [("longref", 560, False, None), ("rows3", 400, False, None), ("rows6", 400, False, None)]
+        # 状況の部品のあるページ（status.css を埋め込む）と、太さの陽性対照のページは、幅 1280px で1回だけ測る（#715）
+        runs += [("map-status", 1280, False, None), ("font-override", 1280, False, None)]
+        # 太さの検査は、描けなかった見本を飛ばさずに落とすため、絞る前の一覧で回す
+        cls.all_runs = list(runs)
         runs = [r for r in runs if r[0] in cls.pages]
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=4) as ex:
@@ -3909,6 +4138,29 @@ class BrowserLayout(unittest.TestCase):
             self.assertTrue(reached, "%s はどの幅でも帯が貼り付くところまで送れない" % k)
         lay = self.result("per-supervisor", 400)["layout"]
         self.assertEqual(len(lay["tabrows"]), 1)
+
+    def body_font_misses(self, run):
+        """測定 run で、計算された最初のフォントが本文のフォントなのに、本文のフォントが読み込まない太さの組。"""
+        name, weights = body_font_weights()
+        fonts = self.result(*run)["layout"].get("fonts")
+        self.assertTrue(fonts, "%s: 計算されたフォントの項目が無い" % (run,))
+        return name, weights, [f for f in fonts if f["family"] == name and int(f["weight"]) not in weights]
+
+    def test_body_font_weights_are_loaded(self):
+        # 本文のフォントの要素の計算された太さが、本文のフォントの読み込む太さのどれかである（#715）。受け継いだ太さと、
+        # ブラウザの既定の太さと、見本の本文の CSS も含めて見る。等幅のフォントの要素は見ない（計算された最初のフォントで分ける）
+        for run in self.all_runs:
+            if run[0] == "font-override":
+                continue
+            with self.subTest(run=run):
+                name, weights, bad = self.body_font_misses(run)
+                self.assertEqual(bad, [], "%s: %s の要素に、読み込まない太さ（読み込むのは %s）が付いている"
+                                 % (run, name, "・".join(str(w) for w in sorted(weights))))
+
+    def test_body_font_weights_positive_control(self):
+        # 札の規則のフォントだけを本文のフォントへ戻したページでは、札の 500 が本文のフォントに付き、この検査が見つける
+        name, weights, bad = self.body_font_misses(("font-override", 1280, False, None))
+        self.assertEqual([(f["weight"], f["where"]) for f in bad], [("500", "span.hp-tag")])
 
 
 if __name__ == "__main__":
