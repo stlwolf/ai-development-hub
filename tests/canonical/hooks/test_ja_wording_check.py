@@ -99,6 +99,12 @@ class TestA2Negatives(unittest.TestCase):
         res = check("data/x.json", src)
         self.assertEqual(found(res), [(2, "R1", "置き直し"), (3, "R1", "穴")])
 
+    def test_backquote_in_comment_and_json_value(self):
+        res = check("bin/x.sh", "# `置き直し` の語は使わない\n")
+        self.assertEqual(found(res), [])
+        res = check("data/x.json", '{"k": "`置き直し` は避ける"}\n')
+        self.assertEqual(found(res), [])
+
     def test_unknown_extension_is_skipped(self):
         self.assertEqual(found(check("x.csv", "置き直し\n")), [])
 
@@ -125,6 +131,18 @@ class TestR2(unittest.TestCase):
     def test_tail_symbols_count_as_end_of_word(self):
         text = "設定の確かめ・修正をする。\n値の比べ（2回）で決める。\n"
         self.assertEqual(found(check("x.md", text)), [(1, "R2", "の確かめ"), (2, "R2", "の比べ")])
+
+
+class TestR3(unittest.TestCase):
+    """R3 は、記号の前後が日本語の文字（か括弧）のときだけ当てる（DJ-2）。"""
+
+    def test_symbols_inside_a_sentence_hit(self):
+        res = check("x.md", "結果→次へ進む。\n手順を読む★次へ進む。\n手順〔初めの案〕を直す。\n")
+        self.assertEqual(found(res), [(1, "R3", "→"), (2, "R3", "★"), (3, "R3", "〔〕")])
+
+    def test_symbols_not_between_japanese_do_not_hit(self):
+        res = check("x.md", "★ 必ず読む。\n読む ★\n「SO モード」節〔§4.1〕。\n（例〔§4.1〕）\n")
+        self.assertEqual(found(res), [])
 
 
 class TestR1Table(unittest.TestCase):
@@ -169,7 +187,9 @@ class TestHookRules(unittest.TestCase):
             path = os.path.join(d, "doc.md")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("以下では手順を説明する。\njob の置き直しをする。\n")
-            raw = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path},
+            raw = json.dumps({"tool_name": "Write",
+                              "tool_input": {"file_path": path,
+                                             "content": "以下では手順を説明する。\njob の置き直しをする。\n"},
                               "tool_response": {"type": "create"}})
             code, out = jw.run_hook(raw, jw.Deadline(10))
             self.assertEqual(code, jw.EXIT_HIT)
@@ -192,6 +212,13 @@ class TestAllowList(unittest.TestCase):
         self.assertTrue(allow.allows_path("fixtures/a.md"))
         res = check("x.md", "穴と出口がある。\n", allow=allow)
         self.assertEqual(found(res), [(1, "R1", "出口")])
+
+    def test_path_line_needs_empty_second_column(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, ".ja-wording-allow.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("path:docs/*\tR1\t形が違う\n")
+            allow = jw.AllowList.load(d)
+        self.assertFalse(allow.allows_path("docs/a.md"))
 
 
 def git(repo, *args):

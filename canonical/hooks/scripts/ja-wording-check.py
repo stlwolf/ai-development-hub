@@ -262,6 +262,9 @@ def extract_segments(path, lines, targets):
             text = _comment_part(line, kind)
         else:
             text = _json_values(line)
+        if kind != "doc":
+            # コメントと JSON の値でも、バッククォートの中の語には当てない（DJ-5）
+            text = _INLINE_CODE.sub(" ", text)
         text = mask_mentions(text)
         if HAS_JP.search(text):
             out.append((no, text, prose))
@@ -277,9 +280,10 @@ _R2 = re.compile(
     "の(" + "|".join(sorted((re.escape(w) for w in R2_NOUNS), key=len, reverse=True)) + ")"
 )
 _R2_PARTICLE_AFTER = re.compile(r"(?:[をがはにでもとのへや、。，．）」』・（(：:／/\s]|$)")
-_R3_ARROW = re.compile(r"[" + JP_CHAR + r"）」』]\s*([→⇒＝])\s*[" + JP_CHAR + r"（「『]")
-_R3_STAR = re.compile(r"[★☆]")
-_R3_BRACKET = re.compile(r"〔[^〕]*〕")
+# R3 は、記号の前後が日本語の文字（か括弧）のときだけ当てる（DJ-2）。〔〕は、前の文字と、閉じたあとの
+# 文字の両方が日本語のとき（文の途中に差し込んだ形）だけ当てる。
+_R3_ARROW = re.compile(r"[" + JP_CHAR + r"）」』]\s*([→⇒＝★☆])\s*[" + JP_CHAR + r"（「『]")
+_R3_BRACKET = re.compile(r"[" + JP_CHAR + r"）」』]\s*〔[^〕]*〕\s*[" + JP_CHAR + r"（「『]")
 _R4 = [(re.compile(rx), label, hint) for rx, label, hint in R4_PATTERNS]
 
 
@@ -310,10 +314,9 @@ def check_segment(path, no, text, prose, allow, rules=ALL_RULES):
                 found.append(Finding(path, no, "R2", word, R2_HINT))
     if prose and "R3" in rules:
         for m in _R3_ARROW.finditer(text):
-            if not allow.allows("R3", m.group(1)):
-                found.append(Finding(path, no, "R3", m.group(1), R3_HINT))
-        if _R3_STAR.search(text) and not allow.allows("R3", "★"):
-            found.append(Finding(path, no, "R3", "★", R3_HINT))
+            sym = "★" if m.group(1) in "★☆" else m.group(1)
+            if not allow.allows("R3", sym):
+                found.append(Finding(path, no, "R3", sym, R3_HINT))
         if _R3_BRACKET.search(text) and not allow.allows("R3", "〔〕"):
             found.append(Finding(path, no, "R3", "〔〕", R3_HINT))
     for rx, label, hint in (_R4 if "R4" in rules else ()):
@@ -381,7 +384,9 @@ class AllowList:
                     if len(cols) < 3 or not cols[2].strip():
                         continue
                     if cols[0].startswith("path:"):
-                        paths.append(cols[0][5:])
+                        # 形は「path:<glob><TAB><TAB>理由」。2つ目の欄に何かあれば読まない（DJ-7）
+                        if not cols[1]:
+                            paths.append(cols[0][5:])
                     elif cols[0] in ("R1", "R2", "R3", "R4", "R5") and cols[1]:
                         words.add((cols[0], cols[1]))
         return cls(words, paths)
@@ -411,6 +416,28 @@ class Deadline:
 
 class Timeout(Exception):
     pass
+
+
+class HardTimeout(BaseException):
+    """hook の期限で処理を打ち切る（標準入力の読み込み・差分の計算・検査の途中でも止める）。
+
+    except Exception で受け止められないように BaseException から作る。
+    """
+
+
+def _on_alarm(_signum, _frame):
+    raise HardTimeout()
+
+
+def _set_alarm(seconds):
+    if hasattr(signal, "setitimer"):
+        signal.signal(signal.SIGALRM, _on_alarm)
+        signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.01))
+
+
+def _cancel_alarm():
+    if hasattr(signal, "setitimer"):
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def _kill_group(proc):
@@ -443,6 +470,10 @@ def _git(repo_root, args, deadline):
         _kill_group(proc)
         proc.communicate()
         raise Timeout()
+    except BaseException:
+        # 強制の打ち切り（HardTimeout）でも、git とその子を残さない
+        _kill_group(proc)
+        raise
     return _GitResult(proc.returncode, out)
 
 
@@ -653,7 +684,7 @@ def _added_from_patch(hunks, lines):
         for raw in body:
             if not isinstance(raw, str) or raw.startswith("\\"):
                 continue
-            tag, text = raw[:1], raw[1:]
+            tag, text = raw[:1], _no_cr(raw[1:])
             if tag == "-":
                 continue
             if no < 1 or no > len(lines) or lines[no - 1] != text:
@@ -684,18 +715,34 @@ def _find_unique(lines, block):
     return hit
 
 
+def _no_cr(text):
+    """行の終わりの CR を1つ外す（ファイルは改行を LF にして読むので、比べる側をそろえる）。"""
+    return text[:-1] if text.endswith("\r") else text
+
+
 def _added_from_strings(old, new, lines):
-    """old_string と new_string を比べて足した行を作り、new_string の位置で番号にする。"""
+    """old_string と new_string を比べて足した行を作り、new_string の位置で番号にする。
+
+    new_string が書いたあとのファイルの文に1か所だけ現れるときだけ返す。行の途中から始まる
+    一致（引用の行の中など）も数えるので、同じ文が2か所にあれば返さない。
+    """
     import difflib
-    new_lines = new.split("\n")
-    start = _find_unique(lines, new_lines)
-    if start is None:
+    new = new.replace("\r\n", "\n")
+    old = old.replace("\r\n", "\n")
+    if not new:
         return [], 1
+    text = "\n".join(lines)
+    at = text.find(new)
+    if at < 0 or text.find(new, at + 1) >= 0:
+        return [], 1
+    start = text.count("\n", 0, at)
+    new_lines = new.split("\n")
+    last = len(new_lines) - 1 if new.endswith("\n") else None  # 末尾の改行のあとの空の要素は行ではない
     added = []
     sm = difflib.SequenceMatcher(a=old.split("\n"), b=new_lines, autojunk=False)
     for tag, _i1, _i2, j1, j2 in sm.get_opcodes():
         if tag in ("replace", "insert"):
-            added += [start + j + 1 for j in range(j1, j2)]
+            added += [start + j + 1 for j in range(j1, j2) if j != last]
     return added, 0
 
 
@@ -721,20 +768,23 @@ def parse_apply_patch(patch):
             continue
         elif cur[0] == "add":
             if raw.startswith("+"):
-                cur[2][0].append(("+", raw[1:]))
+                cur[2][0].append(("+", _no_cr(raw[1:])))
         elif raw.startswith("@@"):
             cur[2].append([])
         elif raw[:1] in (" ", "+", "-"):
             if not cur[2]:
                 cur[2].append([])
-            cur[2][-1].append((raw[:1], raw[1:]))
+            cur[2][-1].append((raw[:1], _no_cr(raw[1:])))
     return files
 
 
 def _added_from_codex_hunks(kind, hunks, lines):
     if kind == "add":
-        n = len([1 for tag, _ in hunks[0] if tag == "+"]) if hunks else 0
-        return list(range(1, min(n, len(lines)) + 1)), 0
+        body = [text for tag, text in hunks[0] if tag == "+"] if hunks else []
+        # 書いたあとのファイルの先頭が patch の本文と一致するときだけ返す（食い違えば位置が決まらない）
+        if not body or lines[:len(body)] != body:
+            return [], 1
+        return list(range(1, len(body) + 1)), 0
     added, bad = [], 0
     for h in hunks:
         block = [text for tag, text in h if tag != "-"]
@@ -752,8 +802,20 @@ def _added_from_codex_hunks(kind, hunks, lines):
     return added, bad
 
 
+def _content_lines(content):
+    """Write の content を、_read_lines と同じ形の行の並びにする。"""
+    text = content.replace("\r\n", "\n")
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text.split("\n")
+
+
 def targets_from_hook(data):
-    """hook の入力から [(絶対パス, 足した行の番号の並び, 外した hunk の数)] を返す。対象外なら []。"""
+    """hook の入力から [(絶対パス, 足した行の番号の並び, 外した hunk の数, 書いたあとの全行)] を返す。
+
+    ファイルは1回だけ読み、検査にも同じ行を使う（照合したあとに読み直すと、照合していない中身を
+    検査することになるため）。対象外なら []。
+    """
     tool = data.get("tool_name")
     tin = data.get("tool_input") or {}
     tres = data.get("tool_response")
@@ -769,16 +831,21 @@ def targets_from_hook(data):
         tres = tres if isinstance(tres, dict) else {}
         patch = tres.get("structuredPatch")
         if tool == "Write" and tres.get("type") == "create":
-            out.append((path, list(range(1, len(lines) + 1)), 0))
+            # 新しく作ったファイルは、入力の content と中身が一致するときだけ全行を返す
+            content = tin.get("content")
+            if isinstance(content, str) and _content_lines(content) == lines:
+                out.append((path, list(range(1, len(lines) + 1)), 0, lines))
+            else:
+                out.append((path, [], 1, lines))
         elif isinstance(patch, list) and patch:
             added, bad = _added_from_patch(patch, lines)
-            out.append((path, added, bad))
+            out.append((path, added, bad, lines))
         elif tool == "Edit" and isinstance(tin.get("new_string"), str):
             added, bad = _added_from_strings(tin.get("old_string") or "", tin["new_string"], lines)
-            out.append((path, added, bad))
+            out.append((path, added, bad, lines))
         else:
             # 上書きの Write で差分が無いときは検査しない（承認の条件）
-            out.append((path, [], 1))
+            out.append((path, [], 1, lines))
     elif tool == "apply_patch":
         cmd = tin.get("command")
         if isinstance(cmd, list):
@@ -791,7 +858,7 @@ def targets_from_hook(data):
             if lines is None:
                 continue
             added, bad = _added_from_codex_hunks(kind, hunks, lines)
-            out.append((path, added, bad))
+            out.append((path, added, bad, lines))
     return out
 
 
@@ -819,31 +886,42 @@ def run_hook(raw, deadline, rules=HOOK_RULES):
     total = Result()
     checked = False
     allows = {}
-    for path, added, _bad in targets_from_hook(data):
-        if not added or file_kind(path) is None:
-            continue
-        root = repo_root_of(path)
-        if not root:
-            continue
-        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
-        if rel.startswith("..") or any(rel.startswith(d) or ("/" + d) in rel for d in SKIP_DIRS):
-            continue
-        if root not in allows:
-            allows[root] = AllowList.load(root)
-        if allows[root].allows_path(rel):
-            continue
-        lines = _read_lines(path) or []
-        res = check_lines(rel, lines, added, repo_root=root, allow=allows[root], deadline=deadline,
-                          rules=rules)
-        checked = checked or res.segments > 0
-        total.findings += res.findings
-        for sk in res.skipped_rules:
-            if sk not in total.skipped_rules:
-                total.skipped_rules.append(sk)
-        total.timed_out = total.timed_out or res.timed_out
-        if deadline.expired():
-            total.timed_out = True
-            break
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
+    try:
+        for path, added, _bad, lines in targets_from_hook(data):
+            if not added or file_kind(path) is None:
+                continue
+            root = repo_root_of(path)
+            if not root:
+                continue
+            real = os.path.realpath(path)
+            rel = os.path.relpath(real, os.path.realpath(root))
+            if rel.startswith("..") or any(rel.startswith(d) or ("/" + d) in rel for d in SKIP_DIRS):
+                continue
+            if root not in allows:
+                allows[root] = AllowList.load(root)
+            if allows[root].allows_path(rel):
+                continue
+            # 指摘に書くパスは、作業の場所（cwd）からの相対にする。入れ子のリポジトリの中のファイルを
+            # 内側のリポジトリからの相対で書くと、外側の同じ名前のファイルと区別できないため。
+            shown = os.path.relpath(real, os.path.realpath(cwd))
+            if shown.startswith(".."):
+                shown = rel
+            res = check_lines(shown, lines, added, repo_root=root, allow=allows[root], deadline=deadline,
+                              rules=rules)
+            checked = checked or res.segments > 0
+            total.findings += res.findings
+            for sk in res.skipped_rules:
+                if sk not in total.skipped_rules:
+                    total.skipped_rules.append(sk)
+            total.timed_out = total.timed_out or res.timed_out
+            if deadline.expired():
+                total.timed_out = True
+                break
+    except HardTimeout:
+        # 期限に達したら、そこまでの指摘だけを返す（DJ-8）
+        total.timed_out = True
+    _cancel_alarm()
     text = format_findings(total)
     out = ""
     if text:
@@ -862,8 +940,17 @@ def _rules_from_env():
 
 def _cli(argv):
     if len(argv) == 2 and argv[1] == "--hook":
-        deadline = Deadline(float(os.environ.get("JA_WORDING_DEADLINE", "2.0")))
-        code, out = run_hook(sys.stdin.read(), deadline, _rules_from_env())
+        seconds = float(os.environ.get("JA_WORDING_DEADLINE", "2.0"))
+        deadline = Deadline(seconds)
+        # 期限は、標準入力の読み込みから差分の計算と検査までの全体に掛ける（DJ-8）。git の呼び出しは
+        # Deadline で先に止めるので、強制の打ち切りは少し後ろに置く。
+        _set_alarm(seconds + 0.2)
+        try:
+            raw = sys.stdin.read()
+            code, out = run_hook(raw, deadline, _rules_from_env())
+        except HardTimeout:
+            _cancel_alarm()
+            return EXIT_ERROR
         if out:
             sys.stdout.write(out)
         return code

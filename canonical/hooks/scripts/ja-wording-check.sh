@@ -17,6 +17,8 @@
 # cc-lint.sh などの3本が byte 一致で持つ共有の節とは別に、スロットの名前を変えて写している。
 
 set -u
+# 呼び出し元から SHELLOPTS で errexit を受け継いでも、本体の終了コードを受けて exit 0 まで進む。
+set +e
 
 HFR_HOOK="ja-wording-check"
 if   [ -n "${HOOK_FIRING_DIR:-}" ]; then HFR_DIR="$HOOK_FIRING_DIR"
