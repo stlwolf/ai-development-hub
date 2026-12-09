@@ -537,7 +537,7 @@ E-C3 sections[0].cards[0].recommend: 推奨 "ok" が選択肢（go, fix）に無
 
 ### どちらのツールを使うか
 
-公開して保存先を読むツールは2通りある。セッションのツールの一覧で決める。組み込みの Artifact のツール（`Artifact` と `ArtifactData`）がそろっていれば、組み込みのツールを使う。そろっていなければ、claude-artifacts の MCP のツール（`get_artifact`・`read_artifact`・`list_files`・`publish_files`・`read_declaration`・`declare_capabilities`・`db_list`。Claude Code のツールの一覧では `mcp__claude-artifacts__` で始まる名前）を使う。名前だけが一覧に出ていて引数の形が読み込まれていないツールは、ハーネスのやり方で読み込んでから呼ぶ（Claude Code では ToolSearch）。両方がそろっていれば組み込みのツールを使い、1つの会話の中で2つのツールを混ぜない。
+公開して保存先を読むツールは2通りある。セッションのツールの一覧で決める。組み込みの Artifact のツール（`Artifact` と `ArtifactData`）がそろっていれば、組み込みのツールを使う。そろっていなければ、claude-artifacts の MCP のツール（`get_artifact`・`read_artifact`・`list_files`・`publish_files`・`read_declaration`・`declare_capabilities`・`db_list`。Claude Code のツールの一覧では `mcp__claude-artifacts__` で始まる名前）を使う。名前だけが一覧に出ていて引数の形が読み込まれていないツールは、ハーネスのやり方で読み込んでから呼ぶ（Claude Code では ToolSearch）。両方がそろっていれば組み込みのツールを使い、1つの会話の中で2つのツールを混ぜない。どちらの組もそろわないとき（ハーネスのやり方で探しても MCP のツールが見つからないとき）は、artifact には公開できない。手元で開くページ（`--standalone`）にするかを、依頼した人に確かめる。
 
 ### 公開する
 
@@ -553,17 +553,17 @@ E-C3 sections[0].cards[0].recommend: 推奨 "ok" が選択肢（go, fix）に無
 #### MCP のツール
 
 - **ページのファイル**: `build.py build` で書き出したファイルを、手を加えずに渡す（「隣の指示との順序」の節）。ページのヘッダーの「版」（作った時刻）と、ツールが返す `version`（MCP の版）は別のものである。
-- **新しく公開する**: `publish_files` に、`title`（データの `title` と同じ言葉）・`icon`・`files`（`[{"as": "index.html", "path": "<ページのファイルの絶対パス>"}]`）を渡す。`slug` と `base_version` は渡さない。返った `slug`・`version`・URL を控える。答える部品のあるページは、続けて保存先を宣言する。`read_declaration` に `slug` を渡して版を読み、`declare_capabilities` に `slug`・`base_version`（その版）・`capabilities`（`{"db": {}}`）を渡す。宣言が失敗したら、同じ `slug` で `read_declaration` から続け、新しく公開し直さない。
-- **同じ URL に出し直す**: 先に `get_artifact` に URL を渡し、`slug` と `version`（MCP の版）を控える。控えるのはページのデータを作り直す前にし、控え直したらデータを作るところからやり直す（同じページにほかの会話も出すとき、古いデータで相手の変更を消さないため）。`list_files` に `slug` を渡し、ファイルが `index.html` の1つだけであることを見る。ほかのファイルがあれば、このスキルで作ったページではないものが混ざっているので、出し直す前に依頼した人に確かめる。それから `publish_files` に `slug`・`base_version`（控えた版）・同じ形の `files` を渡す。保存先の宣言と答えは残る。返った `version` が次の `base_version` になる。`get_artifact` が返した `read` が `owner` でないとき（`users`・`org`・`public`。共有したページ）は、`shared_live` にその値も渡す（サーバの `guide` の決まり。共有したページでは確かめていない）。
+- **新しく公開する**: `publish_files` に、`title`（データの `title` と同じ言葉）・`icon`・`files`（`[{"as": "index.html", "path": "<ページのファイルの絶対パス>"}]`）を渡す。`slug` と `base_version` は渡さない。返った `slug`・`version`・URL を控える。答える部品のあるページは、続けて保存先を宣言する。`read_declaration` に `slug` を渡して版を読み、`declare_capabilities` に `slug`・`base_version`（その版）・`capabilities`（`{"db": {}}`）を渡す。宣言が失敗したら、同じ `slug` で `read_declaration` から続け、新しく公開し直さない。宣言すると版が進むので、次に出し直すときは、`declare_capabilities` が返した `version` か、`get_artifact` で控え直した版を使う。
+- **同じ URL に出し直す**: 先に `get_artifact` に URL を渡し、`slug` と `version`（MCP の版）を控える。控えるのはページのデータを作り直す前にし、控え直したらデータを作るところからやり直す（同じページにほかの会話も出すとき、古いデータで相手の変更を消さないため）。データを作る前にもう版を控えてあるとき（judgment-board-flow の13節の手順2 など）は、ここで `get_artifact` を呼び直さず、`list_files` から続ける。`list_files` に `slug` を渡し、ファイルが `index.html` の1つだけであることを見る。ほかのファイルがあれば、このスキルで作ったページではないものが混ざっているので、出し直す前に依頼した人に確かめる。それから `publish_files` に `slug`・`base_version`（控えた版）・同じ形の `files` を渡す。保存先の宣言と答えは残る。返った `version` が次の `base_version` になる。渡したページが今のページと同じなら、`unchanged: true` が返り、版は進まない。`get_artifact` が返した `read` が `owner` でないとき（`users`・`org`・`public`。共有したページ）は、`shared_live` にその値も渡す（サーバの `guide` の決まり。共有したページでは確かめていない）。
 - **版の取り方**: 版は `get_artifact` から取る。`read_artifact` を `offset` や `limit` で区切って呼ぶと、返る `version` に `#part` が付き、その値を `publish_files` の `base_version` に渡すと断られる（HTTP 400）。
-- **新しい版があると断られたとき**: 控えた版のあとにほかの出し直しがあると、`publish_files` は HTTP 409 で断り、今の版（`live`）だけを返す。ページの中身は返らない。`live` を新しく控えた版とし、ページのデータを作るところからやり直してから出す。前に作ったページのファイルのまま、`live` を付けて出し直さない。
+- **新しい版があると断られたとき**: 控えた版のあとに版が進むと（ほかの出し直しや保存先の宣言）、`publish_files` は HTTP 409 で断り、今の版（`live`）と、変わったファイルの一覧（`changed`）を返す。ページの中身は返らない。`live` を新しく控えた版とし、ページのデータを作るところからやり直してから出す。ほかの会話が出した変更が自分のデータに無いときは（判断ボードは全員のデータを合わせ直すので当たらない）、`read_artifact` で今のページを読み、変わったところをデータに取り込んでから作り直す。前に作ったページのファイルのまま、`live` を付けて出し直さない。
 
 ### 保存先を読む
 
 ページの答えは、collection `decisions` に、doc id をカードの key（一覧から選ぶ行は `<カードの key>--<番号の数字>`）にした文書で入っている（下の「答えの保存の形」）。
 
 - **組み込みのツール**: `ArtifactData` の `list` で、collection `decisions` を読む。
-- **MCP のツール**: URL しか分からないときは、先に `get_artifact` で `slug` を引く。`db_list` に `slug` と `collection`（`decisions`）を渡す。返った `nextCursor` が空の文字列でなければ、それを `cursor` に渡して続きを読み、空になるまで続ける。`limit` は渡さない（既定で1回に100件）。各文書の `data` が答え（`key`・`choice`・`note`・`at`）である。途中の呼び出しが失敗したら、そこまでで読めた分を全部とみなさず、回収を止めて読み直す（読めなかった答えを「答えが無い」と扱うと、一括の答えで推奨を当ててしまう）。保存先を宣言していないページでは `not_declared` で断られる。公開したあとに1回読んで確かめるのは、宣言の忘れをこれで見つけるためである。
+- **MCP のツール**: URL しか分からないときは、先に `get_artifact` で `slug` を引く。`db_list` に `slug` と `collection`（`decisions`）を渡す。返った `nextCursor` が空の文字列でなければ、それを `cursor` に渡して続きを読み、空になるまで続ける。`limit` は渡さない（既定で1回に100件）。各文書の `data` が答え（`key`・`choice`・`note`・`at`）である。途中の呼び出しが失敗したら、そこまでで読めた分を全部とみなさず、回収を止めて読み直す（読めなかった答えを「答えが無い」と扱うと、一括の答えで推奨を当ててしまう）。保存先を宣言していないページでは `not_declared` で断られる。答える部品のあるページで、公開したあとに1回読んで確かめるのは、宣言の忘れをこれで見つけるためである（答える部品の無いページは宣言しないので、`not_declared` が正しい）。
 
 ### 答えの保存の形
 
