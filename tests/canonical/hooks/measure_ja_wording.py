@@ -598,7 +598,7 @@ def main():
         return miss
 
     miss_h5 = should(m729_rm, H5_WORDS, "R1（M729 の削った行・H5 の語・表を作った材料なので参考）")
-    miss_571 = should(m573_rm, M571_WORDS, "R1（M573 の削った行・「枝」「版」・「枝」は表にあり、「版」は表に無い（plan の entry 3））")
+    miss_571 = should(m573_rm, M571_WORDS, "R1（M573 の削った行・「枝」「版」・「枝」と「版」は表にある）")
     r2_target = [r for r in m729_rm if R2_SHOULD.search(jw.mask_mentions(r.text))]
     r2_hit = [r for r in r2_target if any(f[0] == "R2" for f in r.findings)]
     out.append("- R2（M729 の削った行・「の確かめ／の直し／の戻し／の比べ」・「」の中を除く）: 直した箇所 %d 行、"
