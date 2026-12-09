@@ -594,8 +594,11 @@ def format_findings(res, limit=10, max_chars=4000):
         shown += 1
     if len(ordered) > shown:
         lines.append("- ほかに %d 件ある。" % (len(ordered) - shown))
-    if res.skipped_rules:
-        lines.append("当てなかった規則: " + "、".join(res.skipped_rules) + "。")
+    # 当てなかった規則は、時間の上限で飛ばしたときだけ書く（日本語が少ない・比べる相手が無いは毎回同じで、
+    # 書いた AI が直すことに関係しない）。
+    late = [x for x in res.skipped_rules if "時間の上限" in x]
+    if late:
+        lines.append("時間の上限で当てなかった規則: " + "、".join(late) + "。")
     lines.append("指摘は候補である。直さない理由があればそのままでよい。規則が外れていると思ったら、"
                  "許可に語を足す前にその旨を報告する。")
     text = "\n".join(lines)

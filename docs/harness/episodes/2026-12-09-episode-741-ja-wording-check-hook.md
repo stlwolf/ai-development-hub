@@ -242,3 +242,14 @@ plan の commit `063e9fc` が承認された。owner は統括の判断ボード
 - 受入 A3 の一部と A8: 一時の `HOME` に `sync-claude.sh` と `sync-codex.sh` を走らせ、`hooks/ja-wording-check.sh` が worktree の正本に張られたこと、`settings.json` と `hooks.json` に `timeout` 10 の配線が入ったこと、`check-claude-settings.sh` が通ること（終了コード 0）を見た。張られた包みのスクリプトを、Claude Code と Codex の形の入力で一時の `HOME` から呼ぶと、本体が呼ばれて「出口」の指摘が返り、`tally/claude/` と `tally/codex/` の `.run` と `.hit` が1ずつ増えた。今ある `test_hook_judgment.sh` と `test_hook_firing.sh`（80 件）は通った。本物の `~/.claude`・`~/.codex` は変えていない。
 - 足した行に検査を当てる補助のスクリプトを作業層に置いた（`tmp/741-ja-wording/check_added.py`）。初めは比べる基準を手元の master にしていたので、このブランチの分岐のあとに master へ入った他の作業の行まで検査した。基準を分岐点（`git merge-base`）に直した。
 - R5 の漢字の続きの候補が「言葉選（び）」「一度退（けて）」のように動詞の語幹まで含み、初めて出る語として返っていた。漢字の続きの後ろに送りがなが続くとき、最後の漢字を外す形にした（「記録し」のように「する」が付く形は外さない）。「一度記録」のような、2つの語が並んだだけの漢字の続きは残る。形態素解析を使わないかぎり、R5 にはこの種類の誤りが残る（I1-4 で測る）。
+
+## S9: I1-5 実物の Claude Code で動くかを確かめる（DJ-9 の対照の2段階目・2026-12-09）
+
+- 配線: S8 の一時の `HOME` に sync で張った `.claude/hooks/ja-wording-check.sh` を、`PostToolUse` の matcher `Write|Edit` に `timeout` 10 で配線した一時の設定のファイルを作った。`HOME` は本物のままにし（ログインの情報を使うため）、`--settings` で配線を足した。発火の記録は `HOOK_FIRING_DIR` で一時の置き場に向けた。呼び出しのパスが `.claude/` を含むので、記録は `tally/claude/` に入る。
+- 一時の git のリポジトリ（scratchpad・hub の外・日本語の README が1本だけ）で、`claude -p --settings … --model sonnet` に、「置き直し」と「先の確かめ」を含む文の `notes.md` を新しく作らせ、受け取った指摘には従うよう頼んだ（Claude Code 2.1.340）。
+- 結果:
+  - 会話記録に、hook の出力が `hook_success` の添付として入った。中身は「`notes.md:3 [R1] 「置き直し」`」と「`notes.md:3 [R2] 「の確かめ」`」の2件と、最後の1行だった。
+  - 指摘を受けた AI は、同じ行を「見張りの job を登録し直す。先に確認を済ませてから進める。」に直した。直した書き込みにも hook が動き、指摘は0件だった。
+  - 記録は `.run` 2・`.hit` 1・`.clean` 1 で、1回に結果を1つだけ書いていた。初めの書き込みの結果（ファイルの作成）は残っていた。起動から終わりまで 13.9 秒（モデルの応答を含む）。
+- 指摘を受けた AI が直したのは、この1回だけの記録である。指摘のあり・なしで直す割合を比べる測り方は、plan のとおり follow-up にする。
+- この試行で、指摘の文の最後に「R5（default ブランチの日本語が少ない）を当てなかった」という行が毎回付くことに気づいた。書いた AI が直すことに関係しない情報なので、時間の上限で飛ばしたときだけ書く形に直した。
