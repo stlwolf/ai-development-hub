@@ -13,6 +13,10 @@ observations:
     ref: "#671"
     state: followed
     note: "lease に supervisor_name と名前の確保のロック（.names.lock）を足したとき、HOME を一時ディレクトリにしていない既存のテスト5本を grep で拾い、--name を使わないので新しい記録を書かないことと、テストのあとに本物の state に新しいファイルが0件であることを確かめた（episode の GATE I1）"
+  - date: 2026-12-09
+    ref: "#710"
+    state: followed
+    note: "GATE I1-0 で、prepare・take・retire を呼ぶ試験が launchctl と tmux をどう呼ぶかを grep で数え、試験ごとに env -i で環境を空にして HOME と TMPDIR を一時ディレクトリにするスクリプトで回した。退任の申告は OE_LEASE_DIR の下の lease の記録にしか書かないので、新しい置き場の env は足していない。実装SO の2回目で、試験が外す環境変数の一覧に OE_HANDOFF_FILE が無く、操作する人の環境の値を受け継ぐと本物の引き継ぎ文書に届くことを Claude のレーンが見つけ、足した。回したあとに本物と比べる写しは見つけるだけで、防いだのは環境を空にすることだった"
 exclusions:
   - "既存のテストがすべて HOME を一時ディレクトリにしている場合"
   - "新しい記録を書く条件に、テストが外している環境変数（CLAUDE_CODE_SESSION_ID など）が必要で、どのテストもそれを設定しない場合"

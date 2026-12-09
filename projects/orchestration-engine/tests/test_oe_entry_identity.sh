@@ -6,8 +6,8 @@ set -uo pipefail
 # 本人確認を持つ既存の検査3本を、OE_TEST_VIA_ENTRY=1 で回し直す。各検査は tests/fixtures/via-entry.sh の口で、
 # verb を「入口を exec で呼ぶだけの小さなスクリプト」に差し替え、入口越しに呼んだ回数が0でないことを自分で確かめる。
 #   test_oe_recover.sh     oe-recover: 本人と一致する（復帰が済む）・自分のペインや ps を確かめられない（何も書かずに止まる）
-#   test_lease_handoff.sh  oe-handoff take: 本人と一致する（lease を作って進む）・前任のペインのプロセスが claude でない・
-#                          CLAUDE_PID が無い（lease も board も動かさない）
+#   test_lease_handoff.sh  oe-handoff take: 本人と一致する（前任が退任を申告した lease を進める）・前任のペインのプロセスに
+#                          lease が無い・CLAUDE_PID が無い（lease も board も動かさない。#710 から take は lease を作らない）
 #   test_handoff_take.sh   oe-handoff take / start の席の張替（入口越しの回では HOME も一時ディレクトリに向ける）
 # 各検査は偽の ps・tmux と一時ディレクトリの置き場を使い、本物に届く経路が無いことを自分の最後で確かめている。
 # ここでは、それぞれが緑で終わることと、本人確認の場面の行が PASS で出たことを見る（場面が黙って飛ばされて
@@ -40,10 +40,11 @@ echo "[T-9] oe-handoff take（test_lease_handoff.sh を入口越しに）"
 run_via_entry test_lease_handoff.sh
 ck    "緑で終わる" "0" "$RC"
 cksub "入口越しに呼んだ" "PASS: verb を入口越しに呼んだ回数が0でない" "$OUT"
-cksub "本人と一致する: 統括の lease ができる" "PASS: 統括の lease ができた" "$OUT"
+cksub "本人と一致する: 前任の退任の申告を確かめる" "PASS: #710: 退任の申告を確かめたと言う" "$OUT"
+cksub "本人と一致する: 前任の lease を進める" "PASS: 番号は前任の lease の次（前任 14・後継 15）" "$OUT"
 cksub "CLAUDE_PID が無い: lease を作らない" "PASS: (1) lease を作らない" "$OUT"
-cksub "前任が claude でない: 止まる" "PASS: (2) 前任のペインのプロセスが claude でなければ 1" "$OUT"
-cksub "前任が claude でない: board を変えない" "PASS: (2) board を変えない" "$OUT"
+cksub "前任のプロセスに lease が無い: 止まる" "PASS: (2) 前任のペインのプロセスに lease が無ければ 1" "$OUT"
+cksub "前任のプロセスに lease が無い: board を変えない" "PASS: (2) board を変えない" "$OUT"
 
 echo "[T-9] oe-handoff take / start（test_handoff_take.sh を入口越しに・HOME も隔離）"
 run_via_entry test_handoff_take.sh

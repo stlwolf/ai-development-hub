@@ -217,7 +217,10 @@ echo "=== T-6 復帰のあとの計画的な交代 ==="
 (
   . "$PROJECT_DIR/lib/lease.sh"
   printf '%s\n' "601|$S6|claude|ttys006|601" >> "$PS_TABLE"
-  oe_lease_advance "$SUP" "$(oe_lease_epoch "$SUP")" planned 601 "$S6" claude >/dev/null
+  # #710: planned は前任の有効な退任の申告を求める。いまの binding（復帰した会話）が申告を書いてから進める
+  oe_lease_declare_retire "$SUP" "$(jq -r '.generations[-1].binding.pid' "$OE_LEASE_DIR/$SUP.json")" \
+    "$(jq -r '.generations[-1].binding.started' "$OE_LEASE_DIR/$SUP.json")" "$_TMP_DIR/handoff.md"
+  oe_lease_advance "$SUP" "$(oe_lease_epoch "$SUP")" planned 601 "$S6" claude "$_TMP_DIR/handoff.md" >/dev/null
 )
 ck "前の generation の binding は復帰した会話（201）" "201:retired" "$(jq -r '.generations[0] | "\(.binding.pid):\(.state)"' "$OE_LEASE_DIR/$SUP.json")"
 

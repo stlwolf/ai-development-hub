@@ -19,8 +19,16 @@
   --c-plain-bg: #e6eaf6;
   --ok: #1f7a4d;
   --bad: #9a3b3b;
+  /* 本文のフォントの太さは 400 と 700 だけにする。BIZ UDPGothic はこの2つの太さしか持たず、template.html もこの2つだけを読み込む。
+     ほかの太さ（500 など）を書くと、ブラウザは黙って近い 400 か 700 で描く（#686・#715）。
+     本文のフォントは body の規則で決めて受け継がせ、ほかの規則で var(--font-body) に戻さない。戻すと、等幅の規則に書いた 500 が
+     本文のフォントに付きうる。tests/test_build.py の FontWeightCss と BrowserLayout がこの決まりを見る */
   --font-body: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  /* 等幅のフォントの並び。英数字は IBM Plex Mono で、日本語は本文と同じ BIZ UDPGothic で描く（ブラウザは字ごとにフォントを選ぶ）。
+     BIZ UDPGothic は Menlo の後ろに置く。IBM Plex Mono のすぐ後ろに置くと、IBM Plex Mono に無い矢印・数式の記号・丸や四角の記号まで
+     BIZ UDPGothic の全角の幅に変わる（#715）。等幅の規則の太さは、IBM Plex Mono が読み込む 400 と 500 だけにし、
+     font-family: var(--font-mono) と同じ規則に書く。札（.hp-tag）の 500 の日本語は、BIZ UDPGothic に 500 が無いので 400 で描かれる */
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace;
   --shadow: 0 1px 2px rgba(20, 30, 25, .06);
 }
 @media (prefers-color-scheme: dark) {

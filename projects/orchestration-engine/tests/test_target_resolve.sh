@@ -167,7 +167,10 @@ ck  "(0) 親が分からなければ 1" "1" "$RC"
 ck  "(1) 親の lease のペインへ送る" "%1" "$(sent_to)"
 ck  "(1) 活動ログの from と to に lease を残す" "${C2}:1>${SUP}:1" "$(jq -r 'select(.type=="message_sent") | "\(.from.lease_id):\(.from.generation)>\(.to.lease_id):\(.to.generation)"' "$EVENTS" | tail -1)"
 # 統括が交代した: lease を進め、後継（pid 903・%3）が持ち主になる
-lib oe_lease_advance "$SUP" "$(lib oe_lease_epoch "$SUP")" planned 903 "$S3" claude >/dev/null
+# #710: planned は前任の有効な退任の申告を求める。いまの binding が申告を書いてから進める
+lib oe_lease_declare_retire "$SUP" "$(jq -r '.generations[-1].binding.pid' "$OE_LEASE_DIR/$SUP.json")" \
+  "$(jq -r '.generations[-1].binding.started' "$OE_LEASE_DIR/$SUP.json")" "$_TMP_DIR/handoff.md"
+lib oe_lease_advance "$SUP" "$(lib oe_lease_epoch "$SUP")" planned 903 "$S3" claude "$_TMP_DIR/handoff.md" >/dev/null
 lib oe_lease_register_session "$SUP" sid-sup2 903 "$S3"; beat sid-sup2 %3
 : > "$SENT"; set +e; OUT="$(OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e
 ck  "(2) 交代のあとは後継のペインへ送る" "%3" "$(sent_to)"

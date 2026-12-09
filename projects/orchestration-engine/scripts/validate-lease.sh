@@ -83,7 +83,7 @@ check '.current_generation | type == "number" and . >= 1 and (. == floor)' "curr
 log "checking generations..."
 check '.generations | type == "array" and length >= 1' "generations must be a non-empty array"
 check 'all(.generations[]; type == "object"
-        and ((keys - ["generation","state","started_at","retired_at","successor","session_ids","binding","rebinds"]) | length == 0)
+        and ((keys - ["generation","state","started_at","retired_at","successor","session_ids","binding","rebinds","retire_declaration"]) | length == 0)
         and has("generation") and has("state") and has("started_at") and has("retired_at")
         and has("successor") and has("session_ids") and has("binding"))' "generation entries must have exactly the known fields"
 check 'all(.generations[]; (.generation | type == "number" and . >= 1 and (. == floor)))' "generation must be a positive integer"
@@ -109,6 +109,15 @@ check 'all(.generations[]; (has("rebinds") | not) or (.rebinds | type == "array"
         and (.comm | type == "string" and test("^(claude|codex)$"))
         and (.bound_at | type == "string")
         and (.replaced_at | type == "string"))))' "rebinds must be an array of {pid, started, comm(claude|codex), bound_at, replaced_at}"
+
+# #710: 退任の申告は、いまの generation と退任した generation のどちらにも置ける。無い generation は項目ごと無い。
+check 'all(.generations[]; (has("retire_declaration") | not) or (.retire_declaration | type == "object"
+        and ((keys - ["declared_at","expires_at","pid","started","handoff"]) | length == 0)
+        and (.declared_at | type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z"))
+        and (.expires_at | type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z"))
+        and (.pid | type == "number" and . >= 1 and (. == floor))
+        and (.started | type == "string" and length > 0)
+        and (.handoff | type == "string" and startswith("/"))))' "retire_declaration must be {declared_at, expires_at (UTC ISO 8601), pid, started, handoff (absolute path)}"
 
 log "valid"
 echo "OK: $TARGET"

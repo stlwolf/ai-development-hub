@@ -431,7 +431,7 @@ class _BodyScan(html.parser.HTMLParser):
     終わりの印は、同じ名前の開いた要素まで戻る形で読む（閉じ忘れた p のような正しい HTML を誤りにしない）。
     対応する開いた要素の無い終わりの印は、ブラウザと同じく無視する。属性が2回あるときは、ブラウザと同じく前の値を使う。
     textarea・title と、xmp・iframe・noembed・noframes・plaintext の中は文字として読み（SVG・MathML の中は除く）、template の中（文書に入らない中身）はパネルと id に数えない。
-    本文の終わりで閉じていない要素は、本文のあとに描く部品を中に入れてしまうので、誤りとして拾う（close のあと）。"""
+    本文の終わりで閉じていない要素とコメントは、本文のあとに描く部品を中に入れてしまうので、誤りとして拾う（scan_body）。"""
 
     # どの要素の中を文字として読むかは、下の _open が決め、parse_starttag がそれを標準のパーサーの判定のあとに当てる。
     # 標準の HTMLParser は、開始タグを渡したあとに自分の一覧で切り替え、その一覧が Python の版で違う
@@ -445,7 +445,9 @@ class _BodyScan(html.parser.HTMLParser):
         self.ids = []       # 本文の要素の id（並び・重なりを含む）
         # ブラウザが使う id（同じ属性が2回ある要素も含め、前の値）。タブの無いページの hp- の頭の検査（E-N4）に使う
         self.browser_ids = []
-        self.problems = []  # 誤りの文（タブのあるページでだけ使う）
+        self.problems = []  # 誤りの文（タブのあるページで使う。パネルの置き場など、タブに関わる誤りを含む）
+        # タブに関わらない書き方の誤りの文（タブの無いページで使う）。閉じていない要素の判定だけが problems と違う（scan_body）
+        self.markup_problems = []
         self.nested = False  # パネルの入れ子を知らせたか（外のパネルの閉じ忘れを、終わりで重ねて知らせない）
         self._raw = None    # いま読んだ開始タグの中を文字として読むなら、その要素の名前（_open が決める）
 
@@ -482,15 +484,23 @@ class _BodyScan(html.parser.HTMLParser):
             return j
         return super().parse_endtag(i)
 
+    def _markup(self, msg):
+        # タブに関わらない書き方の誤りは、タブのあるページとタブの無いページの両方で止める
+        self.problems.append(msg)
+        self.markup_problems.append(msg)
+
     def _open(self, tag, attrs, closed):
         # 中を文字として読むかは、この要素をほかの判定から外すとき（template の中・同じ属性が2回）にも決める。
         # SVG・MathML の中では /> で閉じた要素はそこで閉じるので、中を持たない（HTML の要素の /> は無視され、中を文字として読む）
         foreign = any(t in FOREIGN_TAGS for t, _ in self.stack)
         if (tag in RAWTEXT_TAGS and not (foreign and closed)) or (tag in RCDATA_TAGS + RAWTEXT_HTML_TAGS and not foreign):
             self._raw = tag
+        # 開いたままになるか: 空の要素は開かない。SVG・MathML の中の要素と svg・math 自身は、/> で閉じればそこで閉じる
+        # （HTML の仕様の "in foreign content" と、"in body" の svg・math の開始タグ）。HTML の要素は /> を無視して開いたままにする
+        opens = tag not in VOID_TAGS and not (closed and (foreign or tag in FOREIGN_TAGS))
         if any(t == "template" for t, _ in self.stack):
             # template の中身はブラウザの文書に入らないので、パネルにも id にも数えない（閉じ方の対応だけを追う）
-            if tag not in VOID_TAGS:
+            if opens:
                 self.stack.append((tag, False))
             return
         names = [k for k, _ in attrs]
@@ -501,8 +511,8 @@ class _BodyScan(html.parser.HTMLParser):
         twice = sorted({k for k in names if names.count(k) > 1})
         if twice:
             # この要素はパネルか・id は何かが書き手の意図とずれうるので、ほかの判定には使わない（同じ原因の誤りを重ねない）
-            self.problems.append("本文の要素 <%s> に同じ属性（%s）が2回ある（build.py とブラウザで、使う値が違う）" % (tag, "・".join(twice)))
-            if tag not in VOID_TAGS:
+            self._markup("本文の要素 <%s> に同じ属性（%s）が2回ある（build.py とブラウザで、使う値が違う）" % (tag, "・".join(twice)))
+            if opens:
                 self.stack.append((tag, False))
             return
         a = {}
@@ -524,10 +534,10 @@ class _BodyScan(html.parser.HTMLParser):
             self.panels.append((a.get("id"), tag))
         elif not self.stack and tag not in TAB_BODY_TOP_TAGS:
             self.problems.append("本文の一番外に、パネルでない要素 <%s> がある（タブのあるページでは、中身はパネルの中に書く）" % tag)
-        if closed and tag not in VOID_TAGS:
-            self.problems.append("本文の要素 <%s/> を /> で閉じている（空の要素でないので、ブラウザは閉じずに開いたままにする）" % tag)
-        # ブラウザと同じく、空の要素でなければ /> で閉じても開いたままとして読む
-        if tag not in VOID_TAGS:
+        # /> で閉じても開いたままになるのは、空の要素でない HTML の要素だけである（SVG・MathML の /> は誤りにしない）
+        if closed and opens:
+            self._markup("本文の要素 <%s/> を /> で閉じている（空の要素でないので、ブラウザは閉じずに開いたままにする）" % tag)
+        if opens:
             self.stack.append((tag, panel))
 
     def handle_starttag(self, tag, attrs):
@@ -552,11 +562,25 @@ def scan_body(body):
     """本文を読み、パネル・id・ずれる書き方を集めたもの（_BodyScan）を返す。"""
     s = _BodyScan()
     s.feed(body)
+    # 閉じていないコメント（<!-- のあとに --> が無い）は、ブラウザでは本文のあとに描く部品をすべてコメントの中に入れる。
+    # 標準のパーサーは、閉じていないコメントを feed では読まずに残し、close で読む。close での渡し方は Python の版で違う
+    # （新しい版はコメントとして、古い版は文字として渡す）ので、close の前に残りを見て、読まずに捨てる（ブラウザでもコメントの中身である）
+    if s.cdata_elem is None and s.rawdata.startswith("<!--"):
+        s._markup("本文の終わりで、コメント（<!--）が閉じていない（本文のあとに描く部品が、その中に入る）")
+        s.rawdata = ""
     s.close()
+    unclosed = "本文の終わりで、<%s> が閉じていない（本文のあとに描く部品が、その中に入る）"
     # 本文の終わりで開いたままの要素（閉じ忘れたパネル・style・script など）は、ブラウザでは本文のあとに描く部品
     # （データの部品のパネル）を中に入れてしまう。一番外のものだけを挙げる（中のものは同じ原因である）
     if s.stack and not (s.stack[0][1] and s.nested):
-        s.problems.append("本文の終わりで、<%s> が閉じていない（本文のあとに描く部品が、その中に入る）" % s.stack[0][0])
+        s.problems.append(unclosed % s.stack[0][0])
+    # タブの無いページで本文のあとに描く最初のものは、部品の <section> の開始タグか、部品が無ければ </main> の終わりの印である。
+    # HTML の仕様の "in body" の挿入モードでは、<section> は button scope にある p を閉じ（close a p element）、</main> は暗黙に終わる
+    # 要素（generate implied end tags。p を含む）を閉じるので、開いたまま残るのが p だけなら止めない（<p>a<p>b</p> は正しい HTML である）。
+    # li・dd などは <section> では閉じない。p でない要素が1つでも残れば、そのうちの一番外のものを挙げる
+    left = [t for t, _ in s.stack if t != "p"]
+    if left:
+        s.markup_problems.append(unclosed % left[0])
     return s
 
 
@@ -1322,8 +1346,12 @@ class Validator:
                     self.add("E-N3", "sections[%d].tab" % i, "tabs の無いページの部品に tab がある（タブで分けるなら、ページに tabs を書く）")
             if body is not None and body.panels:
                 self.add("E-N3", "--body", "本文に %s があるのに、ページに tabs が無い（タブで分けるなら、ページに tabs を書く）" % TAB_PANEL_CLASS)
-            # タブの無いページでも、描く要素（答えの保存の表示 hp-store など）の id と取り違えないように、hp- の頭は止める
             if body is not None:
+                # 本文の書き方の誤り（閉じていない要素とコメント・/> で閉じる空でない HTML の要素・同じ属性の2回）は、タブの無いページでも止める。
+                # タブに関わる誤り（パネルの置き場・本文の一番外のパネルでない中身）は当てない
+                for msg in body.markup_problems:
+                    self.add("E-N3", "--body", msg)
+                # タブの無いページでも、描く要素（答えの保存の表示 hp-store など）の id と取り違えないように、hp- の頭は止める
                 for v in sorted(set(body.browser_ids)):
                     if v.startswith("hp-"):
                         self.add("E-N4", "--body", HP_ID_MSG % v)

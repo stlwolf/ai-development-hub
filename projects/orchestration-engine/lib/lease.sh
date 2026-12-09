@@ -17,12 +17,14 @@
 #   { format, lease_id, kind, label, workspace, parent_lease_id, state, created_at, closed_at, epoch,
 #     current_generation, generations: [ { generation, state, started_at, retired_at, successor,
 #                                          session_ids: [...], binding: { pid, started, comm, bound_at } | null,
-#                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意） } ] }
+#                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意）,
+#                                          retire_declaration: { declared_at, expires_at, pid, started, handoff }（任意） } ] }
 #   rebinds は、同じ generation の中で binding を別のプロセスに張り替えたときに、張り替える前の binding を
 #   張り替えと同じ1回の書き込みで足していく並びである（#355・復帰の verb が、張り替えたあとに止まっても
 #   前の binding を引けるようにするため）。張り替えが無ければ項目ごと無い。
 #   supervisor_name（任意・#671）は、統括の lease に付けた統括の名前である。名前の無い統括の lease は項目ごと無い。
 #   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
+#   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
@@ -36,13 +38,18 @@
 #   - 保証するのは「正本の binding が1つになる」までである。同じ会話の2つ目のプロセスが起きること自体は防がない。
 #
 # 置き場の env: OE_LEASE_DIR（既定 ~/.claude/state/oe-lease）
+# 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
 # 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
+#   OE_LEASE_NOW_EPOCH は、置き場が既定（HOME の下）のときは効かない（#710。本物の環境に残っても、退任の申告の期限と
+#   gc は実際の時刻で決まる）。既定かは、いまの置き場が、読み込んだときに既定として選んだ置き場か、いまの HOME の下の
+#   既定と同じディレクトリか（末尾の / や symlink の別表記も同じと読む）で決める。
 #
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
 #   4 ロックが取れない / 5 張り替えを断った（前の binding が生きている・分からない・本人でない）
 #   6 コマンドが許す名前（claude・codex）でない / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
 #   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
+#   12 有効な退任の申告が無い・退任の申告の引き継ぎ文書が渡されたパスと違う（oe_lease_advance の planned・#710）
 
 _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=supervisor-dir.sh
@@ -57,13 +64,36 @@ _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_OE_LEASE_LIB_DIR/agent.sh"
 
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
+_OE_LEASE_DIR_DEFAULT="${_OE_LEASE_DIR_DEFAULT:-}"   # 読み込んだときに既定として選んだ置き場（選んでいなければ空）
 if   [ -n "${OE_LEASE_DIR+x}" ]; then :
-elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"
+elif _oe_home_usable; then OE_LEASE_DIR="${HOME}/.claude/state/oe-lease"; _OE_LEASE_DIR_DEFAULT="$OE_LEASE_DIR"
 else                       OE_LEASE_DIR=""
 fi
 
 _oe_lease_now_iso()   { printf '%s' "${OE_LEASE_NOW_ISO:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
-_oe_lease_now_epoch() { printf '%s' "${OE_LEASE_NOW_EPOCH:-$(date +%s)}"; }
+# 2つの置き場が同じディレクトリなら 0（末尾の / を落とした文字列が同じか、どちらもあって `-ef` で同じ）。
+_oe_lease_same_dir() {
+  local a="${1:-}" b="${2:-}"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  while [ "${a%/}" != "$a" ] && [ "$a" != / ]; do a="${a%/}"; done
+  while [ "${b%/}" != "$b" ] && [ "$b" != / ]; do b="${b%/}"; done
+  [ "$a" = "$b" ] && return 0
+  [ -d "$a" ] && [ -d "$b" ] && [ "$a" -ef "$b" ]
+}
+# 置き場が既定（HOME の下）かを見る（#710・実装SO の指摘）。いまの置き場が、読み込んだときに既定として選んだ置き場か、
+# いまの HOME の下の既定と同じディレクトリなら 0。読み込んだあとで HOME だけを変えても既定と読み、置き場を別の
+# ディレクトリに変えれば既定と読まない。
+_oe_lease_dir_is_default() {
+  _oe_lease_same_dir "${OE_LEASE_DIR:-}" "${_OE_LEASE_DIR_DEFAULT:-}" && return 0
+  _oe_lease_same_dir "${OE_LEASE_DIR:-}" "${HOME:-}/.claude/state/oe-lease"
+}
+_oe_lease_now_epoch() {
+  if [ -n "${OE_LEASE_NOW_EPOCH:-}" ] && [ -n "$OE_LEASE_DIR" ] && ! _oe_lease_dir_is_default; then
+    printf '%s' "$OE_LEASE_NOW_EPOCH"
+  else
+    printf '%s' "$(date +%s)"
+  fi
+}
 
 _oe_lease_valid_id() { case "${1:-}" in *[!0-9A-HJKMNP-TV-Z]*|'') return 1 ;; esac; [ "${#1}" -eq 26 ]; }
 
@@ -324,17 +354,21 @@ oe_lease_claim() {
 }
 
 # --- generation を進める（交代） ---
-# oe_lease_advance <lease_id> <expect_epoch> <planned|recover> <pid> <started> <comm>
-#   planned: 前の generation が退任を申告した（計画的な交代・呼ぶ側が確かめる）。
-#   recover: 前の generation の binding のプロセスが生きていないと機械で確かめられたときだけ進める。
-#   進めたら新しい generation の番号を出す。
+# oe_lease_advance <lease_id> <expect_epoch> <planned|recover> <pid> <started> <comm> [<handoff>]
+#   planned: 前の generation が退任を申告した（計画的な交代・#710 から lib が確かめる）。<handoff> は take が使う
+#            引き継ぎ文書を正規化した絶対パスで、planned では必須。ロックの中で、いまの generation に有効な退任の申告が
+#            あり、その handoff が <handoff> と同じであることを oe_lease_declaration_state で確かめてから進める。
+#            外れたら何も書かずに 12 を返す。
+#   recover: 前の generation の binding のプロセスが生きていないと機械で確かめられたときだけ進める（<handoff> は使わない）。
+#   進めたら新しい generation の番号を出す。前の generation の退任の申告は、進めたあとも記録として残す。
 oe_lease_advance() {
-  local id="${1:-}" expect="${2:-}" mode="${3:-}" pid="${4:-}" started="${5:-}" comm="${6:-}" file lock rc=0 cur gen next old_pid old_started now
+  local id="${1:-}" expect="${2:-}" mode="${3:-}" pid="${4:-}" started="${5:-}" comm="${6:-}" handoff="${7:-}" file lock rc=0 cur gen next old_pid old_started now
   _oe_lease_valid_id "$id" || return 2
   case "$expect" in ''|*[!0-9]*) return 2 ;; esac
   case "$mode" in planned|recover) ;; *) return 2 ;; esac
   case "$pid" in ''|*[!0-9]*) return 2 ;; esac
   [ -n "$started" ] || return 2
+  if [ "$mode" = "planned" ]; then case "$handoff" in /*) ;; *) return 2 ;; esac; fi
   comm="${comm##*/}"   # 記録に残す値も basename にそろえる（schema と validate-lease の完全一致・Copilot の指摘）
   oe_agent_comm_allowed "$comm" || return 6   # 許す名前の集合（claude・codex・basename の完全一致・#562 DJ-5）
   _oe_lease_ready || return 2
@@ -347,6 +381,9 @@ oe_lease_advance() {
     elif [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$expect" ]; then rc=3
     else
       gen="$(printf '%s' "$cur" | jq -r '.current_generation')"; next=$((gen + 1))
+      if [ "$mode" = "planned" ]; then
+        oe_lease_declaration_state "$cur" "$handoff" >/dev/null || rc=12
+      fi
       if [ "$mode" = "recover" ]; then
         old_pid="$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
         old_started="$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | (.binding.started // "")')"
@@ -366,6 +403,158 @@ oe_lease_advance() {
   fi
   _oe_lease_unlock "$lock"
   return "$rc"
+}
+
+# --- 退任の申告（#710） ---
+# 退任の申告は、前任が「この generation で交代のために席を空ける」と、いまの generation の項目に書く記録である
+# （retire_declaration: { declared_at, expires_at, pid, started, handoff }）。書くのは prepare の最後のステップで、書けるのは
+# いまの generation の binding 本人だけである。書いても消しても epoch は増やさない（epoch は binding・generation・親が
+# 変わるたびに増える番号で、退任の申告はそのどれでもない。どの書き手もロックの中で記録を読み直してから全体を書くので、
+# epoch を増やさなくても退任の申告がほかの書き込みに消されることはない）。
+# 有効かを決める規則は oe_lease_declaration_state の1か所に置き、take が確かめるときと oe_lease_advance の planned の両方が使う。
+# 時刻は書く側も比べる側も _oe_lease_now_epoch から計算し、ISO 8601 との行き来は jq の todate と fromdateiso8601 で行う。
+OE_LEASE_DECLARATION_TTL_DEFAULT=7200
+
+# oe_lease_declaration_ttl — 退任の申告の期限の長さ（秒）を出す。OE_LEASE_DECLARATION_TTL_SEC（空なら既定の 7200）が
+#   正の整数でなければ何も出さずに rc 2。先頭の 0 は落とす。
+oe_lease_declaration_ttl() {
+  local t="${OE_LEASE_DECLARATION_TTL_SEC:-$OE_LEASE_DECLARATION_TTL_DEFAULT}"
+  case "$t" in *[!0-9]*) return 2 ;; esac
+  t="${t#"${t%%[!0]*}"}"
+  [ -n "$t" ] || return 2
+  printf '%s\n' "$t"
+}
+
+# oe_lease_declaration_state <record_json> [<handoff>]
+#   記録のいまの generation の退任の申告が有効かを1語で出す。rc 0 は valid のときだけ、ほかは rc 1。
+#   not-open（lease が閉じている・統括の lease でない）/ not-active（いまの generation が active でない）/ none（申告が無い）
+#   / malformed（形が読めない）/ rebound（申告の binding がいまの binding と違う）/ future（declared_at が今より先）
+#   / expired（今が expires_at 以降）/ handoff-mismatch（<handoff> を渡したとき、申告の handoff が文字列で違う）/ valid
+oe_lease_declaration_state() {
+  local rec="${1:-}" want="${2:-}" now out
+  now="$(_oe_lease_now_epoch)"
+  case "$now" in ''|*[!0-9]*) printf 'malformed\n'; return 1 ;; esac
+  out="$(printf '%s' "$rec" | jq -r --argjson now "$now" --arg want "$want" '
+    def ep: if type == "string" then (try fromdateiso8601 catch null) else null end;
+    def norm: if type == "string" then (gsub(" +"; " ") | ltrimstr(" ") | rtrimstr(" ")) else null end;
+    if .state != "open" or .kind != "supervisor" then "not-open"
+    else .current_generation as $g | ([.generations[] | select(.generation == $g)] | first) as $c
+      | if $c == null or $c.state != "active" then "not-active"
+        elif ($c.retire_declaration // null) == null then "none"
+        else $c.retire_declaration as $d | ($d.declared_at | ep) as $da | ($d.expires_at | ep) as $ea
+          | if $da == null or $ea == null or ($d.pid | type) != "number" or ($d.handoff | type) != "string"
+               or ($d.started | type) != "string" then "malformed"
+            elif $c.binding == null or $c.binding.pid != $d.pid or ($c.binding.started | norm) != ($d.started | norm) then "rebound"
+            elif $da > $now then "future"
+            elif $now >= $ea then "expired"
+            elif $want != "" and $d.handoff != $want then "handoff-mismatch"
+            else "valid" end
+        end
+    end' 2>/dev/null)" || out=""
+  [ -n "$out" ] || out="malformed"
+  printf '%s\n' "$out"
+  [ "$out" = "valid" ]
+}
+
+# いまの generation の binding 本人かを、ロックの中で読んだ記録で確かめる（退任の申告を書く・消す関数の共通の前提）。
+#   rc: 0 本人 / 2 統括の lease でない / 5 binding が無い・本人でない / 7 lease が閉じている・いまの generation が active でない
+_oe_lease_decl_owner_rc() {
+  local cur="$1" pid="$2" started="$3"
+  printf '%s' "$cur" | jq -r --argjson p "$pid" --arg st "$(_oe_tpi_norm "$started")" '
+    def norm: if type == "string" then (gsub(" +"; " ") | ltrimstr(" ") | rtrimstr(" ")) else null end;
+    if .state != "open" then 7
+    elif .kind != "supervisor" then 2
+    else .current_generation as $g | ([.generations[] | select(.generation == $g)] | first) as $c
+      | if $c == null or $c.state != "active" then 7
+        elif $c.binding == null or $c.binding.pid != $p or ($c.binding.started | norm) != $st then 5
+        else 0 end
+    end' 2>/dev/null || printf '2'
+}
+
+# oe_lease_declare_retire <lease_id> <pid> <started> <handoff>
+#   いまの generation に退任の申告を書く。<pid> と <started> がいまの binding と同じとき（本人）だけ書く。<handoff> は
+#   引き継ぎ文書を置いた場所を正規化した絶対パス。同じ generation にもう申告があれば上書きする。epoch は増やさない。
+#   rc: 0 書いた / 1 lease が無い / 2 呼び方の誤り・統括の lease でない・期限の設定が正の整数でない / 4 ロック
+#       / 5 本人でない / 7 lease が閉じている・いまの generation が active でない
+oe_lease_declare_retire() {
+  local id="${1:-}" pid="${2:-}" started="${3:-}" handoff="${4:-}" ttl file lock rc=0 cur now
+  _oe_lease_valid_id "$id" || return 2
+  case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+  [ -n "$started" ] || return 2
+  case "$handoff" in /*) ;; *) return 2 ;; esac
+  ttl="$(oe_lease_declaration_ttl)" || return 2
+  _oe_lease_ready || return 2
+  file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
+  now="$(_oe_lease_now_epoch)"
+  case "$now" in ''|*[!0-9]*) return 2 ;; esac
+  lock="${file}.lock"
+  _oe_lease_lock "$lock" || return 4
+  cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
+  if [ "$rc" -eq 0 ]; then
+    _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --argjson now "$now" --argjson ttl "$ttl" --arg h "$handoff" '
+      .current_generation as $g
+      | .generations |= map(if .generation == $g
+          then .retire_declaration = { declared_at: ($now | todate), expires_at: (($now + $ttl) | todate),
+                                       pid: .binding.pid, started: .binding.started, handoff: $h }
+          else . end)')" || rc=2
+  fi
+  _oe_lease_unlock "$lock"
+  return "$rc"
+}
+
+# oe_lease_clear_retire <lease_id> <pid> <started>
+#   いまの generation の退任の申告を消す（無ければ何もしない）。確かめは oe_lease_declare_retire と同じ。epoch は増やさない。
+#   rc: oe_lease_declare_retire と同じ（期限の設定は見ない）
+oe_lease_clear_retire() {
+  local id="${1:-}" pid="${2:-}" started="${3:-}" file lock rc=0 cur
+  _oe_lease_valid_id "$id" || return 2
+  case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+  [ -n "$started" ] || return 2
+  _oe_lease_ready || return 2
+  file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
+  lock="${file}.lock"
+  _oe_lease_lock "$lock" || return 4
+  cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
+  if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$cur" | jq -r '.current_generation as $g
+        | any(.generations[]; .generation == $g and has("retire_declaration"))')" = "true" ]; then
+    _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c '.current_generation as $g
+      | .generations |= map(if .generation == $g then del(.retire_declaration) else . end)')" || rc=2
+  fi
+  _oe_lease_unlock "$lock"
+  return "$rc"
+}
+
+# oe_lease_declarations_for <handoff>
+#   開いている統括の lease のうち、いまの generation に、<handoff> と同じ文書を指す有効な退任の申告を持つものの lease_id を
+#   1行1件で出す。同じ文書かは、正規化したパスの文字列が同じか、`-ef`（同じファイル）か、どちらかのファイルが無く、
+#   英字の大文字と小文字だけが違うかで決める（大文字と小文字を区別しないファイルシステムでは文字列が違っても同じファイルに
+#   なり、文書が消えていると `-ef` では確かめられないため。両方のファイルがあれば `-ef` の答えを使う）。ほかの lease の
+#   ロックは取らない（読むだけ）。
+#   rc: 0 1件以上 / 1 無い / 2 呼び方の誤り
+oe_lease_declarations_for() {
+  local want="${1:-}" f rec h out="" want_lc
+  case "$want" in /*) ;; *) return 2 ;; esac
+  want_lc="$(printf '%s' "$want" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 2
+  for f in "$OE_LEASE_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    rec="$(cat "$f" 2>/dev/null)" || continue
+    h="$(printf '%s' "$rec" | jq -r 'select(.state == "open" and .kind == "supervisor") | .current_generation as $g
+      | [.generations[] | select(.generation == $g) | .retire_declaration.handoff // empty] | first // empty' 2>/dev/null)" || h=""
+    [ -n "$h" ] || continue
+    if [ "$h" = "$want" ] || [ "$h" -ef "$want" ] \
+       || { { [ ! -e "$h" ] || [ ! -e "$want" ]; } \
+            && [ "$(printf '%s' "$h" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$want_lc" ]; }; then
+      oe_lease_declaration_state "$rec" >/dev/null || continue
+      out="${out}$(printf '%s' "$rec" | jq -r '.lease_id')
+"
+    fi
+  done
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
 }
 
 # --- 親を書き換える（子を自分の下に付ける）。epoch を増やす ---

@@ -8,7 +8,11 @@ prediction: "書く側は、条件が成り立つかを読む側のエージェ�
 source:
   ref: "docs/harness/episodes/2026-11-30-episode-698-codex-careful-operations.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-09
+    ref: "#744"
+    state: followed
+    note: "12節と html-one-pager の「どちらのツールを使うか」に、組み込みのツール（Artifact と ArtifactData）がそろっているかをセッションのツールの一覧で決めることと、MCP のツールの名前の見え方（mcp__claude-artifacts__ で始まる・名前だけなら ToolSearch で読み込む）を同じ段落に書いた。どちらの組もそろわないときの止まり方が抜けていたのは実装SO が挙げ、足した"
 exclusions:
   - "条件が、読む側が自分の文脈から直接分かるもの（ユーザーの発話の内容・自分が打とうとしているコマンドの字面・読んだファイルの中身）である場合"
   - "条件の状態を確かめる手順（コマンドや見る場所）を、同じ規定の中に一緒に書いている場合"

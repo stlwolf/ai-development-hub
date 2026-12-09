@@ -17,6 +17,11 @@ set -euo pipefail
 #   M7 ほかの統括の key を自分の台帳に回収しようとすると断られる（誤回収 0）
 #   M8 next-number が返した番号に重なりが無い
 #
+# #710: prepare は自分の lease に退任の申告を書き、take は前任の有効な退任の申告と --handoff の文書が合うときだけ
+# lease を進める。issue の完了の条件の3つ目のうち、(c)（A が申告していても B の文書では止まる）と (d)（同じ文書を
+# 指す有効な申告は1つだけ）を (2) のあとに、退任した generation と期限の切れた申告が正しい交代を止めないことを
+# 最後に見る。(a)・(b) は変更の前のコードでも回す陽性対照なので、test_handoff_take_declaration.sh に分けた。
+#
 # ps・tmux・kill・gh は偽物。HOME と state の置き場はすべて一時ディレクトリ。判断ボードを Artifact に出す部分は
 # この試験に入らない（I1-1 の (b) と I3-4 で確かめる）。
 
@@ -90,6 +95,8 @@ lib() { ( set +e
   # shellcheck source=../lib/lease.sh
   . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
 lease_of() { lib oe_lease_find_by_session "$1" | cut -f1; }
+decl_of() { jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .retire_declaration.handoff // ""' "$OE_LEASE_DIR/$1.json"; }
+same() { if cmp -s "$1" "$2"; then echo same; else echo changed; fi; }
 n_leases() { find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c . || true; }
 BD="$WS/.oe/supervisors/beta"
 A_DOCS=("$WS/.oe/handoff.md" "$WS/.oe/START-HERE.md" "$WS/.oe/board.json" "$WS/.oe/board-ledger.jsonl")
@@ -126,10 +133,66 @@ printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%10`（統括1代
 printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%20`（統括1代目・2026-12-04 着任）\n' > "$BD/START-HERE.md"
 
 echo "=== (2) 2人が引き継ぎ文書を書く（既定の置き場） ==="
-as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
-as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+# #710: (c)・(d) は (2) の退任の申告を受け継ぐので、prepare が黙って失敗していないことを終了コードと申告で見る
+rc=0; as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>"$_TMP_DIR/pa.err" || rc=$?
+ck  "#710: A の prepare は 0 で終わる" "0" "$rc"
+rc=0; as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>"$_TMP_DIR/pb.err" || rc=$?
+ck  "#710: B の prepare は 0 で終わる" "0" "$rc"
+HAB_A="$(cd -P "$WS/.oe" && pwd)/handoff.md"; HAB_B="$(cd -P "$BD" && pwd)/handoff.md"
+ck  "#710: A の lease に A の文書を指す退任の申告がある" "$HAB_A" "$(decl_of "$LA")"
+ck  "#710: B の lease に B の文書を指す退任の申告がある" "$HAB_B" "$(decl_of "$LB")"
 ckc "A の引き継ぎ文書は .oe/handoff.md" "$(cat "$WS/.oe/handoff.md" 2>/dev/null)" "前任の lease: \`${LA}\`"
 ckc "B の引き継ぎ文書は .oe/supervisors/beta/handoff.md" "$(cat "$BD/handoff.md" 2>/dev/null)" "前任の lease: \`${LB}\`"
+
+echo "=== (2c) #710 の (c): A が退任を申告していても、B の文書を渡した take は A の lease を進めない ==="
+mkdir -p "$WS/.oe/b-out"; BOUT="$WS/.oe/b-out/handoff.md"; cp "$BD/handoff.md" "$BOUT"
+cp "$OE_LEASE_DIR/$LA.json" "$_TMP_DIR/la.c"; cp "$WS/.oe/START-HERE.md" "$_TMP_DIR/sa.c"
+rc=0; outc="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$BOUT" 2>&1)" || rc=$?
+ck  "(c) 1 で止まる" "1" "$rc"
+ckc "(c) 申告の文書との食い違いで止まる（名前の検査は通り越す）" "$outc" "が、前任の退任の申告が指す文書（${HAB_A}）と違います"
+ck  "(c) A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.c" "$OE_LEASE_DIR/$LA.json")"
+ck  "(c) A の席の宣言は1バイトも変わらない" "same" "$(same "$_TMP_DIR/sa.c" "$WS/.oe/START-HERE.md")"
+# 止まる理由が2つ重なるときは、前任の退任の申告との照合を先に言う（照らす順を逆にすると落ちる・実装SO の指摘）。
+# B の lease に BOUT を指す有効な申告を置き、A の後継が BOUT を渡す
+BOUT_ABS="$(cd -P "$WS/.oe/b-out" && pwd)/handoff.md"
+ck  "(c) 前提: B の lease に BOUT を指す申告を置けた" "0" "$(lib oe_lease_declare_retire "$LB" 920 "$ST" "$BOUT_ABS" >/dev/null 2>&1; echo $?)"
+ck  "(c) 前提: B の申告は BOUT を指す" "$BOUT_ABS" "$(decl_of "$LB")"
+rc=0; outc2="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$BOUT" 2>&1)" || rc=$?
+ck  "(c) 2つ重なっても 1 で止まる" "1" "$rc"
+ckc "(c) 2つ重なると、前任の退任の申告との食い違いを言う" "$outc2" "が、前任の退任の申告が指す文書（${HAB_A}）と違います"
+nck "(c) 2つ重なっても、別の統括の申告の文は出さない" "$outc2" "別の統括（lease"
+ck  "(c) 2つ重なっても A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.c" "$OE_LEASE_DIR/$LA.json")"
+lib oe_lease_declare_retire "$LB" 920 "$ST" "$HAB_B" >/dev/null 2>&1 || true
+ck  "(c) B の申告を B の文書へ戻した" "$HAB_B" "$(decl_of "$LB")"
+rm -f "$BOUT"; rmdir "$WS/.oe/b-out"
+
+echo "=== (2d) #710 の (d): 1つの文書を指す有効な退任の申告は1つだけ ==="
+cp "$WS/.oe/handoff.md" "$_TMP_DIR/ha.d"; cp "$OE_LEASE_DIR/$LB.json" "$_TMP_DIR/lb.d"
+rc=0; outd1="$(as_b bash "$BIN/oe-handoff" prepare -w "$WS" --out "$WS/.oe/handoff.md" 2>&1)" || rc=$?
+ck  "(d) A が申告した文書を --out に渡した B の prepare は 1 で止まる" "1" "$rc"
+ckc "(d) A の lease の ID を出す" "$outd1" "別の統括（lease ${LA}）の有効な退任の申告が"
+ck  "(d) 共有の文書は1バイトも変わらない" "same" "$(same "$_TMP_DIR/ha.d" "$WS/.oe/handoff.md")"
+ck  "(d) B の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/lb.d" "$OE_LEASE_DIR/$LB.json")"
+if [ "$WS/.oe/Handoff.md" -ef "$WS/.oe/handoff.md" ]; then
+  rc=0; outd2="$(as_b bash "$BIN/oe-handoff" prepare -w "$WS" --out "$WS/.oe/Handoff.md" 2>&1)" || rc=$?
+  ck  "(d) 大文字と小文字だけ違うパスでも 1 で止まる" "1" "$rc"
+  ckc "(d) 大文字と小文字だけ違うパスでも A の lease の ID を出す" "$outd2" "別の統括（lease ${LA}）の有効な退任の申告が"
+  ck  "(d) 大文字と小文字だけ違うパスでも共有の文書は変わらない" "same" "$(same "$_TMP_DIR/ha.d" "$WS/.oe/handoff.md")"
+  ck  "(d) 大文字と小文字だけ違うパスでも B の lease は変わらない" "same" "$(same "$_TMP_DIR/lb.d" "$OE_LEASE_DIR/$LB.json")"
+else
+  echo "  SKIP: (d) 大文字と小文字を区別するファイルシステムなので、大文字と小文字だけ違うパスの場合は回さない"
+fi
+# lib の関数で、B の lease にも A の文書を指す有効な申告を置く。B の後継が A の席の宣言と A の文書を渡す take も止まる
+ck  "(d) B の lease に A の文書を指す申告を置けた" "0" "$(lib oe_lease_declare_retire "$LB" 920 "$ST" "$HAB_A" >/dev/null 2>&1; echo $?)"
+cp "$OE_LEASE_DIR/$LA.json" "$_TMP_DIR/la.d"; cp "$WS/.oe/START-HERE.md" "$_TMP_DIR/sa.d"
+rc=0; outd3="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$WS/.oe/handoff.md" 2>&1)" || rc=$?
+ck  "(d) 2つの lease が同じ文書を指していれば take は 1 で止まる" "1" "$rc"
+ckc "(d) もう1つの lease の ID を出す" "$outd3" "別の統括（lease ${LB}）の有効な退任の申告がこの文書（${HAB_A}）を指しています"
+ck  "(d) A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.d" "$OE_LEASE_DIR/$LA.json")"
+ck  "(d) A の席の宣言は1バイトも変わらない" "same" "$(same "$_TMP_DIR/sa.d" "$WS/.oe/START-HERE.md")"
+# B の申告を B の文書へ戻す（(4) で A が prepare を打ち直すと、A の文書を指す B の申告で止まるため）
+lib oe_lease_declare_retire "$LB" 920 "$ST" "$HAB_B" >/dev/null 2>&1 || true
+ck  "(d) B の申告を B の文書へ戻した" "$HAB_B" "$(decl_of "$LB")"
 
 echo "=== (3) 2人が判断ボードのデータと台帳を書き、1枚に合わせる ==="
 QA="$(python3 "$MERGE_PY" next-number "$WS")"
@@ -149,7 +212,9 @@ B0="$(hashes "${B_DOCS[@]}")"
 LA_EPOCH0="$(jq -r '.epoch' "$OE_LEASE_DIR/$LA.json")"; LA_GEN0="$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
 
 echo "=== (4) A だけが動いても、B の文書は変わらない ==="
-as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+rc=0; as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>"$_TMP_DIR/pa4.err" || rc=$?
+ck  "#710: A の2回目の prepare は 0 で終わる" "0" "$rc"
+ck  "#710: A の lease に A の文書を指す退任の申告がある（2回目）" "$HAB_A" "$(decl_of "$LA")"
 QA2="$(python3 "$MERGE_PY" next-number "$WS")"
 jq --arg q "$QA2" '.sections[0].cards += [ .sections[0].cards[0] | .key = "i901_notify" | .tag = $q ]' "$WS/.oe/board.json" > "$WS/.oe/board.json.tmp" && mv "$WS/.oe/board.json.tmp" "$WS/.oe/board.json"
 ledger_asked "$WS/.oe/board-ledger.jsonl" "i901_notify"
@@ -184,7 +249,9 @@ rm -f "$OE_DELEGATE_STATE_DIR/4242__31.json" "$OE_DELEGATE_STATE_DIR/4242__32.js
 ck  "M2: 負の場合のあとも A の席の宣言は A" "1" "$(grep -c '現統括: pane `%10`' "$WS/.oe/START-HERE.md")"
 
 echo "=== (6) B が交代する（A の PR と worktree は担当外） ==="
-as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>&1 || true
+rc=0; as_b bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>"$_TMP_DIR/pb6.err" || rc=$?
+ck  "#710: B の交代の prepare は 0 で終わる" "0" "$rc"
+ck  "#710: B の lease に B の文書を指す退任の申告がある（交代の前）" "$HAB_B" "$(decl_of "$LB")"
 python3 - "$BD/handoff.md" <<'PY'
 import sys
 p = sys.argv[1]
@@ -194,8 +261,8 @@ s = s.replace("|  |  |  |\n", rows, 1)
 open(p, "w", encoding="utf-8").write(s)
 PY
 outd="$(as_b bash "$BIN/oe-handoff" start -w "$WS" --dry-run 2>&1)" || true
-ckc "start は B の引き継ぎ文書を送る" "$outd" "${BD}/handoff.md を読んで進めて。"
-rc=0; outt="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$BD/START-HERE.md" 2>&1)" || rc=$?
+ckc "start は B の引き継ぎ文書を送る（#710: 正規化した絶対パス）" "$outd" "${HAB_B} を読んで進めて。"
+rc=0; outt="$(as_b2 bash "$BIN/oe-handoff" take -w "$WS" --board "$BD/START-HERE.md" --handoff "$HAB_B" 2>&1)" || rc=$?
 ck  "B の後継の take は 0 で終わる" "0" "$rc"
 ck  "B の lease を進めた" "2" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LB.json")"
 ck  "M3: 交代のあとの B のセッション名" "cockpit ws beta gen2" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_b2.json" 2>/dev/null)"
@@ -251,6 +318,25 @@ ck  "M8: やめた統括の番号も使い直さない" "4" "$(printf '%s\n' "$Q
 rc=0; CLAUDE_PID=930 CLAUDE_CODE_SESSION_ID=sid-x TMUX_PANE=%30 bash "$BIN/oe-register" root --name beta -w "$WS" >/dev/null 2>&1 || rc=$?
 ck  "やめた統括の名前は、フォルダが残るので使い直せない" "1" "$rc"
 ck  "M1: B をやめても A の文書は変わらない" "0" "$(n_changed "$A3" "${A_DOCS[@]}")"
+
+echo "=== (12) #710 の (d) の続き: 退任した generation の申告と期限の切れた申告は、同じ文書でも正しい交代を止めない ==="
+for p in 940 941 942 943; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+fake_pane_add %40 /dev/ttys940   # A の後継のペイン
+E1="$(lib oe_lease_create supervisor cockpit "$WS" "" 1 "" eta)"; lib oe_lease_bind "$E1" 0 941 "$ST" claude
+OE_LEASE_NOW_EPOCH="$(( $(date +%s) - 7200 ))" lib oe_lease_declare_retire "$E1" 941 "$ST" "$HAB_A"
+ck  "(12) 期限の切れた申告を置いた" "expired" "$(lib oe_lease_declaration_state "$(cat "$OE_LEASE_DIR/$E1.json")" "$HAB_A")"
+T1="$(lib oe_lease_create supervisor cockpit "$WS" "" 1 "" theta)"; lib oe_lease_bind "$T1" 0 942 "$ST" claude
+lib oe_lease_declare_retire "$T1" 942 "$ST" "$HAB_A"
+lib oe_lease_advance "$T1" "$(lib oe_lease_epoch "$T1")" planned 943 "$ST" claude "$HAB_A" >/dev/null
+ck  "(12) 退任した generation に申告が残る" "$HAB_A" "$(jq -r '.generations[] | select(.generation==1) | .retire_declaration.handoff // ""' "$OE_LEASE_DIR/$T1.json")"
+rc=0; as_a bash "$BIN/oe-handoff" prepare -w "$WS" >/dev/null 2>"$_TMP_DIR/pa12.err" || rc=$?
+ck  "(12) A の prepare は止まらない" "0" "$rc"
+ck  "(12) 同じ文書を指す有効な申告は A のものだけ" "$LA" "$(lib oe_lease_declarations_for "$HAB_A")"
+la_gen="$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
+rc=0; out12="$(CLAUDE_PID=940 CLAUDE_CODE_SESSION_ID=sid-a2 TMUX_PANE=%40 bash "$BIN/oe-handoff" take -w "$WS" --board "$WS/.oe/START-HERE.md" --handoff "$HAB_A" 2>&1)" || rc=$?
+ck  "(12) A の後継の take は 0 で終わる" "0" "$rc"
+ckc "(12) A の退任の申告を確かめた" "$out12" "前任（lease ${LA} の generation ${la_gen}）の退任の申告を確かめた"
+ck  "(12) A の lease を進めた" "$((la_gen + 1))" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
 
 echo "=== 本物に届く経路が無い ==="
 if [ -n "$REAL_HOME" ]; then

@@ -23,6 +23,7 @@
 #   oe_supervisor_workspace_of_board <席の宣言のパス> — 席の宣言のパスから workspace を出す（最も近い `.oe` の親。無ければ rc 1）
 #   oe_supervisor_board_matches <席の宣言のパス> <lease の名前> [<lease の workspace>] — 席の宣言の置き場と lease の名前
 #                                                     （と、渡されれば workspace）が合えば 0、合わなければ 1（DJ-16）
+#   oe_handoff_path_abs <引き継ぎ文書のパス>          — 引き継ぎ文書のパスを正規化する（#710。改行があれば rc 1）
 #
 # シェルオプションに正しさを依存させない（bash 3.2 でも同じに動く書き方にする）。
 
@@ -88,6 +89,30 @@ _oe_supervisor_abs() {
   else
     _oe_supervisor_lexnorm "$p"
   fi
+}
+
+# 引き継ぎ文書のパスを正規化する（#710・実装SO の指摘）。_oe_supervisor_abs と違うところは2つある。
+#   親のディレクトリが無ければ、在るいちばん近い祖先を実のパス（cd -P）に直し、無い部分を文字の上で足して `.` と `..` を
+#   畳む。置き場を作る前（prepare が走査するとき）と作ったあと（退任の申告に書くとき）で、同じパスになる（/tmp と
+#   /private/tmp のように、親が symlink の別表記でも）。
+#   パスか、実のパスに改行があれば、何も出さずに rc 1。コマンド置換は末尾の改行を落とすので、改行で終わるディレクトリが、
+#   改行の無い別のディレクトリと同じパスになるため。
+# 出力: 正規化したパス / rc: 0 決まった・1 改行がある、またはファイルのパスでない（末尾が / や . や ..）
+oe_handoff_path_abs() {
+  local p="${1:-}" d b rest="" r
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  case "$p" in *$'\n'*) return 1 ;; esac
+  d="${p%/*}"; b="${p##*/}"
+  case "$b" in ''|.|..) return 1 ;; esac
+  [ -n "$d" ] || d=/
+  while [ ! -d "$d" ]; do
+    rest="${d##*/}${rest:+/$rest}"
+    d="${d%/*}"; [ -n "$d" ] || d=/
+  done
+  r="$(cd -P "$d" 2>/dev/null && pwd -P && printf x)" || return 1
+  r="${r%x}"; r="${r%$'\n'}"
+  case "$r" in *$'\n'*) return 1 ;; esac
+  _oe_supervisor_lexnorm "${r%/}/${rest:+$rest/}$b"
 }
 
 oe_supervisor_name_of_board() {
