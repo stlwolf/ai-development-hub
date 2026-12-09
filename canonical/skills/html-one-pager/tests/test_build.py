@@ -3564,6 +3564,10 @@ MONO_STACK = '"IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace'
 FONT_OVERRIDE_CSS = "\n.hp-card-head .hp-tag { font-family: var(--font-body); }\n"
 _FONT_LOAD_RE = re.compile(r"family=([^:&\"]+):wght@([0-9;]+)")
 _IMPORTANT_RE = re.compile(r"!\s*important\s*$", re.I)
+# フォントを決め直す宣言。all はフォントを含むすべての性質を戻す。入れ子の規則の中でこれらを書くと、
+# 外側の規則の宣言の並びのその位置に、_NESTED_FONT の印を置く（宣言の順でフォントを決めるため）
+_FONT_RESET_PROPS = ("font-family", "font", "all")
+_NESTED_FONT = "(入れ子の規則でフォントを決め直す)"
 _FONT_CODE_RE = re.compile(r"font-weight|font-family|fontWeight|fontFamily")
 
 
@@ -3585,6 +3589,7 @@ def css_blocks(css_text):
     """CSS の文字を、波括弧のブロックごとに (前置きの並び, 宣言の並び) にして返す。
     前置きの並びは、外側のブロックから順に、@media などの前置きと選び方を並べたもの。宣言は (性質の名前を小文字にしたもの, 値) で、
     書いた順に並ぶ。注記を除き、引用符の中の { } ; は区切りにしない。入れ子の規則も、外側の規則の宣言と分けて読む。
+    入れ子の規則がフォントを決め直すとき（_FONT_RESET_PROPS）は、外側の規則の宣言の並びのその位置に (_NESTED_FONT, 前置き) を置く。
     ブロックの外の文（@import など）は、前置きの並びを (文,) にし、宣言の並びを None にして返す。"""
     blocks, stack, seg, i, n = [], [], [], 0, len(css_text)
     while i < n:
@@ -3607,21 +3612,19 @@ def css_blocks(css_text):
             text = " ".join("".join(seg).split())
             seg = []
             if text and stack:
-                stack[-1][1].append(text)
+                prop, _, val = text.partition(":")
+                stack[-1][1].append((prop.strip().lower(), val.strip()))
             elif text:
                 blocks.append(((text,), None))
             if c == "}" and stack:
                 prelude, decls = stack.pop()
                 blocks.append((tuple(p for p, _ in stack) + (prelude,), decls))
+                if stack and any(p in _FONT_RESET_PROPS + (_NESTED_FONT,) for p, _ in decls):
+                    stack[-1][1].append((_NESTED_FONT, prelude))
         else:
             seg.append(c)
         i += 1
-    out = []
-    for path, decls in blocks:
-        if decls is not None:
-            decls = [(p.strip().lower(), v.strip()) for p, _, v in (d.partition(":") for d in decls)]
-        out.append((path, decls))
-    return out
+    return blocks
 
 
 def first_family(value):
@@ -3673,13 +3676,14 @@ def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_st
             if not decls:
                 continue
             sel = " ".join(path)
-            # フォントを決めるのは、規則の中で最後に書いた font-family か font である（font: inherit はフォントを受け継ぎに戻す）
-            fam = [(p, v) for p, v in decls if p in ("font-family", "font")]
+            # フォントを決めるのは、規則の中で最後に書いた font-family・font・all か、フォントを決め直す入れ子の規則である
+            # （font: inherit と all はフォントを受け継ぎに戻す）
+            fam = [(p, v) for p, v in decls if p in _FONT_RESET_PROPS + (_NESTED_FONT,)]
             mono = bool(fam) and fam[-1] == ("font-family", "var(--font-mono)")
             font = mono_font if mono else body_font
             allowed = loads.get(font, set())
             for prop, val in decls:
-                if prop not in ("font-family", "font-weight", "font"):
+                if prop not in ("font-family", "font-weight", "font", "all"):
                     continue
                 if _IMPORTANT_RE.search(val):
                     errs.append((fname, sel, prop, val, "フォントと太さの宣言に !important を付けない"
@@ -3691,6 +3695,8 @@ def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_st
                     elif val not in ("var(--font-mono)", "var(--font-body)"):
                         errs.append((fname, sel, prop, val, "font-family は var(--font-mono) か、body の規則の var(--font-body) だけにする"
                                      "（フォントの名前や inherit を直接書かない）"))
+                elif prop == "all":
+                    continue
                 elif prop == "font":
                     if val != "inherit":
                         errs.append((fname, sel, prop, val, "font の一括の指定は inherit だけにする（太さとフォントを一緒に決めてしまう）"))
@@ -3809,6 +3815,17 @@ class FontWeightCss(unittest.TestCase):
              [("page.css", ".hp-x::after", "font-weight", "500")]),
             ("ほかの CSS を読み込む", {"page": '@import url("extra.css");\n' + self.page},
              [("page.css", '@import url("extra.css")', "", "")]),
+            # Copilot のレビューの反例
+            ("入れ子の規則でフォントを受け継ぎに戻す",
+             {"page": self.page + "\n.hp-card-head .hp-tag:hover { font-family: var(--font-mono); & { font: inherit; } font-weight: 500; }\n"},
+             [("page.css", ".hp-card-head .hp-tag:hover", "font-weight", "500")]),
+            ("all でフォントを受け継ぎに戻す",
+             {"page": self.page + "\n.hp-card-head .hp-tag:hover { font-family: var(--font-mono); all: inherit; font-weight: 500; }\n"},
+             [("page.css", ".hp-card-head .hp-tag:hover", "font-weight", "500")]),
+            # 宣言の順で決めるので、入れ子の規則のあとで等幅に決め直せば誤りにしない
+            ("入れ子の規則のあとで等幅に決め直す（誤りにならない）",
+             {"page": self.page + "\n.hp-card-head .hp-tag:hover { & { font: inherit; } font-family: var(--font-mono); font-weight: 500; }\n"},
+             []),
             ("body の規則から本文のフォントを消す",
              {"page": self.sub(self.page, r"(^body \{[^}]*?)  font-family: var\(--font-body\);\n", r"\1")},
              [("page.css", "body", "font-family", "")]),
