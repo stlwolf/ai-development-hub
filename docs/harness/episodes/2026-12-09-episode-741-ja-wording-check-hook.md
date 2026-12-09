@@ -319,13 +319,13 @@ GATE I1（受入 A1〜A8）を確かめた。
 - A6: S12 で0件になった。
 - A7: `shellcheck` は終了コード 0、変数の直後の全角の検査は当たり無し（終了コード 1）。
 - A8: `test_hook_judgment.sh` と `test_hook_firing.sh`（80 件）は通る。`check-claude-settings.sh` は、S8 のあと配線を変えていないので実行し直していない。
-- plan の entry 3（「版」）: owner が判断ボードの Q211 に推奨どおり答え、「版」は表に足さないことにした（plan の entry 3 に結果を書いた）。本体とテストは変えていない。
+- 未決: plan の entry 3（「版」）は owner の再承認の答えを待っている。答えが「足す」なら、本体の `R1_WORDS` に「版」の行（当て方は `(?<![一-龥])版(?![一-龥])`、置き換え先の例は「バージョン」、直した記録は #571）を足し、`TestR1Table` に1行足し、entry 3 と「測った結果」節に結果を書く。「足さない」なら entry 3 に結果を書く。
 
 ### 続きの位置（次の担当へ）
 
 I2 と I3 は、2レーンの SO と Copilot の1ラウンドを含み、この担当の文脈の残りでは 80% を超えるので、ここで止める。commit はすべて push してある。次の担当は次の順に進める。
 
-1. （済み）entry 3 の答えを反映した。
+1. entry 3 の答えを反映する（上の「未決」）。
 2. I2 の実装SO（弱・Codex と Cursor・`so-compare --with codex,cursor`）。差分は分岐点 `b98c13a` から HEAD まで。依頼文に `.oe/` の中身とほかのリポジトリの名前を入れない。
 3. PR を作る（`pr-conventions`）。本文には、plan の「測った結果」節の値と、マージのあとにすること（sync・Codex の信頼の登録・Codex の2段階目の対照と、そのあとの issue の close）と、follow-up を書く。follow-up の行き先は、R4 と R5 と「版」のバージョンの意味だけに当てる方法の直し方（新しい issue の案）、「席」（#564）、「張り直し」「入口層」「級」「出どころ」とコードの文字列の日本語と体言止めの連続（#742）、commit の本文の検査と `hypothesis-gate.sh` の `user_message` の欄と Cursor への配布（#24）、`oe-hookfire` に載せること（#301）、指摘のあり・なしで AI が直す割合を比べること（止める形に強めるかを決めるときの issue の案）である。
 4. Copilot の1ラウンド（`copilot-review-response`）と GATE I2。PR の本文はファイルに書いてから `ja-wording-check.py --file` で検査を当てる。
