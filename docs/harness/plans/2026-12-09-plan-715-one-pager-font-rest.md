@@ -308,7 +308,7 @@ DJ-6 画面を PR に残す方法
 - ゲート1: `so-compare --with codex,cursor` に選択肢拡張のテンプレートで、DJ-2・DJ-3・DJ-4・DJ-6 の初期案と前提を渡す。結果をこの plan の「ゲート1」節に書いてから確定する（済み）。
 - ゲート2: `so-compare --with codex,cursor` に、ゲート1 を入れた plan と照らす先のファイルを渡す。結果を「設計SO」節に書く（済み）。
 - plan と episode をコミットし、push し、draft の PR を作る（本文は `Refs #715`）。
-- ゲート3 の問いを `.oe/question-715-1.json`（統括のワークスペースの根）に書き、`build.py check` を通し、パスを統括へ `oe send` で送る。
+- ゲート3 の問いを、統括のワークスペースの作業層（git の対象外）に問いのファイルとして書き、`build.py check` を通し、パスを統括へ `oe send` で送る。
 
 ### GATE 3: plan の承認（owner）
 
