@@ -3,7 +3,7 @@ id: "01M9BX80S2CXQ7C5T2FJBJV5CD"
 title: "#741 AI が足した行の日本語を決まった形で検査し、指摘を返すだけの hook として配る"
 date: 2026-12-09
 type: plan
-status: in-development   # ゲート3 は owner が承認した（2026-12-09・判断ボードの Q200〜Q203・承認した commit は 063e9fc）。承認のあとの変更は末尾の「ゲート3 のあとの変更」節
+status: stable   # ゲート3 は owner が承認した（2026-12-09・判断ボードの Q200〜Q203・承認した commit は 063e9fc）。承認のあとの変更は末尾の「ゲート3 のあとの変更」節
 source: "https://github.com/stlwolf/ai-development-hub/issues/741"
 scope: canonical
 related:
