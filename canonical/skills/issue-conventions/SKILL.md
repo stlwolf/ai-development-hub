@@ -1,6 +1,6 @@
 ---
 name: issue-conventions
-description: Issue作成の規約を適用する。Issue作成、gh issue create 時に使用する。Issueタイトル（CCプレフィックスなし）、テンプレート選択、Epic時のラベル、CLI制約を含む。
+description: Issue作成の規約を適用する。Issue作成、gh issue create 時に使用する。Issueタイトル（CCプレフィックスなし）、テンプレート選択、ラベルの付け方（Epic を含む）、CLI制約を含む。
 ---
 
 # Issue 作成規約
@@ -21,13 +21,23 @@ PR タイトル（Conventional Commits 形）と混同しないよう、次に�
 
 Issue から PR を作るときの対応: Issue タイトルは「何の作業か」が分かればよく、PR タイトルは `pr-conventions` の CC 形に **別途** 整形する（Issue タイトルのコピペを PR タイトルにしない）。
 
-## Epic Issue
+## ラベル
+
+どのラベルを付けるかは、リポジトリごとの決まりに従う。
+
+1. リポジトリの `CLAUDE.md` か `AGENTS.md` に、issue のラベルの決まりがあるかを見る
+2. 決まりがあるときは、それに従ってラベルを選ぶ (MUST)
+   - 先に `gh label list`（または `gh api repos/:owner/:repo/labels`）で、ラベルの名前と説明を読む
+   - 付けるのは一覧にあるラベルだけにする。ラベルを新しく作らない (MUST NOT)。合うラベルが無いときは、付けずに起票し、そのことをユーザーに伝える
+   - 選んだラベルは、`gh issue create` に `--label` で1つずつ渡す
+3. 決まりが無いときは、Epic の指示があったときだけラベルを付ける。Epic の指示があったときの付け方は、決まりの有無にかかわらず次の「Epic Issue」節に従う
+
+### Epic Issue
 
 会話で「Epic として作成」「親 Issue」「大項目の Issue」など、Epic 扱いで作成する指示がある場合:
 
-- リポジトリに `Epic` ラベルが存在するなら、`gh issue create` に `--label Epic` を付ける (MUST)
-- 事前に `gh label list`（または `gh api repos/:owner/:repo/labels`）で `Epic` の有無を確認する。存在しない場合はラベル付与をスキップし、ユーザーにラベル未整備である旨を伝える（誤って `gh` が失敗しないようにする）
-- プロジェクトで Epic の表記が別名（例: `epic`, `type:epic`）に統一されている場合は、そのリポジトリの慣習を優先する
+- ラベルの一覧に Epic に当たるラベル（`Epic`・`epic`・`type:epic` など）があれば、一覧にある名前のまま `--label` で付ける (MUST)
+- 当たるラベルが無い場合はラベル付与をスキップし、ユーザーにラベル未整備である旨を伝える（存在しないラベルを渡して `gh` が失敗しないようにする）
 
 ## テンプレート選択
 
@@ -84,8 +94,10 @@ gh api repos/:owner/:repo/issues/<parent_number>/sub_issues \
 
 ```bash
 gh issue create --assignee @me --body-file /tmp/issue_body.md --title "ログインエラー時にメッセージを表示する"
-# Epic 指示があり、ラベル Epic が存在する場合
-gh issue create --assignee @me --body-file /tmp/issue_body.md --title "ログインエラー時にメッセージを表示する" --label Epic
+# ラベルの決まりがあり、種別と領域のラベルを付ける場合
+gh issue create --assignee @me --body-file /tmp/issue_body.md --title "ログインエラー時にメッセージを表示する" --label bug --label area:auth
+# Epic 指示があり、ラベルの一覧に epic がある場合
+gh issue create --assignee @me --body-file /tmp/issue_body.md --title "ログインエラー時にメッセージを表示する" --label epic
 
 # サブ Issue を親に紐づける
 CHILD_ID=$(gh api repos/:owner/:repo/issues/76 --jq '.id')
