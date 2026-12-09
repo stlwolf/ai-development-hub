@@ -14,6 +14,9 @@
   0  成功
   1  出来事か台帳に誤りがある（誤りを1件1行で標準エラーに出し、台帳には何も書かない）
   2  中身より前の失敗（ファイルが読めない・JSON として読めない・使い方の誤り）
+
+誤りではないが知らせること（警告）は、W- で始まる1行で標準エラーに出す。警告だけなら終了コードは 0 のままで、
+add は出来事を書き足す。add は書き足す出来事の警告だけを、check は台帳のすべての行の警告を出す。
 """
 
 import argparse
@@ -214,8 +217,11 @@ def check_value(kind, value, where, errors):
         raise AssertionError(kind)
 
 
-def check_event(ev, where, known, errors):
-    """1件の出来事を確かめ、誤りが無ければ True を返す。known は、それより前の正しい行の {id: 出来事}。"""
+def check_event(ev, where, known, errors, warnings=None):
+    """1件の出来事を確かめ、誤りが無ければ True を返す。known は、それより前の正しい行の {id: 出来事}。
+
+    warnings に並びを渡すと、警告（誤りではないが知らせること）をそこに足す。警告は戻り値に響かない。
+    """
     if not isinstance(ev, dict):
         errors.append("E-J1 %s: 行が JSON のオブジェクトでない" % where)
         return False
@@ -247,12 +253,12 @@ def check_event(ev, where, known, errors):
             check_value(kind, ev[name], "%s.%s" % (where, name), errors)
     if len(errors) > start:
         return False  # 項目の型が崩れた出来事には、型に頼る規則を当てない
-    check_rules(ev, where, known, errors)
+    check_rules(ev, where, known, errors, warnings)
     return len(errors) == start
 
 
-def check_rules(ev, where, known, errors):
-    """種類ごとの、項目どうしと前の行への参照の決まり。"""
+def check_rules(ev, where, known, errors, warnings=None):
+    """種類ごとの、項目どうしと前の行への参照の決まり。warnings が None でなければ警告も足す。"""
     t = ev["type"]
     if t == "asked":
         route, hold = ev.get("route"), ev.get("hold")
@@ -279,15 +285,23 @@ def check_rules(ev, where, known, errors):
                 errors.append("E-F2 %s.bulk: 「追加」の問いを一括の答えの範囲に入れている: %s"
                               % (where, ", ".join(map(str, both))))
     if t == "announced":
+        # 一括の答えの範囲は、url に関係なく直前の published に照らす。url が違うだけで確かめを省くと、
+        # 追加の問いに一括の答えが当たる announced が黙って書けてしまう。
         pub = next((e for e in reversed(list(known.values())) if e.get("type") == "published"), None)
         bulk, added = ev.get("bulk"), ev.get("added")
-        if pub is not None and pub.get("url") == ev.get("url") and isinstance(bulk, list) and isinstance(added, list):
+        if pub is not None and isinstance(bulk, list) and isinstance(added, list):
             expect_bulk = [k for k in pub.get("open", []) if k not in pub.get("added", [])]
             if sorted(bulk) != sorted(expect_bulk):
                 errors.append("E-R2 %s.bulk: 直前の published の open から added を除いた key（%s）と合わない"
                               % (where, ", ".join(expect_bulk) or "なし"))
             if sorted(added) != sorted(pub.get("added", [])):
                 errors.append("E-R2 %s.added: 直前の published の added（%s）と合わない" % (where, ", ".join(pub.get("added", [])) or "なし"))
+        # url の # から後ろ（タブを開く印など）だけの違いは知らせない。それ以外の違いは警告にする。
+        pub_url, url = (pub or {}).get("url"), ev.get("url")
+        if (warnings is not None and isinstance(pub_url, str) and isinstance(url, str)
+                and pub_url.split("#", 1)[0] != url.split("#", 1)[0]):
+            warnings.append("W-R2 %s.url: 直前の published の url（%s）と、# から後ろを除いても違う。"
+                            "bulk と added はその published に照らして確かめた" % (where, pub_url))
     if t in ("read", "collected", "corrected") or (t == "sent" and "round" in ev):
         ref = ev.get("round")
         if isinstance(ref, str) and ID_RE.match(ref):
@@ -316,8 +330,8 @@ def check_rules(ev, where, known, errors):
                               % (where, ref))
 
 
-def check_ledger(entries):
-    """台帳の行の並びを確かめ、(誤りの並び, {id: 出来事}) を返す。"""
+def check_ledger(entries, warnings=None):
+    """台帳の行の並びを確かめ、(誤りの並び, {id: 出来事}) を返す。warnings に並びを渡すと、各行の警告を足す。"""
     errors = []
     known = {}
     for lineno, obj, _raw in entries:
@@ -325,7 +339,7 @@ def check_ledger(entries):
         if obj is None:
             errors.append("E-J1 %s: JSON として読めない" % where)
             continue
-        if check_event(obj, where, known, errors):
+        if check_event(obj, where, known, errors, warnings):
             known[obj["id"]] = obj  # 誤りのある行は、あとの行の参照先にしない
     return errors, known
 
@@ -348,15 +362,18 @@ def _ends_with_newline(path):
         return f.read(1) == b"\n"
 
 
-def write_event(path, ev, entries):
-    """前の行を確かめ、出来事に id と時刻を付けて確かめてから書き足す。書いた出来事を返す。"""
+def write_event(path, ev, entries, warnings=None):
+    """前の行を確かめ、出来事に id と時刻を付けて確かめてから書き足す。書いた出来事を返す。
+
+    warnings に並びを渡すと、書き足す出来事の警告をそこに足す（前の行の警告は足さない）。
+    """
     errors, known = check_ledger(entries)
     if errors:
         return None, ["台帳に誤りがあるので書き足さない（先に check で直す）"] + errors
     ev = dict(ev)
     ev = {"id": new_id(known), "at": now_text(), **ev}
     errs = []
-    check_event(ev, "新しい出来事", known, errs)
+    check_event(ev, "新しい出来事", known, errs, warnings)
     if errs:
         return None, errs
     append(path, ev)
@@ -561,10 +578,12 @@ def cmd_add(args):
         report(["E-A1 --data: %s は台帳の道具が書く項目なので渡さない" % "・".join(clash)])
         return 1
     entries = read_ledger(args.ledger)
-    ev, errors = write_event(args.ledger, {"type": args.type, **data}, entries)
+    warnings = []
+    ev, errors = write_event(args.ledger, {"type": args.type, **data}, entries, warnings)
     if errors:
-        report(errors)
+        report(errors + warnings)
         return 1
+    report(warnings)
     print(json.dumps(ev, ensure_ascii=False))
     return 0
 
@@ -588,10 +607,12 @@ def cmd_check(args):
     if not os.path.exists(args.ledger):
         raise Fail("台帳が無い: %s" % args.ledger)
     entries = read_ledger(args.ledger)
-    errors, known = check_ledger(entries)
+    warnings = []
+    errors, known = check_ledger(entries, warnings)
     if errors:
-        report(errors)
+        report(errors + warnings)
         return 1
+    report(warnings)
     print("誤りは無い: %s（出来事 %d 件）" % (args.ledger, len(known)))
     return 0
 
