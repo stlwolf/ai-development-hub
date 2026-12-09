@@ -158,3 +158,39 @@ tags: [skill, html-one-pager, font]
   - 描いた値を集める要素に、表示されていない要素も入れた。表示を切り替える要素の値も見るためで、見る範囲が広がる向きである。
   - 測るはずの測定の一覧は、鍵を並べて書かず、絞る前の測定の一覧で回した。描けなかった見本は `result` が落とすので、測定が黙って抜けることは無い。
   - 規則の文字を見る層の陽性対照に、`page.js` で太さを指定する13個目を足した。
+
+### Step 9: 直す前と後を、ブラウザが使ったフォントで測った（2026-12-09 21:11）
+
+- 見本: `examples/approve.json` に、Step 1 の本文（2つの `code` と `pre`）と、字の種類ごとの対照の `pre`（日本語だけ・英数字だけ・記号だけ）を足した本文を渡し、master のスキル（bd4e2c9 から取り出したもの）とブランチのスキルで、同じ引数（`--standalone --tmux off --now 2026-12-09T12:00:00+09:00`）で作った。2つの HTML の差分は、`page.css` の注記と `--font-mono` の行だけである。
+- 測り方: Step 1 と同じく、Playwright が動かす Chrome 158（macOS）で幅 1280px で開き、フォントの読み込みを待ってから、CDP の `CSS.getPlatformFontsForNode` を要素ごとに呼んだ。返答の文の欄は内側の `div` を測り、欄が表示されていて値が 122 字入っていることを確かめた。どちらのページでも、読み込まれたフォントは BIZ UDPGothic の 400 と 700、IBM Plex Mono の 400 と 500 だった。
+
+| 部分 | master | ブランチ |
+|---|---|---|
+| 札「承認」 | `HiraKakuProN-W3` が2字 | `BIZUDPGothic-Regular` が2字 |
+| 札「Q1」〜「Q3」 | `IBMPlexMono-Medium` が2字ずつ | 同じ |
+| `code`「設定の名前 payment.provider」 | W3 が5字・`IBMPlexMono-Regular` が17字 | BIZ が5字・Plex が17字 |
+| `code`「承認 Q2 候補4」 | W3 が4字・Plex が5字 | BIZ が4字・Plex が5字 |
+| `pre`（2行） | W3 が9字・Plex が28字 | BIZ が9字・Plex が28字 |
+| 返答の文の欄 | W3 が31字・Plex が87字 | BIZ が31字・Plex が87字 |
+| 対照の `pre`（日本語だけ） | W3 が10字・Plex が2字（空白） | BIZ が10字・Plex が2字（空白） |
+| 対照の `pre`（英数字だけ） | Plex が29字 | 同じ |
+| 対照の `pre`（記号だけ） | `Menlo-Regular` が5字・Plex が4字（空白） | 同じ |
+
+- わかったこと: 等幅の4か所の日本語 51 字（2・5・4・9・31）は、master ではすべてヒラギノの W3 で、ブランチではすべて BIZ UDPGothic で描かれた。英数字の字数とフォントは変わらず、記号は Menlo のままだった（A6）。
+- 画面は、札「承認」のカードの見出し・本文の節・返答の文の欄を、master とブランチで2倍の解像度で撮った（6枚・手元の作業層）。
+- 測るコードの要点（Playwright の `page` を受ける関数の中で動かす）:
+
+```js
+const client = await page.context().newCDPSession(page);
+await client.send('DOM.enable'); await client.send('CSS.enable');
+const { root } = await client.send('DOM.getDocument', { depth: -1, pierce: true });
+const fontsOf = async (nodeId) => (await client.send('CSS.getPlatformFontsForNode', { nodeId })).fonts
+  .map(f => f.postScriptName + ' x' + f.glyphCount);
+// 札・本文の code と pre は、選び方で引いた要素をそのまま測る
+const { nodeIds } = await client.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '.hp-tag' });
+// 返答の文の欄の字は、textarea の内側の shadow root の div にある
+const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#hp-reply-text' });
+const { node } = await client.send('DOM.describeNode', { nodeId, depth: 2, pierce: true });
+const div = node.shadowRoots[0].children.find(c => c.nodeName === 'DIV');
+const inner = await client.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [div.backendNodeId] });
+```
