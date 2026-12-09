@@ -38,6 +38,16 @@
             "command": "$HOME/.claude/hooks/hypothesis-gate.sh"
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/ja-wording-check.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

@@ -1,0 +1,164 @@
+rule	source	path:line	word	label	reason	text
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:85	〜の根	fix	「ワークスペースの根」はルートディレクトリの比喩。#726 で「engine の根」を「ルートディレクトリ」に直したのと同じ使い方	- **データのファイルは統括ごとに1つだけにする。** 統括のワークスペースの根の `.oe/board.json` に置き、書くのはその統括だけにする。同じリポジトリに統括が複数いるときは、名前のある統括のデータは `.oe/super
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:214	拾う	fix	「昇格の拾い上げ」は作業層に残ったものを集める意味の比喩。分野の語は「回収」	| 6 | merge 後 | issue close 判断（keep-open 明示）+ 作業層に残った昇格の拾い上げ（worktree 掃除の前・`document-format.md`「昇格義務」節のトリガーの (2)）+ workt
+R1	CAN	canonical/skills/runbook-authoring/SKILL.md:284	読み込ませる	ok	「読み込む」は分野でふつうの語（ファイルの読み込み）で、スキルをロードさせる意味。迷い: #726 では launchd の job の文脈で「読み込ませる」を「ロードする」に直しており、同じ基準を当てれば fix	- 入口の発火は、この description との一致に頼っている。発火を確かめたのは Claude Code だけで、ほかのツールでは名前を指して読み込ませる。
+R1	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:118	席	ok	engine の部品の名前「席」（席に着く＝統括として登記する）。R1 の hint と #742 が、名前は #564 で扱うとしている。迷い: 名前そのものは比喩で、#564 で名前を変えれば fix になる	- `oe register root` は job を登録し直さず、job がロードされているかと鮮度を読んで出すだけにする（DJ-4）。job は1本で全員を見るので、統括が席に着くたびに置く必要は無い。初版は register roo
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:155	席	ok	engine の部品の名前「席を取る」。#3 と同じ。迷い: #3 と同じ	5. **計画的な交代（`oe-handoff`）の後継として起きたなら、席を取ったあとに前任の生きた委譲子の登記を自分の下へつけかえる**（`oe register link %N`）。**任意の後片づけではなく交代の工程の一部**で、踏
+R1	CAN	canonical/skills/episode-retrospective/SKILL.md:88	拾う	fix	「判定は二重アンカーで拾う」は抽象的な比喩で、何が何を検出するかが読めない	**判定は二重アンカーで拾う。** 一次アンカーは**作業中にその場で置く印**（`昇格の印:` で始まる本文の1行。規約は `document-format.md`「ライフサイクル規範」節）。最後のアンカーが**上の必須項目**である。
+R1	CAN	canonical/skills/issue-intake/SKILL.md:268	拾う	fix	「未確定の版を拾わせない」は「採らせない・読ませない」の意味の口語。迷い: 古いものを拾ってしまう、は分野の口語として定着しているが、owner は #742 で「拾う」を直す語にしている	- 深掘り中の版を先に投稿するのは、深掘りが長引いたり担当が替わったりしても途中経過が会話にしか残らない状態を避け、issue を見る人に進行中であることを見せるためである。深掘り中の版に確定版の印を付けないのは、委譲された側の判定（1-2
+R1	CAN	canonical/skills/delegate-task/SKILL.md:206	張り替え	fix	「張り直しの entry」は hub の決まり（implementer-contract）が定めた語で、分野の呼び方ではない。迷い: 書き手は決まりの語に従っただけで、その場で直すと決まりとずれる（plan の entry 1 の選び方の4と同じ形）	方針を意図して変える場合は、その変化の級を見る（`implementer-contract` の「承認のあとに plan が変わるときの扱い」）。承認の母集団や人間の承認者が決めたことを変える「変更」なら、**plan の更新・再承認・張り
+R1	CAN	canonical/skills/unmet-gate-check/SKILL.md:43	張り替え	fix	「張り直した版」は #7 と同じ定義語（承認の基準を更新した版）。迷い: #7 と同じ	| 承認済みの plan | **path で渡す。要約・言い換えを渡さない** | 承認の記録の有効な版（承認時の版か、依頼側が受け付けて張り直した版）として確定した書面である。要約は依頼側の出力なので、終端の書き換えが要約に乗って伝染す
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:199	畳む	ok	UI のカードを折りたたむ意味で、字どおりの使い方。迷い: 分野の定着した語は「折りたたむ」で、「畳む」はその短い形	### 答えたカードを畳む表示
+R1	CAN	canonical/skills/issue-intake/SKILL.md:75	拾う	fix	「古い確定版を拾ってしまう」「コメントは拾わない」は、照合で採る・対象にする意味の口語。迷い: 分野の口語として定着している	- コメントはページを送って全件を読む。`gh issue view --json comments` は先頭の100件までしか返さないので使わない。100件を超える issue で、後ろにある深掘り中の版を見落とし、古い確定版を拾ってしま
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:195	張り替え	fix	「binding を自分に張り替え」は付け替える意味の比喩。迷い: リンクを張る・張り替える、は定着しているので ok の可能性もある	1. **`oe recover --board <board のパス>` を自分の Bash から打つ。** **呼び方は「verb 解決規約」節のとおり入口 `oe` から**（`oe-recover` の素の名前は PATH に無く、
+R1	CAN	canonical/skills/delegate-task/SKILL.md:308	拾う	fix	「`❯` を含む行を拾い」は抽出する・取り出す意味の口語。迷い: grep で行を拾う、は分野の口語として定着している	まず入力欄の行を正しく取る。**`❯` を含む行を拾い、その最後の1行を取る**（送信済みメッセージの echo も `❯` を含むが画面の上方に出るので、最後の1行が入力欄になる）。capture の前にペインが mode に入っていない
+R1	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:119	席	ok	engine の部品の名前「席の宣言」。#3 と同じ。迷い: #3 と同じ	│   ├── 席の宣言のペインで判定する逃げ道を全員の走査では使わない（Codex: #506 の不具合を広げない）
+R1	CAN	canonical/orchestration-spec/document-format.md:698	塞ぐ	fix	滞留する経路を「塞ぐ」は、穴を塞ぐと同じ比喩（防ぐ）。迷い: 経路を塞ぐ、は普通の日本語としても読める	  - (3) **catch-all（規範）**: 上記2点はマージ・closure・掃除に錨付くため、それらを通らない滞留経路が残る（closure せず放棄・pane/セッション終了・PR/merge 未達の調査・メイン worktr
+R1	CAN	canonical/skills/delegate-task/SKILL.md:110	張り替え	fix	pane-issue state が「張り替わり」は、書き換わる意味の比喩	- **統括（親）は事前作成しない・hands-off**: 親が `wt switch --create` すると親自身のペインの pane-issue state（`#N`）が張り替わり、親ペイン自身が迷子になる（`oe-send` の
+R1	M573+	projects/orchestration-engine/bin/README.md:726	畳む	fix	「不在」と「空」を「畳まない」は、同じものとして扱わない（区別する）意味の比喩	- **「ファイルが不在」と「ファイルが空」を畳まない。** `stdout_state` / `stderr_state` / `raw_state` は `absent` / `empty` / `present` の3値である。不在は
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:203	畳む	ok	UI のカードの開閉で、字どおりの使い方。迷い: #9 と同じ	- 畳んだカードには、頭と「答え: <選んだ選択肢の名前>」が出る。一覧から選ぶカードには、選んだ行も出る。答えの無いカードも手で畳め、そのときは「答え: 未回答」が出る。
+R1	CAN	canonical/hooks/README.md:48	席	ok	engine の部品の名前「席を取る」。#3 と同じ。迷い: #3 と同じ	(0) 統括（子に作業を任せる親のセッション）は、席を取ったとき（`oe-handoff take`・`oe-register root --label cockpit`）に `cockpit <リポジトリ名> gen<代>` の名前が付く
+R1	CAN	canonical/skills/implementer-contract/SKILL.md:164	張り替え	fix	「張り直しの entry」は #7 と同じ定義語。迷い: #7 と同じ	| **記録** | 済み印・実施の結果・実測値・`status`・SO やレビューの結果の節。承認した内容そのものは変わらない | 実行側だけで進めてよい。申告も受け付けも要らない。報告に最新の commit を書く。依頼側は照合の前に差
+R2	CAN	canonical/skills/plan-to-kickoff/SKILL.md:44	の書き換え	ok	「書き換え」は定着した名詞（書き換え可能・URL の書き換え）で、§9 が除く「それ自体の意味が定着した名詞」に当たる	3. **最小変換**: ファイル名・frontmatter・セクション見出しの変換が主。本文の書き換えは最小限
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:121	の出し直し	ok	「出し直し」は出す＋直すの複合語で、§9 が除く複合語（見直し）と同じ形。誰が何をするかもぼやけない	- 進み具合だけの変化（PR を作った・フェーズが移った・作業の表が変わった）では出し直さず、次の出し直しにまとめる。owner が読んでいる途中で版が変わらないようにするためである。
+R2	M573+	docs/harness/episodes/2026-11-05-episode-571-established-loanwords.md:112	の確かめ	fix	「構文の確かめを回した」は §9 が名指しする形。「構文を確認した」	- 直したあとに、`test_oe_tree.sh`（bash 5・3.2 とも 88 で失敗0）・`runbook-authoring` のテスト（95・OK）・`oe-tree` の `shellcheck`（前後とも警告0）・2つの 
+R2	CAN	canonical/skills/unmet-gate-check/SKILL.md:78	の書き換え	ok	「書き換え」は定着した名詞（#20 と同じ）	| plan を要約で渡す | 要約に終端の書き換えが乗る | path で渡す |
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:136	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	- 待つ期間に足した問いには、題の頭に「追加: 」を付ける（例: 「追加: 再試行の上限を何回にするか」）。判断ボードの札は `Q<数字>` に限られるので、札には書かない。開いた問いが0件のときに載せた問いには、印を付けない。その出し直し
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:85	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	- **データのファイルは統括ごとに1つだけにする。** 統括のワークスペースの根の `.oe/board.json` に置き、書くのはその統括だけにする。同じリポジトリに統括が複数いるときは、名前のある統括のデータは `.oe/super
+R2	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:95	の調べ	fix	「原因の調べ」は連用形を名詞にして「の」で受ける形。分野の語は「原因の調査」	- 新しい作りは、全員を lease の経路で判定するので、この不具合の影響が全員に広がる。この issue では直さず、見つからなかった回を統括ごとに記録へ残して見えるようにし、原因の調べは follow-up にする（plan に書く）
+R2	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:146	の調べ	fix	「原因の調べと修正」は #26 と同じ形	- **拍動が見つからない統括を黙らせない**: 全員を見る走査は、lease の経路だけで判定するので、いまの job で見えている「拍動が見つからず判定しない回」が全員に広がる（代替探索の指摘）。DJ-1 の「いま」の時刻の修正で減るこ
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:349	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	- **取り下げ**: 問いが要らなくなったら（子の作業が取り消された・統括が自分で決めた）、台帳に `withdrawn` を書き、次の出し直しでカードを「いま決めること」から除き、「owner への依頼」の表に知らせの行（「取り下げた:
+R2	CAN	canonical/skills/unmet-gate-check/SKILL.md:43	の書き換え	ok	「書き換え」は定着した名詞（#20 と同じ）	| 承認済みの plan | **path で渡す。要約・言い換えを渡さない** | 承認の記録の有効な版（承認時の版か、依頼側が受け付けて張り直した版）として確定した書面である。要約は依頼側の出力なので、終端の書き換えが要約に乗って伝染す
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:391	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	1. `merge.py latest-url` で、共有のページの URL を引く。自分の台帳の最後の `published` の URL と違えば、ほかの統括が作り直している（10節）。次の出し直しでは新しい URL へ出し、自分の開い
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:258	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	   - 確かめを待つ問いは、owner が会話で番号を挙げて答えるまで回収しない（ページの答えも一括の答えも当てない）。確かめの1行には「会話で番号を挙げて答えてほしい（ページで選び直しても回収しない）」と添える。次の出し直しでは、題の頭
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:117	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	- 待っている問いがあることは、判断ボードの「owner への依頼」の表に「待っている問い（次に載せる）」の行として出す（答える場所ではない）。待つ期間でないとき（開いた問いが0件のとき）に `threshold` で待たせた問いは、その場
+R2	CAN	canonical/skills/issue-intake/SKILL.md:303	の書き換え	ok	「書き換え」は定着した名詞（#20 と同じ）	- **最後の認識合わせのコメントが有効である。** 確定のあとで内容が変わったら、新しい確定版を別のコメントとして投稿する。**issue 本文を書き換えたときも同じである。** 確定版は本文の書き換えで機械的には無効にならないので、書き
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:344	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	  - 作り直しは、待つ期間でも行う（2.3 の「出し直さない」の例外である。読めないページのままでは owner が答えられないため）。`next_publish` や `threshold` で待たせた問いは台帳に残したままにし、作り直
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:109	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	ステップ1・3・5 で問いにすると決めたもの（再承認の問い・表示を見てもらう問い・一覧から選ぶ問い）も、いつ載せるかはステップ6〜8 と2.2〜2.4 で決める。ステップ1〜5 は「どの形で扱うか」を決めるステップで、「いますぐ出し直す」を
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:105	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	6. **答えを待っている問いが判断ボードにあるか。** あれば、閾値に関係なく載せる対象にする。いつ載せるかは待つ期間の決まり（2.3）に従う。止まる問いならすぐに「追加: 」を付けて出し直し、急がない問いは `next_publish`
+R2	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:193	の調べ	fix	「原因の調べ」は #26 と同じ形	- 代替探索は「拍動が見つからない不具合（lease の経路）を先に直すべき」と指摘した。設計SO が原因の候補（探す時刻を走査の始めに固定している）を挙げたので、この issue でその時刻の取り方を直し（DJ-1）、DJ-4 の `bl
+R2	CAN	canonical/skills/delegate-task/SKILL.md:157	の返し	fix	「子→親の返し」は返信・報告の意味で、連用形を「の」で受ける形（記号のつなぎも含む）	`oe-delegate` で起動した子に限らず、**既に動いているペイン**へ 1 行や brief を送る。親→子の追加指示、関連の薄い側道会話、（必要なら）子→親の返しにも使える汎用入口。
+R2	CAN	canonical/skills/judgment-board-flow/SKILL.md:403	の出し直し	ok	「出し直し」は複合語（#21 と同じ）	**統括をやめるとき**（交代ではなく、その統括の仕事が終わったとき）。開いた問いを取り下げ（10節）、データのファイルの名前を `board.json` から `board.closed.json` に変えてから、lease を閉じる。`
+R3	CAN	canonical/rules/output-format-rule.md:32	★	quote	決まりの文（英語）が避ける記号（→ ＝ ・ ★ 〔〕）を列挙している	   - Do not compress prose into telegram style: noun-ending (体言止め) fragments, symbols used as sentence glue (→ ＝ ・ ★ 〔〕)
+R3	CAN	canonical/skills/adversarial-review/SKILL.md:232	→	fix	「フック → 起動」は記号が述語の代わり	- `subagentStop` フック → サブエージェント完了時に同様の起動
+R3	CAN	canonical/commands/review/pr-review-checklist.md:98	→	fix	「一致しない → 修正」は記号が接続の代わり	- **不正確な CHANGELOG**: 変更内容と CHANGELOG 記述が一致しない → 修正
+R3	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:220	〔〕	fix	〔〕を補足の括弧に使っている（§9 が名指しする記号）	- **gate 3 の baseline 記録（委譲時のみ・委譲操作軸・「ゲート配置」節との 1:1 索引の対象外）**: 委譲アークで owner HG を通すとき、統括は **baseline を承認の記録と同じ場所に残す**。対象は
+R3	CAN	canonical/commands/review/pr-review-checklist.md:97	→	fix	「残っている → 更新または削除」は記号が接続の代わり	- **陳腐化コメント**: コード変更後に旧動作を説明するコメントが残っている → 更新または削除
+R3	CAN	canonical/rules/output-format-rule.md:24	→	ok	英語の決まりの文で、語の対応（X→Y）を示す表記。日本語の文のつなぎではない。迷い: 悪い例の列挙として quote と見る読み方もある	   - Words that describe quality / degree / manner (adjectives, adverbs, connectives) go in Japanese; do not drop raw En
+R3	CAN	canonical/commands/review/pr-review-checklist.md:130	→	fix	「前提のクエリ → 明示的に指定」は記号が接続の代わり	- **日付キーの24時間仮定**: 「今日」のキーで24時間分をカバーする前提のクエリ → タイムゾーンと時刻を明示的に指定
+R3	CAN	canonical/skills/branch-finish/SKILL.md:3	→	fix	description で手順の順を矢印でつないでいる	description: ブランチ完了判定フロー。テスト検証→4択（マージ/PR/保留/破棄）→実行→クリーンアップ。実装完了後のブランチ処理に使用する。
+R3	CAN	canonical/commands/investigation/issue-debug.md:81	→	fix	「入力→出力のコードパス」は「入力から出力までの」。迷い: 名詞句の中の短い表記として定着している	外部要因（インフラ差異・環境等）の結論に傾く前は `code-path-exhaustion` を適用する（入力→出力のコードパスを読み切り、仮説を `tmp/hypothesis-NNN.md` に外部化してから外部要因へ。`hypoth
+R3	CAN	canonical/commands/investigation/research-intake.md:57	→	fix	場合と行動を矢印でつないでいる	- ブログ記事 / 論文 → 本コマンドで続行
+R3	CAN	canonical/commands/investigation/research-intake.md:12	→	fix	手順の順を矢印でつないでいる	外部記事 / 論文の URL を起点に、本質抽出 → 既存資産マッピング → 統合判断 → Issue化 / ドキュメント化を行う。
+R3	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:185	→	fix	コマンドの順を矢印でつないでいる。迷い: 述語「の順に進む」があり、順序の記法として読める	**ここから先は後継である。** 後継は `take` → `retire`（下見）→ `retire --execute` → **③ の手順5**（登記のつけかえと宛先の通知）の順に進む。**`take` と `retire` には、文
+R3	CAN	canonical/commands/investigation/research-intake.md:59	→	fix	場合と行動を矢印でつないでいる	- 混合（記事内で OSS を参照）→ 記事分析は本コマンド、OSS 深掘りは別途委譲
+R3	CAN	canonical/commands/review/copilot-review-response.md:239	→	fix	手順の順を矢印でつないでいる	再レビューは非同期で返る。コメントが付いたら **Step 1 から同じフロー**（未返信スレッドのみ対応 → 返信）を 1 ラウンド回し、**また Step 7 の手前で止まる**。続けるかは再度ユーザーの指示を待つ。
+R3	CAN	canonical/skills/delegate-task/SKILL.md:3	→	fix	「子→親の申し送り」は「子から親への」。迷い: 向きを示す短い表記	description: 親子 Claude Code セッション間の委譲操作を行う。delegate（子を起動してキック）、send（既存ペインへ1行/キックオフ送信・誤送信防止つき）、list（宛先確認）、report（子→親の申し送り
+R3	CAN	canonical/commands/review/pr-review.md:162	→	fix	順を矢印でつないでいる。迷い: #51 と同じ	- read-only（view/diff）→ 変更系（review/comment）の順で進める
+R3	CAN	canonical/orchestration-spec/document-format.md:722	→	fix	場合と行き先を矢印でつないでいる	- durable な証拠・知見（監査・再現条件） → 文脈により episode / decision（該当タスクの episode 内、または独立の decision）
+R3	CAN	canonical/commands/review/pr-review-checklist.md:114	→	fix	「未実装 → 完全版を実装」は記号が接続の代わり	- **ショートカット実装**: TODO/stub/placeholder で放置されている、またはエラーパスが未実装（空の catch、`// TODO` コメントのみ）→ 完全版を実装
+R3	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:153	→	fix	「現れない → 登記で可視化」は「そのため」の代わり	4. 手動起動した統括ペインは `oe register root` で自己登記する（spawn を経ないため registry に出ず oe-tree / cockpit `--pick` に現れない → 登記で root として可視化・
+R3	CAN	canonical/commands/review/pr-review-checklist.md:104	→	fix	「異なる値 → 定数化」は記号が接続の代わり	- **分散した制限値**: トークン数/文字数制限が複数箇所で異なる値 → 定数化して一元管理
+R4	CAN	canonical/skills/html-one-pager/glossary.md:176	つまり／言い換えると（文頭）	ok	「言い換えると、」は「和語に言い換えると」の条件の形で、言い直しの前置きではない	人が読むページでは、用語は、その分野の人がふだん呼んでいる形で書く。カタカナの外来語も日本語であり、和語に言い換えて独自の呼び名を作らない。言い換えると、読む人が元の用語を思い浮かべ直す手間が増え、検索もできなくなる。迷ったら、その語で検索
+R4	CAN	canonical/skills/runbook-authoring/glossary.md:37	つまり／言い換えると（文頭）	ok	#60 と同じ文（条件の形）	用語は、その分野の人がふだん呼んでいる形で書く。カタカナの外来語も日本語であり、和語に言い換えて独自の呼び名を作らない。言い換えると、読む人が元の用語を思い浮かべ直す手間が増え、検索もできなくなる。迷ったら、その語で検索してその分野の文書が
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:92	出入	ok	「出入り」は普通の語。候補の切り出しで「出入」になった。比べる相手は PR の前の master（BASE では R5 は0件）	  - lease ごとに job を1本、席に着く verb と退く verb が launchd に足し引きする（代替探索で出た案）。人の手は要らないが、launchd を書き換える回数が統括の出入りのたびになり、片付け漏れの job 
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:280	全員判定	ok	「全員判定」は「全員」と「判定」が続いただけで、語ではない（候補の切り出しの誤り）	### I1-6: マージの前の実物の確認（何も書かない）: 本物の lease の記録に、worktree の `oe-vitals` を `OE_VITALS_NOTIFY=0` で、`--all` と `--all --write-l
+R5	M729+	projects/orchestration-engine/tests/test_oe_vitals.sh:519	未通知	ok	「未通知の分」は owner が承認した置き換え先（積み残しを直した語）	# 未通知の分は LA2 の binding（2401）。LB1 の binding（2402）はreinstall-pending.json を書いたあとに死んだので個別に知らせる。
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:118	登録し直さ	ok	「登録し直す」は owner が承認した置き換え先（置き直しを直した語）	- `oe register root` は job を登録し直さず、job がロードされているかと鮮度を読んで出すだけにする（DJ-4）。job は1本で全員を見るので、統括が席に着くたびに置く必要は無い。初版は register roo
+R5	M729+	projects/orchestration-engine/lib/launchd-job.sh:259	未通知	ok	「未通知」は #64 と同じ	# --- 未通知の分の binding（reinstall-pending.json を書いた時点で binding のプロセスが無いもの） ---
+R5	M729+	projects/orchestration-engine/bin/README.md:915	一度登録し直す	ok	「もう一度登録し直す」から切り出した候補。登録し直す、は承認した語	- **戻し方（緊急の回避・人が手で打ってよい例外）**: 登録し直した job が動かないときに、前の job へ戻す。`.bak` は job の再登録が手元の plist を置き換えたときにだけある（初めて置いたときは無い）。戻したあ
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:268	要約値	fix	「要約値」は digest の直訳。分野の呼び方は「ハッシュ値」。迷い: 要約関数という訳語を使う文献もある	### I1-2: `lib/launchd-job.sh`（ひな形から plist を作る・本物の形と試験の形のガード・事前の確認・手元と要約値の記録とロードされている中身を比べる・`print` の終了コード113・ロック・`.bak`
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:158	受け手ま	ok	「受け手まで」から切り出した候補で、語ではない。「受け手」は普通の語。迷い: 分野の語は「受信側」の可能性	- 移行のときに、launchd の中から1回の知らせを出す（推奨）。job を登録し直すとき（DJ-3 の手順4・前の job を外したあと、`bootstrap` の前）に、識別子（登録し直した時刻と短い乱数）・書いた時刻・未通知の分の
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:119	要約値	fix	「要約値」は #68 と同じ。迷い: #68 と同じ	- **本物の launchd のガード**: `launchctl` は `HOME` に関係なく本物のユーザーの launchd を書き換える。job の再登録は、差し替え用の環境変数（`OE_LAUNCHCTL`）で偽物が渡されている
+R5	M729+	projects/orchestration-engine/bin/README.md:915	一度登録	ok	「もう一度登録」から切り出した候補で、語ではない	- **戻し方（緊急の回避・人が手で打ってよい例外）**: 登録し直した job が動かないときに、前の job へ戻す。`.bak` は job の再登録が手元の plist を置き換えたときにだけある（初めて置いたときは無い）。戻したあ
+R5	M729+	projects/orchestration-engine/lib/launchd-job.sh:371	未通知	ok	「未通知」は #64 と同じ	  # 新しい job の最初の走査が前回の識別子と前回の未通知の分で「job を登録し直した」と知らせうる（実装SO の1回目と2回目の指摘）。
+R5	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:181	日誌	fix	「再登録の日誌」は journal の直訳。分野の呼び方は「ジャーナル」	- job の再登録の日誌（前の状態と途中の状態を残し、次の実行で片付ける・Codex）。ロードされている中身との比較で、途中で止まった形を次の job の再登録で直せるので、日誌は足さない。
+R5	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:410	全試験	ok	「全試験」は全部の試験。engine の文書は test を「試験」と書いている。迷い: 分野の語は「テスト」で、試験は別の業界の文脈の語	## 全試験の回し直し（2026-12-09・Copilot の修正のあと）
+R5	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:270	未通知	ok	「未通知」は #64 と同じ	- I1-2（`500092c`）: `lib/launchd-job.sh`、ひな形、`--probe`、`tests/test_launchd_job.sh`（115件）。plan の step に名前が無いものを1つ足した。未通知の分
+R5	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:272	未通知	ok	「未通知」は #64 と同じ	  - 未通知の分の binding は、seen に今の death のキーの形（`death|<lease>|<generation>|<pid>|<開始時刻>`）で入れ、job の再登録の識別子も `reinstall|<識別子>` 
+R5	M573+	docs/harness/plans/2026-11-05-plan-571-established-loanwords.md:313	和語	ok	「和語」は言語学の語で、正しい用法	| H3 | 補正 | DJ-5 | 「残す（決まりの中の言い換えの例）」を「版」の2回と書いていたが、§8 の残す和語の例「確定版 / 前の版」と出力の型の「確定版」を含めて5回だった。数の記述の訂正 |
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:225	未通知	ok	「未通知」は #64 と同じ	| seen のキー（二重の知らせを抑える） | context と death のキーの形は変えない。`blind` と「job を登録し直した」の知らせ、最初の走査の未通知の分の記録だけ新しいキーを足す。いまの seen に残っているキ
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:117	取り終え	ok	「取り終える」は普通の語の活用の形	- 呼ぶ場所は `oe handoff take` が成功で終わるすべての終了の経路と、`oe vitals --install` にする。take の終了の経路には、席を取り終えた最後のほかに、席の宣言が既に自分を指していて早く終了する経
+R5	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:114	要約値	fix	「要約値」は #68 と同じ。迷い: #68 と同じ	  4. job を登録し直す: ロックを取り、取ったあとに手順3の確認（手元の plist・要約値の記録・`launchctl print`）をやり直す。ロックを待つあいだに別の job の再登録が済んでいれば、ここで何もしないと分かる。
+R5	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:332	未通知	ok	「未通知」は #64 と同じ	- レーンは Codex と Claude の2つで、4回とも両方が返った（Codex の `tool_status` は4回とも `not_observed`）。依頼文には、設計SO で確かめていない2点（前の job を外したあとに `
+R1cand	CAN	canonical/hooks/README.md:59	打つ	fix	「verb を打った」は実行する意味の口語（owner が指摘した語）	  - **Path0（統括の名前の要求・#576）**: payload の `session_id` に対応する要求 `~/.claude/state/session-title/<sid>.json` があれば、その名前を付ける。要求
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:196	打つ	fix	「コマンドを打たない」は実行する意味の口語	2. **止まったら、出力の3つの節（いまの状況・書いたもの／書かなかったもの・次にやること）をそのまま owner に伝える。** 前の claude が生きて残っているときは verb は閉じない。**閉じるのは owner で、統括は
+R1cand	CAN	canonical/hooks/README.md:339	打つ	fix	「oe-hookfire を打つまで」は実行する意味。同じ行の「値打ち」は別の語で、素朴な当て方では当たる	- **この台帳の値打ちは「読み手が実際に走ること」に条件付けられている。** 定期実行の配線は #301 で未着手で、人が `oe-hookfire` を打つまで動かない。溜まっているだけの台帳は Sensor が埋まったことを意味しない
+R1cand	CAN	canonical/cursor/skills/cursor-kickoff/SKILL.md:145	打つ	ok	「打ち切る」は定着した複合語で、別の語（素朴な当て方の誤り）	- 単独回答で打ち切らない
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:183	打つ	fix	「prepare を打ち直して」は実行し直す意味	6. **`start` のあとは新しい作業を始めない。** 申告のあとに open PR・未 push・worktree が動くと、**後継の `retire` がその食い違いで止まる**（下見でも `--execute` でも実状態を数
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:191	入口	fix	「入口 `oe`」はエントリーポイントのコマンド。分野の呼び方は「コマンド」「エントリーポイント」	**owner の側（統括が落ちているあいだは人にしかできない）**: 普通のシェルで `oe recover hint -w <workspace>` を打つと（入口 `oe` が PATH に無ければ「verb 解決規約」節のとおり e
+R1cand	CAN	canonical/skills/html-one-pager/SKILL.md:610	入口	fix	「入口の発火」はスキルの起動を指す比喩	- 入口の発火は、この description との一致に頼っている。発火を確かめたのは Claude Code だけで、ほかのツールでは名前を指して読み込ませる。
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:44	入口	fix	「入口が PATH に在るか」は #87 と同じ	1. **`command -v oe` で入口が PATH に在るかを見る。** 在れば `oe <verb>` で呼ぶ。
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:153	入口	fix	「入口 `oe` から」は #87 と同じ	4. 手動起動した統括ペインは `oe register root` で自己登記する（spawn を経ないため registry に出ず oe-tree / cockpit `--pick` に現れない → 登記で root として可視化・
+R1cand	CAN	canonical/skills/delegate-task/SKILL.md:103	入口	fix	「入口 `oe` が PATH に在るか」は #87 と同じ	汎用の `oe send` で行う（形は下記「戻し」・入口 `oe` が PATH に在るかは `command -v oe` で確かめる）。
+R1cand	CAN	canonical/skills/playwright-browser/SKILL.md:191	道具	fix	「MCP の道具」は tool の直訳。分野の呼び方は「ツール」	画面の写し（snapshot と screenshot）と、MCP の道具に渡した引数は、会話の記録に残る。ログインの画面を扱うときは、password などの資格情報の値がそこに混ざらないようにする。
+R1cand	CAN	canonical/skills/judgment-board-flow/SKILL.md:363	道具	fix	「Artifact の道具」は #92 と同じ	- **別の会話から出し直す**: 先に Artifact の道具の `read` で同じページを読む。
+R1cand	CAN	canonical/skills/judgment-board-flow/SKILL.md:359	道具	fix	「ページを置く場所の道具」は #92 と同じ	このスキルのほかの節は「公開する」「保存先を読む」とだけ書く。どちらも、ページを置く場所の道具に依る。Claude Code で claude.ai の artifact に置くときは、次のとおりにする。ほかの環境では、この節だけを置き換え
+R1cand	CAN	canonical/skills/html-one-pager/SKILL.md:363	道具	fix	「どの道具や人を通したか」は #92 と同じ	- `target`（対象）は何をレビューしてもらったか、`type`（種類）はどの段のレビューか（実装のレビュー・設計の確認・振り返りの確認など）、`via`（経由）はどの道具や人を通したか、`focus`（観点）は何を見てもらったか、`
+R1cand	CAN	canonical/skills/judgment-board-flow/SKILL.md:393	道具	fix	「道具は…番号も数える」はスクリプトを指す。分野の呼び方は「ツール」かスクリプトの名前	3. 新しいカードの番号（`Q<数字>`）と選ぶ表の候補の番号は、`merge.py next-number` で振る。共有のカウンタからロックの中で振るので、2人が同じ番号を振らない。案内した番号は振り直さない（1節）。カウンタをまだ作っ
+R1cand	CAN	canonical/skills/runbook-authoring/SKILL.md:268	資源	fix	「外の資源」は resource の直訳。分野の呼び方は「外部のリソース」	`examples/` は、架空のサービス `shop` のリポジトリの一番上とみなした見本である。外の資源には触れない。
+R1cand	CAN	canonical/skills/runbook-authoring/glossary.md:41	枝	quote	用語集の「書かない形」の列	| ブランチ | 枝・分岐 |
+R1cand	CAN	canonical/output-styles/readable-conversation.md:25	枝	quote	出力の型が避ける語として引いている	- 一般的な語で書く。作業対象の名前（道具・操作・成果物・概念）は、その分野の人がふだん呼んでいる形で書く。カタカナの外来語も日本語であり、ブランチ・バージョン・デプロイを、枝・版・打つのような独自の和語に言い換えない。別のものを指す和語（
+R1cand	CAN	canonical/rules/output-format-rule.md:21	枝	quote	決まりの文が避ける語として引いている	   - Names follow the field's usage. Write the name of a work object (a tool, an operation, an artifact, a concept) in t
+R1cand	CAN	canonical/skills/html-one-pager/glossary.md:180	枝	quote	用語集の「書かない形」の列	| ブランチ | 枝・分岐 |
+R1cand	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:182	枝	fix	「ペインを起こしたあとの枝は2つ」は分岐の意味の比喩。§8 では「分岐」と書く	5. **`oe handoff start` を走らせる**（文書を動かしたなら `--handoff` を付ける）。後継のペインが起き、引き継ぎ文書のパスが送られる。**後継は登記の子にしない**（報告の宛先がこれから閉じるペインに焼き
+R1cand	CAN	canonical/skills/judgment-board-flow/SKILL.md:44	版	ok	「深掘り中の版」は文書の版で、§8 が残す使い方（確定版・前の版）	    - 認識合わせの深掘り: owner の応答で深掘りの合図が出て、`issue-intake` のとおり深掘り中の版を issue に投稿してから、確定版を投稿するまで。
+R1cand	CAN	canonical/skills/unmet-gate-check/SKILL.md:43	版	ok	承認の記録の版（文書の版）で、§8 が残す使い方	| 承認済みの plan | **path で渡す。要約・言い換えを渡さない** | 承認の記録の有効な版（承認時の版か、依頼側が受け付けて張り直した版）として確定した書面である。要約は依頼側の出力なので、終端の書き換えが要約に乗って伝染す
+R1cand	CAN	canonical/skills/html-one-pager/SKILL.md:604	版	ok	公開したページの前の版。迷い: artifact の version（ソフトウェアの版に近い）と読めば「バージョン」	- `--body` の本文では、相対のパス（`/assets/chart.png`・`helper.js` など）でファイルを読み込まない。このスキルが作るのは CSS と JS とデータを中に持つ1枚の HTML で、公開するときもペー
+R1cand	CAN	canonical/skills/question-driven-design/SKILL.md:62	版	ok	「深掘り中の版」は文書の版（#103 と同じ）	`issue-intake` から受け渡されたときは、次のステップへ進む前に `issue-intake` の確定版の投稿へ戻る。深掘りの結果を反映した確定版を issue コメントに投稿しないと、深掘り中の版が最後のコメントのまま残り、委
+R1cand	CAN	canonical/skills/predecision-exploration/SKILL.md:57	版	ok	「hard 版」は「簡易版」と同じ接尾語の使い方。迷い: 英語と漢字の間に空白があるので、前後の漢字を除く当て方が効かない	- これは disposition（モデル依存の暫定停止）であって確定的な収束判定ではない。「収束をモデルに委ねない＝スクリプト層カウント」は hard 版（defer）の領分。新カテゴリが出続ける場合の上限・打切りは人間判断。
+# I1-4 の2回目（R1 の表と R2 の一覧を直したあと）に新しく選ばれた R1 の箇所。1回目の行のうち選ばれなくなったものは、1回目の値の根拠として残す
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:427	道具	fix	「道具からは分からず」は Artifact のツールを指す。分野の呼び方は「ツール」（owner が指摘した語）	- owner がアカウントや組織を切り替えたことは、道具からは分からず、ページを読もうとして・出し直そうとして拒まれて初めて分かる。作り直したあと、前のページに owner が答えていても、owner が会話で言わなければ統括は気づかない
+R1	CAN	canonical/skills/episode-retrospective/SKILL.md:60	塞ぐ	fix	「opt-out を塞ぐ」は「opt-out を選べなくする」の比喩	| standard | 上記以外（失格条件への該当は opt-out を塞ぐだけで heavy にはしない） | Step 2 + Step 3（自己申告で可） |
+R1	CAN	canonical/skills/runbook-authoring/SKILL.md:41	入口	fix	「AI の入口のスキル」はエントリーポイントのスキルの意味（owner が指摘した語）	業務のリポジトリに、手順書ごとの AI の入口のスキルを置くときは、次の形で書く。手順の中身は写さない。
+R1	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:134	打つ	fix	「sync は人が打つ」は実行する意味の口語（owner が指摘した語）	  - 常駐の変更を、配布元（sync）の1か所に寄せて直列にする（Codex のレーンの指摘）。`~/bin/oe` の張り替えと job の再登録が同じ場所で起きる利点があるが、sync は人が打つので、統括の出入りで自動に登録し直す形
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:158	打つ	fix	「oe register root を打ち直して」は実行し直す意味	   - **検算は `oe-tree`。** **前任の pane が木に現れないこと**と、**引き受けた子が自分の下に出ること**を見る。**root の本数では見ない** — 前任の登記が消えても、つけかえ残しがあるかぎり前任は `
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:363	道具	fix	「Artifact の道具」は tool の直訳。分野の呼び方は「ツール」	- **別の会話から出し直す**: 先に Artifact の道具の `read` で同じページを読む。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:204	畳む	ok	UI のカードを折りたたむ意味で、字どおりの使い方（同じスキルの 203 行目と同じ）。迷い: 分野の語は「折りたたむ」	- 回答待ち・随時更新のページでは、保存先の答えを最初に読み終えたときに1回だけ、答えのあるカードを畳む。読み終える前に選んだか補足を書いたカード、中の要素（補足欄・選択肢のボタン・リンク）にフォーカスがあるカード、選んだ行が選べる数を超え
+R1	CAN	canonical/skills/diff-audit/SKILL.md:181	入口	fix	「diff-audit は入口を担う」は最初の確認を担う意味の比喩。迷い: 窓口の意味の普通の日本語とも読める	- セキュリティ・IaC の深掘りは `/security-review` へ委譲する。diff-audit は入口を担う
+R1	CAN	canonical/skills/runbook-authoring/SKILL.md:194	道具	fix	「道具が一部の差分を省略して出す」は diff を出すツールを指す。分野の呼び方は「ツール」	- **判定を「出力に X が出る」だけで書かない。** 「出ないときの読み方」も書く。道具が一部の差分（ASCII 以外の文字を含むものなど）を省略して出すことがある。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:610	読み込ませる	ok	スキルをロードさせる意味で、ファイルの読み込みと同じ普通の語（1回目のラベルの runbook-authoring の 284 行目と同じ判定）。迷い: #726 では launchd の job で「ロードする」に直している	- 入口の発火は、この description との一致に頼っている。発火を確かめたのは Claude Code だけで、ほかのツールでは名前を指して読み込ませる。
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:323	道具	fix	「道具の検査」はスクリプトのテストを指す。分野の呼び方は「ツール」かスクリプトの名前	道具の検査は、どの作業ディレクトリからでも回せる。
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:220	穴	fix	「同じ穴が開く」は抜けが生じる意味の比喩	- **gate 3 の baseline 記録（委譲時のみ・委譲操作軸・「ゲート配置」節との 1:1 索引の対象外）**: 委譲アークで owner HG を通すとき、統括は **baseline を承認の記録と同じ場所に残す**。対象は
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:18	穴	fix	「到達性の穴を塞ぐ」は抜けを防ぐ意味の比喩	本スキルが持つのは **(a) 各層の大原則1行** と **(b) 遷移・ゲートごとの「必ず通すスキル」routing 表** の2つのみ。**到達性の穴を塞ぐための例外が3つある。統括の計画的な交代の工程（④）・応答しない統括の復帰の工
+R1	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:205	打つ	fix	「--write-latest を打った」は実行する意味の口語	| 手で `--write-latest` を打った走査も印を処理する。`OE_EVENT_DIR` を上書きすると印を job が見つけられない（Codex） | 印は launchd から動いた走査だけが処理する。本物の形では `OE_
+R1	CAN	canonical/skills/delegate-task/SKILL.md:320	穴	fix	「穴は残る」は見落としが残る意味の比喩	**2つが食い違ったときの扱いを非対称にする。** 「実入力がある」と結論してよいのは2つが一致したときだけで、**どちらか一方でも欠けたら不明として人へ上げる**。2本を通しても穴は残るので、**入力欄の中身を根拠に消したり報告したりしな
+R1	CAN	canonical/skills/diff-audit/SKILL.md:11	拾う	fix	「チェックリスト外を拾う」は検出する意味の口語（owner が #742 で直す語にした）。迷い: 分野の口語として定着している	4つの問いが天井（チェックリスト外を拾う）、各問いの下のヒントが床（最低限の保証）。
+R1	CAN	canonical/hooks/README.md:251	道具	fix	「道具の実行」は tool の実行。分野の呼び方は「ツール」	- **engine の子のための2本**: `oe-prompt-receipt.sh`（取り込み印・Claude と同じスクリプト）と `oe-heartbeat-hook.sh`（hook で書く拍動）。後者は `PostModelR
+R1	CAN	canonical/skills/html-one-pager/glossary.md:187	打つ	quote	用語集の「書かない形」の列	| デプロイ | 打つ・展開 |
+R1	CAN	canonical/orchestration-spec/document-format.md:619	入口	ok	「入口層」は document-format.md の「遷移規則」節が見出しの語として定めた語（plan の entry 1 の選び方の4と同じ形）。直すかは #742	5. **親→子委譲**: 統括が入口層を決め、子には `brief`（§3.2）で渡す。子の作業も同じ判定順に従う（実装系なら子が plan を書く）。
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:350	畳む	ok	「畳まれる表示」は画面の折りたたみの動き。比喩ではない。迷い: 分野の語は「折りたたむ」	- **長くなったとき**: 切り替える点（何件で分けるか）は、まだ決めていない。それまでは1枚のまま、作業ごとの節で止まっている作業を先に置き、答えた問いは回
+R1	M573+	canonical/orchestration-spec/document-format.md:697	拾う	fix	「掃除の前に拾う」は作業層に残ったものを集める意味の比喩。doc-flow-guardrail の 214 行目のラベルと同じ。分野の語は「回収する」	  - (2) **作業層に残った昇格**: どの PR にも昇格先として入らないまま作業層（`.oe/`・`tmp/`）に残ったもの。ブランチを持たない作業で
+R1	CAN	canonical/skills/orchestration-toolkit/SKILL.md:44	入口	fix	「入口 `oe`」はコマンドの意味。owner の指摘で「コマンド」に直した語	- **verb は入口 `oe` から `oe <verb>` で呼ぶ**（#605）。`~/bin` に配るのは入口 `oe` と、互換で残す `oe-tr
+R1	CAN	canonical/skills/playwright-browser/SKILL.md:193	道具	fix	「これらの道具を呼ばない」は MCP のツールのこと。分野の語は「ツール」	- snapshot は `browser_snapshot` だけで撮られるのではない。`browser_navigate`・`browser_click`・
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:431	打つ	fix	「置き換えて打つ」はコマンドを入力・実行する意味。owner の指摘で「実行する」に直した語	`<このスキルのフォルダ>` と `<…>` を置き換えて打つ。どれも、誤りがあれば HTML を書かずに終了コード 1 で止まり、ファイルが読めないなど中身よ
+R1	CAN	canonical/skills/runbook-authoring/examples/docs/runbooks/shop-config-apply.md:106	道具	fix	「依存の道具が無い」はコマンドのツールのこと。分野の語は「ツール」	| C1 | 依存の道具が無い | 道具を入れてから、手順の1をやり直す |
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:283	道具	fix	「道具が振る識別子」はスクリプト（ledger.py）のこと。分野の語は「ツール」	- **形**: 1行1出来事の JSON（JSON Lines）。どの行も `id`（道具が振る26文字の識別子）・`at`（時刻）・`type` を持つ。作
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:604	道具	fix	「Artifact の道具」は MCP のツールのこと。分野の語は「ツール」	- `--body` の本文では、相対のパス（`/assets/chart.png`・`helper.js` など）でファイルを読み込まない。このスキルが作るの
+R1	M729+	projects/orchestration-engine/docs/knowledge/items/01KZVHE0KJ12W3NG6A4R0WSWS4.md:23	打つ	fix	「手で打った走査」は手で実行した意味。分野の語は「実行する」	    note: "見張りの job が止まったことは job 自身に言わせず、launchd から動いた走査だけが書く latest.json の古さを o
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:205	畳む	ok	「カードを畳んで描き」は画面の折りたたみの動き。迷い: 分野の語は「折りたたむ」	- 回答済みのページでは、`answers` に答えのあるカードを畳んで描き、未回答のカードは開いて描く。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:363	道具	fix	「どの道具や人を通したか」はレビューのツールのこと。分野の語は「ツール」	- `target`（対象）は何をレビューしてもらったか、`type`（種類）はどの段のレビューか（実装のレビュー・設計の確認・振り返りの確認など）、`via`
+R1	CAN	canonical/output-styles/readable-conversation.md:25	版	quote	出力のスタイルが避ける語として「枝・版・打つ」を挙げている行	- 一般的な語で書く。作業対象の名前（道具・操作・成果物・概念）は、その分野の人がふだん呼んでいる形で書く。カタカナの外来語も日本語であり、ブランチ・バージョン
+R1	CAN	canonical/skills/so-compare/SKILL.md:178	道具	fix	「すべての道具が正常だった」は Codex のツールのこと。分野の語は「ツール」	- `not_observed`: 読めた記録に、対象の障害が見つからなかった。すべての道具が正常だったことや、必要なファイルを実際に読んだことの証明ではない。
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:42	入口	fix	「入口 `oe`」はコマンドの意味。owner の指摘で「コマンド」に直した語	**verb は入口 `oe` から `oe <verb> [引数...]` で呼ぶ**（例: `oe send --to-parent '…'`・`oe re
+R1	CAN	canonical/skills/html-one-pager/glossary.md:180	枝	quote	用語集の「書かない形」の列	| ブランチ | 枝・分岐 |
+R1	CAN	canonical/skills/orchestration-toolkit/SKILL.md:27	入口	ok	「型・入口・ライフサイクル」の「入口」は document-format.md が定めた「入口層」を指す。直すかは #742。迷い	- 蒸留パイプライン doc の型・入口・ライフサイクルは **`doc-flow-guardrail`**（フロー地図）と `document-format.
+R1	CAN	canonical/cursor/skills/cursor-kickoff/SKILL.md:31	拾う	fix	「拾いきれない」は取り込めない意味の比喩。分野の語は「取り込む・把握する」	本スキルは**新規実装ではなく wrapper / orchestrator**。Composer 2.5 が拾いきれない暗黙のお膳立てを補い、既存の汎用スキル
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:220	版	fix	「ゲート表の版」は文書の改訂の意味。Q211 の答えで指摘の対象にした使い方（「バージョン」）	- **gate 3 の baseline 記録（委譲時のみ・委譲操作軸・「ゲート配置」節との 1:1 索引の対象外）**: 委譲アークで owner HG を
+R1	CAN	canonical/orchestration-spec/document-format.md:742	版	fix	「1行版」は1行の形の意味。「1行の形」と書ける	ガードレール固定節が参照できる1行版:
+R3	CAN	canonical/skills/c4-architecture/SKILL.md:38	→	fix	「正本 → 派生の処理」は記号が述語の代わり	- JSON 正本 → 派生レンダリングの機械処理 — 将来課題
+R3	CAN	canonical/skills/code-path-exhaustion/SKILL.md:33	→	ok	「入力→出力のコードパス」は範囲を表す慣用の書き方で、文のつなぎではない。迷い	1. 入力→出力のコードパスを辿り、**未読区間を可視化**する（どこを読んだ / 読んでいないか）。
+R3	CAN	canonical/commands/review/pr-review-checklist.md:103	→	fix	「不一致 → 同期」は記号が接続の代わり	- **ツール定義の不整合**: プロンプトが言及するツール/capabilities と実際の `tools` 配列が不一致 → 同期
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:18	→	fix	「列挙 → 採否 → 注入の手順」は順序を記号でつないでいる	- **negative knowledge store（standalone・`oe-` 無し・sync-bin 配布）**: `knowledge-list
+R3	CAN	canonical/commands/review/pr-review-checklist.md:131	→	fix	「参照 → 統一」は記号が接続の代わり	- **関連機能間のウィンドウ不整合**: 一方は時間バケット、他方は日バケットで同じデータを参照 → ウィンドウサイズを統一
+R3	CAN	canonical/skills/code-path-exhaustion/SKILL.md:38	〔〕	fix	「あるいは 〔exit0 だが空〕で」は文の途中に括弧を差し込んで主節を埋めている	   - **弱 SO の終了条件**（`canonical/orchestration-spec/document-format.md` の「SO モード」節
+R3	CAN	canonical/commands/investigation/issue-debug.md:129	→	fix	「A → B の順で」は「から」の代わりに記号を置いている	- read-only（情報取得・分析）→ 変更系（修正・PR 作成）の順で進める
+R3	CAN	canonical/commands/investigation/research-intake.md:58	→	fix	場合と行動を矢印でつないでいる	- OSS リポジトリ → `oss-research-session` スキルへハンドオフ（本コマンド終了）
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:15	→	fix	「対話選択→委譲する」は記号が接続の代わり	- **選択 / 観測**: `oe-select`（`oe-list`+fzf で対話選択→`oe-send` 委譲する UX。preview で `tmux
+R3	CAN	canonical/commands/review/copilot-review-response.md:247	→	fix	「A → B の順で」は「から」の代わりに記号を置いている	- read-only（view/list）→ 変更系（edit/commit/push）の順で進める
+R3	CAN	canonical/skills/delegate-task/SKILL.md:224	→	fix	条件と結果を矢印でつないでいる	- `link` の guard: target 非生存 / `%self` / 生存する別親の子 → 拒否（他人の子の横取り防止・`--force` で re
+R3	CAN	canonical/hooks/README.md:9	→	fix	「A → B にフォールバック」は記号が接続の代わり	- 通知フック（`notify.sh`）の配信は **WezTerm の OSC 777 通知**を主とする（tmux 内は DCS passthrough で
+R3	CAN	canonical/orchestration-spec/document-format.md:725	＝	fix	「判断＝再蒸留せず」は記号が述語の代わり	**作業層 plan の扱い**: 実装計画そのものは merged code + PR 各 doc が正本ゆえ再蒸留しない。plan に残る**設計級部分のみ
+R3	CAN	canonical/commands/review/pr-review-checklist.md:115	→	fix	「未処理 → 実装」は記号が接続の代わり	- **80-90% 実装**: ハッピーパスは動作するが、明らかなエッジケース（null、空配列、境界値）が未処理 → 残りを実装
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:13	→	fix	「詳細手順 → スキル」は記号が述語の代わり	- **親子委譲**: `oe-delegate`（子セッション起動 + 最初のキック）/ `oe-kick`（`#N` or kickoff パスを 1 引数
+R3	CAN	canonical/commands/review/pr-review-checklist.md:108	→	fix	「ない → 追加」は記号が接続の代わり	- **ネガティブパス不足**: 正常系のテストのみで異常系（バリデーションエラー、権限不足、タイムアウト）がない → 異常系テストを追加

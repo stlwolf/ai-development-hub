@@ -24,6 +24,10 @@ observations:
     ref: "#694"
     state: followed
     note: "テストに文を足したあと、触った2本に LC_ALL=C grep -nE を当て、当たりが無い（終了コード 1）ことを確かめた"
+  - date: 2026-12-10
+    ref: "#741"
+    state: followed
+    note: "テストの「（$mode）」が set -u で止まったのを item の形と見て ${mode} で囲み、包みのスクリプトとテストに LC_ALL=C grep -nE を当てて当たりが無い（終了コード 1）ことを確かめた（episode の S7・S18）"
 ---
 
 **bash で、変数の直後に ASCII 以外の文字が来る位置は、必ず `${var}` で囲む。書いたら `LC_ALL=C grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^[:space:] -~]' <ファイル>` で囲み忘れの候補を探し、当たった行を確かめる（当たりが無ければ終了コード 1）。**
