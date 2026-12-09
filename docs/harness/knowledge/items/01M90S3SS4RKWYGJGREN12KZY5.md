@@ -10,7 +10,11 @@ exclusions:
 source:
   ref: "docs/harness/episodes/2026-12-04-episode-708-one-pager-font-size.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-09
+    ref: "#715"
+    state: followed
+    note: "CSS の値を書き換えるたびに、CDP の CSS.getPlatformFontsForNode でブラウザが使ったフォントと字数を測った。issue の並べ方では記号まで BIZ UDPGothic の全角の幅に移ることを測定で見つけて並びを Menlo の後ろに変え、札の 500 が BIZ UDPGothic では 400 で描かれることも、書いた値でなく測った値で PR に書いた"
 ---
 
 **人が試しのページで見た見た目を既定に移すときは、試しに書いた CSS の値でなく、試しのページで実際に描かれた値を基準にする。試しのページと移したあとのページを同じデータで描き、要素ごとの計算された値を比べて、違う所を1つずつ決める。**
