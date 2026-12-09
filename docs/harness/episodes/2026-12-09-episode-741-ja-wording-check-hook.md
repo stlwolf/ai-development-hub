@@ -234,3 +234,11 @@ plan の commit `063e9fc` が承認された。owner は統括の判断ボード
 - 検査を包みのスクリプトのコメントに当てると、R1 の「守り」が「記録の守り方」に当たった。名簿に足さず、当て方の後ろ読みで「守り方」を外した（knowledge item `01KZXFJCT0QWR8WVMM8BZN7T1S`）。
 
 昇格の印: subprocess の timeout は子のプロセスを止めない。期限を守るには、新しいプロセスグループで起動してグループごと止める
+
+## S8: I1-3 配る
+
+- `claude.hooks.json` の `PostToolUse` に matcher `Write|Edit` の組を、`codex.hooks.json` に `PostToolUse` の matcher `apply_patch` の組を足した（どちらも `timeout` 10）。今ある `hypothesis-gate.sh` の組とは別の組にした。
+- README に、フック一覧とカバレッジ表の行と「ja-wording-check.sh」節（見るもの・規則・名簿・時間の上限・発火の記録の読み方・Codex の信頼の登録・Cursor）を足した。hub のルートに `.ja-wording-allow.tsv`（テストの材料のフォルダを `path:` で外す1行だけ）を置いた。
+- 受入 A3 の一部と A8: 一時の `HOME` に `sync-claude.sh` と `sync-codex.sh` を走らせ、`hooks/ja-wording-check.sh` が worktree の正本に張られたこと、`settings.json` と `hooks.json` に `timeout` 10 の配線が入ったこと、`check-claude-settings.sh` が通ること（終了コード 0）を見た。張られた包みのスクリプトを、Claude Code と Codex の形の入力で一時の `HOME` から呼ぶと、本体が呼ばれて「出口」の指摘が返り、`tally/claude/` と `tally/codex/` の `.run` と `.hit` が1ずつ増えた。今ある `test_hook_judgment.sh` と `test_hook_firing.sh`（80 件）は通った。本物の `~/.claude`・`~/.codex` は変えていない。
+- 足した行に検査を当てる補助のスクリプトを作業層に置いた（`tmp/741-ja-wording/check_added.py`）。初めは比べる基準を手元の master にしていたので、このブランチの分岐のあとに master へ入った他の作業の行まで検査した。基準を分岐点（`git merge-base`）に直した。
+- R5 の漢字の続きの候補が「言葉選（び）」「一度退（けて）」のように動詞の語幹まで含み、初めて出る語として返っていた。漢字の続きの後ろに送りがなが続くとき、最後の漢字を外す形にした（「記録し」のように「する」が付く形は外さない）。「一度記録」のような、2つの語が並んだだけの漢字の続きは残る。形態素解析を使わないかぎり、R5 にはこの種類の誤りが残る（I1-4 で測る）。

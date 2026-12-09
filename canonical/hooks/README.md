@@ -18,6 +18,7 @@
 | コミットゲート | `scripts/commit-gate.sh` | タスク完了時に未コミット変更があれば通知（advisory、ブロックしない） |
 | 仮説ゲート | `scripts/hypothesis-gate.sh` | バグ調査で `tmp/hypothesis-*.md` が N=3 に初めて達したら、外部要因の結論前にコードパス未読確認を 1 回 advisory 通知（Claude のみ・ブロックしない・#78 code-path-exhaustion） |
 | CC 形式チェック | `scripts/cc-lint.sh` | `git commit -m` のメッセージが Conventional Commits 形式に準拠しているかチェック |
+| 日本語の言い回しの検査 | `scripts/ja-wording-check.sh` ＋ 本体の `scripts/ja-wording-check.py` | AI がファイルに足した行の日本語を、決まった形（直したことのある語・「の」で受ける形・記号のつなぎ・AI に多い言い回し・リポジトリで初めて出る語）で検査し、指摘をその AI に返す（Claude Code と Codex・advisory、ブロックしない・#741） |
 | 発火記録 | 止める側3本に内蔵（`hfr`）＋ `projects/orchestration-engine/bin/oe-hookfire` | 発火したことを1イベント1バイトで記録し、直近 N 日で発火したかに答える（#309）。読み出しは read-only の3値検査 |
 | 通知 | `scripts/notify.sh` | エージェントの完了・入力待ちを macOS 通知（advisory）。並走時のポーリング解消が目的 |
 | セッション命名 | `scripts/session-name.sh` ＋ リポジトリルートの `scripts/wt/wt-pane-issue.sh` | セッション名を自動設定し並列セッションを識別（Claude のみ・advisory）。`wt switch` の worktree は `#<issue> <slug>`、非 wt は現在 git ブランチ名（issue規約→`#<issue> <slug>` / デフォルト→リポ名）でブランチ変化に追従 |
@@ -31,6 +32,7 @@
 | コミットゲート | — | `TaskCompleted` | — |
 | 仮説ゲート | — | `PostToolUse(Write\|Edit\|MultiEdit)` → hypothesis-gate.sh | — |
 | CC 形式チェック | `beforeShellExecution` | `PreToolUse(Bash)` | `PreToolUse(Bash)` |
+| 日本語の言い回しの検査 | —（登録しない） | `PostToolUse(Write\|Edit)` → ja-wording-check.sh | `PostToolUse(apply_patch)` → ja-wording-check.sh（#741・信頼の登録が要る） |
 | 通知: 完了 | — | `Stop` hook → notify.sh | `notify`(config.toml) → notify.sh |
 | セッション命名 | — | `UserPromptSubmit` → session-name.sh | — |
 | 取り込み印（#299） | — | `UserPromptSubmit` → oe-prompt-receipt.sh | `UserPromptSubmit` → oe-prompt-receipt.sh（#562・信頼の登録が要る） |
@@ -181,6 +183,60 @@ Claude Code のみ。Cursor / Codex は `TaskCompleted` 相当のイベントを
 ### deny 時の出力
 
 フォーマット例と型リストを含むメッセージを出力する。
+
+## ja-wording-check.sh（日本語の言い回しの検査・#741）
+
+AI がファイルを書いた直後に、その書き込みで足した行の日本語を検査し、指摘を `hookSpecificOutput.additionalContext` でその AI に返す。**作業は止めない**（どの場合も exit 0 で終わり、`decision` も `continue` も出さない）。指摘は候補であり、決まりの正本は今までどおり `canonical/rules/output-format-rule.md` の日本語の言葉選びの項目と operator 向けの文の項目である。
+
+### 見るもの
+
+- 対象のファイル: git の作業ツリーの中のファイル（gitignored も含む）。1MB を超えるファイルと、`.git/`・`node_modules/`・`vendor/` の下は見ない。
+- 見る部分: Markdown（`.md`・`.markdown`・`.mdc`・`.txt`）は地の文で、コードブロック・インラインコード・引用の行・URL・HTML のコメントを外す。コード（`#` か `//` のコメントの言語）は行のコメントだけ、JSON は文字列の値だけを見る。「」『』の中の語は、言及として外す。
+- 足した行: Claude Code は `tool_response.structuredPatch`（`Edit` と上書きの `Write`）か、新しく作った `Write` の全行。Codex は `apply_patch` の patch の `+` の行。前からある未コミットの変更は見ない。位置が書いたあとのファイルで一通りに決まらない hunk は返さない。
+
+| 規則 | 見る形 |
+|---|---|
+| R1 直したことのある語 | 人が直したことのある独自の和語と比喩の語（本体の `R1_WORDS`。行を足すのは、owner が指摘した語か人が直した語に限る） |
+| R2 「の」で受ける形 | 他動詞の連用形を1語だけ名詞にして「の」で受ける形（「〜の確かめ」など。本体の `R2_NOUNS`） |
+| R3 記号のつなぎ | Markdown の地の文で、日本語の間に置いた「→」「＝」と、「★」「〔〕」 |
+| R4 AI に多い言い回し | 予告・文頭の言い直し・あいまいな評価の語句 |
+| R5 初めて出る語 | 比べる default ブランチ（`origin/HEAD`、無ければ `origin/main`・`origin/master`・`main`・`master`）に一度も出ない語。日本語が少ないリポジトリでは当てない。指摘の最後にまとめる |
+
+### 許可の名簿
+
+リポジトリのルートの `.ja-wording-allow.tsv`。1行に「規則<TAB>語<TAB>理由」を書く。`path:<glob><TAB><TAB>理由` の行で、そのパスのファイルを検査から外す。理由の欄が空の行は読まない。**語を足す前に、本体の規則の当て方を狭めて直せるかを先に見る**（誤って当たった語を名簿に足すだけで済ませない）。
+
+### 時間の上限
+
+本体は起動から2秒を全体の期限にし、`git` の呼び出しには残りの時間を上限として渡す。期限に達したらそこまでの指摘だけを返し、飛ばした規則を指摘の文の最後に書く。hooks.json の `timeout` は 10 秒（本体が止まったときの外側の上限）。
+
+### 発火の記録と読み方
+
+止める側の3本と同じ置き場（下の「発火記録」節）に、起動したときに `.run` を、終わるときに結果を1つだけ書く。
+
+| 記録 | 意味 |
+|---|---|
+| `tally/<tool>/ja-wording-check.run` | 包みのスクリプトが起動した |
+| `….skip` | 対象外だった（git の外・種類・日本語なし・差分が無い・位置が一通りに決まらない） |
+| `….clean` | 検査を終えて指摘が0件だった |
+| `….hit` | 検査を終えて指摘を返した |
+| `….error` | 検査を終えられなかった（入力が壊れている・例外・期限切れ・`python3` か本体が無い） |
+
+```bash
+for s in run skip clean hit error; do
+  printf '%s ' "$s"; wc -c < "$HOME/.claude/state/hook-firing/tally/claude/ja-wording-check.$s"
+done
+```
+
+`.run` が増えていなければ、hook が動いていないか、記録を書けなかった（どちらかは `diag.jsonl` で分かる）。`.run` は増えるのに `.skip` ばかりなら、対象の決め方が外れている。`oe-hookfire` は止める側の3本だけを読むので、この記録は載らない。
+
+### Codex の信頼の登録
+
+`codex.hooks.json` に `PostToolUse` の組を足したので、sync のあとに一度だけ信頼の登録が要る（上の「Codex の hook の信頼と、engine の子のための hook」節の手順）。登録しないと Codex では黙って動かず、`tally/codex/ja-wording-check.run` が増えない。
+
+### Cursor
+
+Cursor には登録しない。`sync-cursor.sh` は `.sh` を張るので `~/.cursor/hooks/` に symlink は置かれるが、`cursor.hooks.json` に無いので動かない。Cursor の hooks の文書に、ファイルを書いたあとに AI へ返す欄と、そのときの入力の形がそろって書かれていないためである（#741 の plan）。
 
 ## notify.sh
 

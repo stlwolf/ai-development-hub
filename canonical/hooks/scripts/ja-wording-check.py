@@ -319,7 +319,14 @@ def word_candidates(text):
             w = w[:-1]
         cands.append(w)
     cands += _CAND_B.findall(text)
-    cands += _CAND_C.findall(text)
+    for m in _CAND_C.finditer(text):
+        w = m.group(0)
+        nxt = text[m.end():m.end() + 1]
+        # 漢字の続きの後ろに送りがなが続くとき（「言葉選び」の「び」）、最後の漢字は動詞の語幹なので外す。
+        # 「記録し」「設定す」のような、漢語に「する」が付く形は外さない。
+        if nxt and "ぁ" <= nxt <= "ん" and nxt not in "しすさせ" + _TAIL_PARTICLES and len(w) >= 3:
+            w = w[:-1]
+        cands.append(w)
     seen = []
     for w in cands:
         if w not in seen:
