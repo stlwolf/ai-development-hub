@@ -102,10 +102,10 @@ plan-726 の直した語の一覧と #742 の語から、語の表を正規表�
 
 ### 見つけたこと: 3つのツールの hook の返し方（公式の文書で読んだ）
 
-- Claude Code（https://code.claude.com/docs/en/hooks.md ・curl で取って該当の行を読んだ）: `PostToolUse` の `hookSpecificOutput.additionalContext` は「String added to Claude's context alongside the tool result」。`decision: "block"` は道具の結果の横に `reason` を足す。exit 2 は stderr を Claude に見せる。`additionalContext` などは 10,000 文字で切られる。`Write` と `Edit` の `tool_input.file_path` は絶対パスである。hooks の文書には `Edit` と `Write` の `tool_response` に差分の欄があるとは書かれていない。
+- Claude Code（https://code.claude.com/docs/en/hooks.md ・curl で取って該当の行を読んだ）: `PostToolUse` の `hookSpecificOutput.additionalContext` は「String added to Claude's context alongside the tool result」。`decision: "block"` はツールの結果の横に `reason` を足す。exit 2 は stderr を Claude に見せる。`additionalContext` などは 10,000 文字で切られる。`Write` と `Edit` の `tool_input.file_path` は絶対パスである。hooks の文書には `Edit` と `Write` の `tool_response` に差分の欄があるとは書かれていない。
 - 手元の会話記録（jsonl）の `toolUseResult` には、`Write` の上書きと `Edit` の両方に `structuredPatch` と `originalFile` があった。hook の `tool_response` が同じ形かは文書に無いので、実装で hook に渡る入力を記録して確かめる。
 - Codex（https://developers.openai.com/codex/hooks は https://learn.chatgpt.com/docs/hooks へ 308 で移っていた。curl で取って `PostToolUse` の節を読んだ）: `PostToolUse` は `apply_patch` でも動き、matcher は `apply_patch`・`Edit`・`Write` のどれでも当たる。`tool_input.command` に patch の本文が入る。`hookSpecificOutput.additionalContext` は「added as extra developer context」。標準出力の素の文字は無視される。モデルに見える hook の出力は既定で約 2,500 トークンで切られる。
-- Cursor（https://cursor.com/docs/agent/hooks は https://docs.grok.com/build/agents-window/hooks へ 308 で移っていた。curl で確かめた）: 移った先の文書は「Grok Build」の名前になっている。`afterFileEdit` の入力は `file_path` と `edits`（`old_string`・`new_string`）で、出力の欄は書かれていない。`postToolUse` には `additional_context`（「Extra context injected into the conversation after the tool result」）があるが、ファイルを書く道具のときの入力の形は書かれていない（例は `Shell` だけ）。
+- Cursor（https://cursor.com/docs/agent/hooks は https://docs.grok.com/build/agents-window/hooks へ 308 で移っていた。curl で確かめた）: 移った先の文書は「Grok Build」の名前になっている。`afterFileEdit` の入力は `file_path` と `edits`（`old_string`・`new_string`）で、出力の欄は書かれていない。`postToolUse` には `additional_context`（「Extra context injected into the conversation after the tool result」）があるが、ファイルを書くツールのときの入力の形は書かれていない（例は `Shell` だけ）。
 - 既存の `hypothesis-gate.sh` は `user_message` の欄で返しているが、Claude Code の hooks の文書にこの欄は無い。この作業の範囲の外なので直さず、plan の「範囲の外で見つけたこと」に書く。
 
 ### 見つけたこと: 配布のスクリプトは `*.sh` だけを張る
@@ -148,13 +148,13 @@ Codex のレーンが「削った行は 758 行で、episode の 597 行を再�
 
 - 返す規則を決める基準を変えた。初めの案は「直す前の行に当たる割合が、直した後の行の2倍以上」だったが、0 件対 0 件や 1 件対 0 件でも通る（Codex）。直した後の行に別の問題が残っていると、役に立つ規則も落ちうる。見つけるべき箇所と正しい用法の2つの割合を、ラベルを付けた材料で見る形にした。基準しだいで確定版の4つの形が外れうるので（Cursor は AI に多い言い回しが外れうると挙げた）、外してよいかを owner に問うことにした。
 - 足した行の位置を、一通りに決まるときだけ返す形にした。初めの案の「書いたあとのファイルで最初に一致した行」は、同じ文が引用の行と地の文の両方にあると、誤った行と誤った除外の判定を返す（Codex）。
-- R5 の数え方を直した。Codex が実際に `git grep -o -h -F` を打ち、「確定版」と「定版」を一緒に渡すと「確定版」だけが出ることを示した。1回の出力に現れない語を「初めての語」と決めると、前からある語を誤って指摘する。出力に現れなかった語だけを1語ずつ確かめ直す形にした。
+- R5 の数え方を直した。Codex が実際に `git grep -o -h -F` を実行し、「確定版」と「定版」を一緒に渡すと「確定版」だけが出ることを示した。1回の出力に現れない語を「初めての語」と決めると、前からある語を誤って指摘する。出力に現れなかった語だけを1語ずつ確かめ直す形にした。
 - 2 秒の期限を、R5 だけでなく本体の全体に掛ける形にした（Codex）。
 - A1 の例を、規則を決める前に plan-726 の H5 節の語で固定した。返すと決めた規則から例を選ぶと、元の例を落としても A1 が通るため（Codex）。
 
 ### 採らなかった指摘
 
-Cursor が挙げた `MultiEdit` は採らなかった。取ってある Claude Code の hooks の文書（`PreToolUse` の節）の組み込みの道具の一覧に `MultiEdit` は無く、文書の例の matcher も `Write|Edit` である。今ある `hypothesis-gate.sh` の matcher にある `MultiEdit` は、前の版の名残と見ている（推測）。
+Cursor が挙げた `MultiEdit` は採らなかった。取ってある Claude Code の hooks の文書（`PreToolUse` の節）の組み込みのツールの一覧に `MultiEdit` は無く、文書の例の matcher も `Write|Edit` である。今ある `hypothesis-gate.sh` の matcher にある `MultiEdit` は、前の版の名残と見ている（推測）。
 
 ### 文書で見つけた手がかり
 
@@ -202,7 +202,7 @@ plan の commit `063e9fc` が承認された。owner は統括の判断ボード
 - R1 の表は、plan-726 の H5 節の語と #742 の本文の語（「席」「拾う」「畳む」「塞ぐ」「張り替え」）で作った。#571 の語と集めた語は、plan のとおり I1-4 で測ってから足す。
 - R2 の初めの正規表現は、名詞の後ろにひらがなが続くと当てない形にしていたので、「先の確かめを」の「を」で外れ、A1 の例に当たらなかった。後ろの1文字が助詞か句読点か行の終わりのときに当てる形に直した。「の当てはめ」の「当て」のように後ろに語が続きやすいものと、「つなぎ」のように名詞として定着したものは一覧から外した（plan 自身が「記号のつなぎ」と書いている）。
 - R5 の語の候補の作り方を、plan の DJ-6 の (a)（漢字＋かな1〜2文字＋漢字＋かな0〜2文字）から狭めた。この形のままスクリプト自身のコメントに当てると、「指摘した語か」「表示する語」「出た語」のような、活用と助詞でつながった句を語の候補にして、7件を「初めて出る語」として返した。漢字の間のかなを、動詞の連用形の送りがな1文字（い段・え段）に限ると0件になり、「置き直し」「受け持つ」「張り替え」の形は残る。DJ-6 の候補の作り方の細部を直したもので、規則の範囲は変えていない。
-- `git grep -o` が重なる語の長いほうだけを出す件は、出た語の一部になっている語を「前からある語」と見なす形で、追加の `git grep` を打たずに済ませた（長い語が出たなら短い語も文字列として出ている）。一部だけが重なる場合は、plan のとおり1語ずつ確かめ直す。
+- `git grep -o` が重なる語の長いほうだけを出す件は、出た語の一部になっている語を「前からある語」と見なす形で、追加の `git grep` を実行せずに済ませた（長い語が出たなら短い語も文字列として出ている）。一部だけが重なる場合は、plan のとおり1語ずつ確かめ直す。
 - 時間: hub の worktree の中で、R5 を含めて1ファイル 0.22〜0.26 秒だった（12 行の Markdown・3回）。
 
 昇格の印: 漢字とかなの交互の形で語の候補を作ると、活用と助詞でつながった句も語の候補にする。間のかなを連用形の送りがな1文字に限ると減る
@@ -211,7 +211,7 @@ plan の commit `063e9fc` が承認された。owner は統括の判断ボード
 
 ### 確かめたこと: Claude Code の hook の入力に structuredPatch が入る（承認の条件の1つ目）
 
-一時の git のリポジトリ（scratchpad・hub の外）で、入力をファイルに書き出すだけの hook を `PostToolUse` の matcher `Write|Edit` に配線した一時の設定のファイルを作り、`claude -p --settings` で `Edit`・新しく作る `Write`・上書きの `Write` を1回ずつ打たせた（Claude Code 2.1.340・モデルは haiku）。記録した入力は次のとおりである。
+一時の git のリポジトリ（scratchpad・hub の外）で、入力をファイルに書き出すだけの hook を `PostToolUse` の matcher `Write|Edit` に配線した一時の設定のファイルを作り、`claude -p --settings` で `Edit`・新しく作る `Write`・上書きの `Write` を1回ずつ実行させた（Claude Code 2.1.340・モデルは haiku）。記録した入力は次のとおりである。
 
 | ツール | `tool_response` の `type` | `structuredPatch` |
 |---|---|---|
@@ -300,3 +300,9 @@ I1-4 の途中で止めた。実装の子の文脈の使用量が 73% になり�
 - R4 と R5 は、規則を本体に残し、hook の経路だけで当てない形にした（plan の entry 2）。hook の経路が `git` を呼ばなくなったので、受入 A4 の遅い `git` の試験は、期限の処理を通らなくなる。環境変数 `JA_WORDING_ALL_RULES=1` を hook の経路でも効かせ、その試験だけで付けて、期限の処理を試し続ける形にした。
 - R1 の表を変えると、測るスクリプトが選ぶ R1 の箇所も変わる（乱数の種は同じでも、選ぶ元が変わる）。新しく選ばれた 19 件にラベルを付けた（15 件が直すべき、3件が直さなくてよい、1件が用語集の挙げる語）。「入口層」は document-format.md が定めた語なので「直さなくてよい」にし、当て方は狭めず、#742 の follow-up にした。
 - 測り直した値は plan の「測った結果」節にある。R1〜R3 は基準の両方を満たし、R4 と R5 は満たさない。hook の時間は中央値 0.070 秒になった。
+
+## S12: I1-6 この作業で書いた文に検査を当てる
+
+- 作業層の補助のスクリプト（`tmp/741-ja-wording/check_added.py`）を、hook と同じ R1〜R3 で当てる形に直し、分岐点からこのブランチで足した行の全部に当てた。
+- 当たったのは 17 行で、すべて I1-4 で R1 の表に足した「道具」「打つ」だった（plan 11 行・episode 6 行）。前の担当が書いた時点では表に無かった語である。「道具」を「ツール」に、「打つ」を「実行する」「行う」「入力する」に直し、当て直すと0件になった。plan の承認した節の言い回しを直したので、plan の entry 4 に補正として申告した。
+- 残す理由を書いて残した行は無い。当てる語を挙げる表の行（本体の `R1_WORDS` と、テストの材料）は、受入 A6 の例外として見ていない。
