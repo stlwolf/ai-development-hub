@@ -113,6 +113,32 @@ issue に着手するときの背景・過去の判断・失敗の記録は、�
 - hub は public のリポジトリである。ほかのリポジトリ（業務のもの）の名前、社名、ドメイン、issue や PR の番号、プロジェクト名を書かない。対象はファイルの中身だけでなく、commit の本文、issue、PR、コメントの本文も含む。書く必要があるときは「ほかのリポジトリ」「別の作業」のように伏せる。
 - 伏せなくてよいものは、hub 自身の issue 番号と、公開されているツールやサービスの名前である。
 
+## issue のラベル（hub 固有）
+
+hub の issue には、種別のラベルを必ず1つ付ける。領域のラベルは、その issue が触る場所に当たるものをすべて付け、どれにも当たらなければ付けない。ラベルの名前と短い説明は `gh label list` で見られる。ラベルを新しく作るのは、owner に確かめてからにする。
+
+種別は、振る舞いをどうするかで選ぶ。迷ったら、その issue から出る PR の型の見込みに合わせる。
+
+| 種別 | 使う場面 | PR の型の見込み |
+|---|---|---|
+| `bug` | いまの振る舞いが間違っている。直し方が構造の変更でも `bug` | `fix` |
+| `enhancement` | 振る舞いを足す、変える。新しいスキル・hook・スクリプトを作る場合も含む | `feat` |
+| `refactor` | 振る舞いを変えずに、構造だけを直す | `refactor` |
+| `research` | 調べる、測る、決める。成果が判断か文書で終わる。作るところまで含むなら `enhancement` | PR を出さないか `docs` |
+| `documentation` | 文面だけを書く、直す。ルールやスキルの文面も含む | `docs` |
+
+種別に加えて、`epic`（子 issue を束ねる親）と `pending`（着手を止めている）を付けてよい。
+
+| 領域 | 範囲 |
+|---|---|
+| `area:engine` | orchestration-engine（oe-*、統括、委譲、cockpit） |
+| `area:harness` | rules、skills、hooks、sync、CLAUDE.md と AGENTS.md |
+| `area:4層ドキュメント` | discussion、plan、episode、decision と、その流れ |
+| `area:research-notes` | `docs/research/` の調査ノートと、それを作る research-intake と oss-research-session |
+| `area:second-opinion` | so-compare、arena-compare、レビューのレーン |
+| `area:one-pager` | html-one-pager と判断ボード |
+| `area:codex` | Codex との連携と、Codex 向けの配布 |
+
 ## コミット規約
 
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`（スコープ付き可: `feat(verification): ...`）
