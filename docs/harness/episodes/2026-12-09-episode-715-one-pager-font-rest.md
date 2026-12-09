@@ -1,0 +1,138 @@
+---
+id: "01M9D96SRW0JCJZWQ7V68BZPKG"
+title: "#715 html-one-pager のフォントの残り（太さの決まりと等幅の部分の日本語）を片づける"
+date: 2026-12-09
+type: episode
+status: draft
+related:
+  - type: parent_issue
+    ref: "https://github.com/stlwolf/ai-development-hub/issues/715"
+    reason: "本 episode の作業対象"
+  - type: reference
+    ref: "https://github.com/stlwolf/ai-development-hub/issues/715#issuecomment-7549477826"
+    reason: "認識合わせの確定版"
+  - type: derived_from
+    ref: "docs/harness/plans/2026-12-09-plan-715-one-pager-font-rest.md"
+    reason: "この episode が実行する plan"
+tags: [skill, html-one-pager, font]
+---
+
+# #715 html-one-pager のフォントの残り（太さの決まりと等幅の部分の日本語）を片づける
+
+## なぜこの作業が始まったか
+
+#686 の作業（PR #707）で `html-one-pager` の本文のフォントを BIZ UDPGothic に替えたとき、範囲の外として2つが残った。本文のフォントの太さを 400 と 700 に限る決まりがどこにも書かれていないことと、等幅のフォント（IBM Plex Mono）で描く部分の日本語が本文と違うフォントで描かれる見込みであることである。統括がこの2つを #715 として起票し、子に plan を任せた。
+
+## この単位の入力
+
+- brief: 統括 artifact-viewer の委譲の書面（gitignored の作業層）。終端は、plan を書いてゲート3（plan の承認）の問いを統括へ送ったところ。
+- 認識合わせ: 確定版のコメント（上の related）。brief の URL と、`issue-intake` の手順で引いた最後の確定版の URL が一致することを確かめた（`confirmed`・見出し4つ）。
+- 注入された knowledge item: 3件（`01M90S3SS4RKWYGJGREN12KZY5` 試しの見た目は描かれた値で確かめる・`01M50MBKVB6T9QCKEGB8ZG1SET` 文字列の検査は部分ごとに戻して確かめる・`01M00KCCHNMFPHP5HAGX2DZ1MK` 陽性対照は落ちた理由まで見る）。
+- SO: 設計・実装とも弱。レーンは設計2・実装2（Codex と Cursor）。
+
+## 作業の記録
+
+### Step 0: 着手（2026-12-09 20:28）
+
+- baseline: `origin/master` `bd4e2c9`。
+- worktree: `wt switch --create 'fix/#715_one_pager_font_rest' --base master`。接頭辞は brief の例どおり `fix/` にした（足りなかった決まりと、意図と違うフォントで描かれる振る舞いを直す）。
+- issue 本文の行番号は 2026-12-04 の master のもので、今の master では `.hp-tag` が `page.css:212`、その `font-weight: 500` が `:215`、返答の文の欄が `:387`、素の `pre` が `:368`、`--font-mono` が `:23` である。中身は確定版のとおり変わっていない。
+- `font-weight` の宣言を数え直した。`page.css` と `status.css` で、本文のフォントの規則は 400 と 700 だけで、500 は等幅のフォントの `.hp-tag` の1か所だけだった。`build.py`・`page.js`・`tabs.js` には太さの指定が無い。
+- 変更前のテスト: `canonical/skills/html-one-pager/tests/` を、ブラウザが無いときに落とす `HP_REQUIRE_BROWSER=1` を立てて `python3 -m unittest discover -s tests` で回し、Python 3.13.5 と `/usr/bin/python3`（3.9.6）の両方で 546 件が通った。
+
+### Step 1: 変更前の測定と、差し替えの試し（2026-12-09 20:32）
+
+- 見本: `examples/approve.json`（全体の承認のカードの札が「承認」）に、日本語を含む素の `code` と `pre` を置いた本文（`--body`）を足し、`--standalone --tmux off --now 2026-12-09T12:00:00+09:00` で作った。置き場は手元の作業層（gitignored）で、手元の HTTP で配り、Playwright が動かす Chrome 158（macOS）で幅 1280px で開いた。
+- 測り方: Chrome の開発者ツールの「Rendered Fonts」と同じ情報を返す CDP の `CSS.getPlatformFontsForNode` を、要素ごとに呼んだ。返答の文の欄（`textarea`）は、字がブラウザの内側の shadow root の `div` にあるので、その `div` を引いて呼んだ。フォントが読み込まれるのを待ってから測った。
+- 変更前（master と同じ CSS）の結果: 日本語の字は4か所ともヒラギノ角ゴ ProN W3（`HiraKakuProN-W3`・OS のフォント）で描かれ、英数字は IBM Plex Mono で描かれた。
+
+| 部分 | 日本語の字 | 英数字 |
+|---|---|---|
+| 札「承認」（`.hp-tag`・太さ 500） | `HiraKakuProN-W3` が2字 | なし |
+| 札「Q1」〜「Q3」 | なし | `IBMPlexMono-Medium` |
+| 本文の `code`「設定の名前 payment.provider」 | `HiraKakuProN-W3` が5字 | `IBMPlexMono-Regular` が17字 |
+| 本文の `pre`（2行） | `HiraKakuProN-W3` が9字 | `IBMPlexMono-Regular` が28字 |
+| 返答の文の欄（「未回答」など） | `HiraKakuProN-W3` が31字 | `IBMPlexMono-Regular` が87字 |
+
+- 差し替えの試し: 同じページに `--font-mono` を `"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace` にする style を足して測り直すと、上の日本語の字はすべて `BIZUDPGothic-Regular` になり、英数字の字数とフォントは変わらなかった。札「承認」は、指定の太さが 500 のままで `BIZUDPGothic-Regular`（400）で描かれた。
+- わかったこと: 変更前の札「承認」は、太さの指定が 500 でも、ヒラギノの W3（標準の太さ）で描かれていた。BIZ UDPGothic に替えても、札の日本語が標準の太さで描かれることは変わらない。札の太さをどうするかの判断（plan の設計判断）はこの結果を材料にする。
+
+### 観測: issue の並べ方では、日本語でない記号まで BIZ UDPGothic に移る（2026-12-09 20:36）
+
+- 気づいたきっかけ: `--font-mono` の並びを変えると、IBM Plex Mono に無い字はすべて次の候補へ流れる。日本語のほかに、IBM Plex Mono（Google Fonts が配る5つの字の範囲）に無い記号があるかを確かめた。
+- 測り方: Step 1 と同じページ（Playwright が動かす Chrome 158）に、等幅の `pre` を7つ（罫線・矢印・数式の記号・ギリシャ文字・丸や四角の記号・日本語の句読点・英数字）足し、`--font-mono` を3通りに替えて、CDP の `CSS.getPlatformFontsForNode` でフォントを、隠した `span` で1字の幅（15.5px の大きさ）を測った。
+
+| 字 | master の並び | issue の並び（Plex Mono のすぐ後ろ） | Menlo の後ろに置く並び |
+|---|---|---|---|
+| 罫線（`├`・`│`・`└`・`─`） | IBM Plex Mono（9.3px） | IBM Plex Mono（9.3px） | IBM Plex Mono（9.3px） |
+| 矢印（`→`・`⇒`・`←`） | Menlo（`→` は 9.34px） | BIZ UDPGothic（`→` は 15.5px） | Menlo（9.34px） |
+| 数式の記号（`≤`・`≠`・`≥`） | Menlo（9.34px） | BIZ UDPGothic（15.5px） | Menlo（9.34px） |
+| 丸や四角の記号（`✓`・`●`・`■` など7字） | Menlo が7字 | BIZ UDPGothic が6字・Menlo が1字（`●` は 15.5px） | Menlo が7字（9.34px） |
+| ギリシャ文字（`α` など） | Menlo | Menlo | Menlo |
+| 日本語と全角の句読点（12字） | ヒラギノ角ゴ ProN W3 | BIZ UDPGothic | BIZ UDPGothic |
+| 英数字 | IBM Plex Mono | IBM Plex Mono | IBM Plex Mono |
+
+- わかったこと: issue の並べ方（`"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace`）では、等幅の部分の矢印・数式の記号・丸や四角の記号が、Menlo の半角の幅から BIZ UDPGothic の全角の幅に変わる。たとえば `code` の中の `a → b` の矢印が、いまの約 1.7 倍の幅になる。BIZ UDPGothic を Menlo の後ろ（`"IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace`）に置くと、日本語だけが BIZ UDPGothic に移り、記号は今のまま Menlo で描かれる。
+- Menlo が無い環境（Windows・Linux）では、2つの並べ方の結果は同じになる見込みである（測っていない）。
+- 日本語の括弧（`「`）は、どちらの並べ方でも BIZ UDPGothic のプロポーショナルな幅（7.75px）になり、ヒラギノの全角（15.5px）より狭くなる。本文の日本語と同じ字形と幅になるので、issue の目的（本文と同じフォントで描く）どおりである。
+- 測ったブラウザは Playwright が動かす Chrome 158（macOS）である。このブラウザでは `ui-monospace` だけを指定した `pre` が Menlo でなくヒラギノ角ゴ ProN で描かれ、`ui-monospace` は解決されなかった。そのため上の表の記号は Menlo で描かれている。Safari は `ui-monospace` を SF Mono に解決する見込みで、そのときは記号が SF Mono で描かれうるが、Menlo の後ろの BIZ UDPGothic に移らないことは変わらない見込みである（Safari では測っていない）。
+
+昇格の印: 等幅のフォントの並びに日本語のフォントを足すと、日本語でない記号まで並びの次の候補へ流れる。並べる位置は、記号を持つフォントの後ろにする
+
+### Step 2: plan の草稿を書き、ゲート1 を回した（2026-12-09 20:39）
+
+- plan の草稿を `docs/harness/plans/2026-12-09-plan-715-one-pager-font-rest.md` に書いた。設計判断は6つで、理由と棄却した案は plan の「設計判断」節にある。ここには、草稿を書いたときに迷ったところだけを残す。
+- `--font-mono` の並び（plan の DJ-3）: issue と確定版は「IBM Plex Mono のすぐ後ろ」と書いているが、上の観測の節の結果から、推奨を「Menlo の後ろ」にした。issue の文と違う推奨なので、子が決めずにゲート3 で owner に問う。
+- 札の太さ（plan の DJ-4）: 確定版の2つ目は「札の日本語が 400 で描かれるのを受け入れるか、札の太さを変えるか」を問うていた。Step 1 で、変更前の札「承認」も標準の太さ（W3）で描かれていたことが分かったので、受け入れる側に決め、owner には問わない。plan の承認のカードの要点に書く。
+- 画面を PR に残す方法（plan の DJ-6）: hub はリポジトリに画像を1つも持っておらず（`git ls-files` の画像は 0 件）、これまでの PR #707・#709・#738 の本文にも画像は無かった。前例が無いので、推奨（ブランチにコミットして SHA の URL で出し、ready の前に消す）を決めたうえで owner に問う。
+
+昇格の印: PR に画面の画像を残すときの置き方（ブランチにコミットして SHA の URL で出し、ready の前に消す）を、hub の決まりにするか
+
+- ゲート1: `so-compare --with codex,cursor`（`SO_TIMEOUT=480`）に、選択肢拡張のテンプレートで DJ-2・DJ-3・DJ-4・DJ-6 の初期案と前提を渡した。依頼文は手元の作業層（gitignored）に置いた。
+
+### Step 3: ゲート1 の答えを確かめた（2026-12-09 20:44）
+
+- 2レーンとも返った。Codex は `gpt-6.2-sol`（設定から解決・codex-cli 0.174.0）で 157 秒・`exit_code=0`・`tool_status=not_observed`・判定は refuted。Cursor は `composer-2.5`（指定）で 175 秒・`exit_code=0`・判定は survived。生の出力は手元の作業層（gitignored）にある。
+- 判定が分かれた。Cursor は、太さの検査の穴を「継承・本文・規則の分割による既知の限界」と読んで survived にした。Codex は、継承を使わなくても破れる反例を挙げて refuted にした。反例は `.hp-card-head .hp-tag { font-family: var(--font-body); }` を足す形で、既存の `.hp-tag` の 500 は等幅として通り、足した規則には太さが無いので検査は通るが、ブラウザでは本文のフォントに 500 を求める。カスケードの決まりから、この反例は成り立つと判断した（ブラウザでは走らせていない）。
+- 指摘の事実を一次の材料で確かめた。
+  - `gh` の画像の添付: `gh api repos/cli/cli/releases/tags/v2.99.0` の本文に「`--attach` で issue と PR の本文とコメントに画像を上げる」（`gh pr edit 456 --attach ./after.png`・`gh pr comment 456 --attach ./result.mp4`）があり、公開日は 2026-09-01 だった。手元の `gh` は Homebrew の 2.93.0 で、Homebrew の stable は 2.106.1 である。2.94.0 から 2.106.1 までの18件のリリースの本文に、「breaking」の語は無かった。plan の草稿の「`gh` には PR に画像を上げる操作が無い」は、手元の版に限った話で、誤りだった。
+  - Google Fonts の別の URL: `build.py` の `ALLOWED_LOADS` は `https://fonts.gstatic.com/` も許している（`build.py` の「完成した HTML の外部の読み込み」の注記の下）。草稿の「フォントのファイルの URL はページに書けない」は言い過ぎで、正しくは「書けるが、版で変わる URL を誰が追うかの仕組みが要る」である。
+  - Cursor の代替案（`@font-face` の `src: local("BIZ UDPGothic")` に `unicode-range` を付けて日本語だけに向ける）: 同じページで試すと、その `@font-face` の読み込みは `error` になり、日本語はヒラギノで描かれた。`local()` は OS に入っているフォントだけを指し、Google Fonts から読み込んだフォントは指さない。macOS には BIZ UDPGothic が入っていないので、この案は成り立たない。
+  - issue と確定版の文: issue の本文は「IBM Plex Mono のすぐ後ろ」、確定版は「IBM Plex Mono の後ろ」と書いている（Codex の指摘のとおり）。草稿は両方とも「すぐ後ろ」と書いていたので直す。推奨の並べ方（Menlo の後ろ）は、確定版の文の範囲に入る。
+- 採否は plan の「ゲート1」節に書く。
+
+### Step 4: ゲート1 を plan に取り込み、ゲート2 を回した（2026-12-09 20:52）
+
+- 採否の表と探索木は plan の「ゲート1」節に書いた。草稿から変えたのは3つである。
+- 太さのテスト（plan の DJ-2）: 規則の文字を見る層に、描いた要素の計算された値を見る層を足した。Cursor は穴を既知の限界として survived にしたが、Codex の反例は継承を使わずに破れるので、限界として書くだけでは issue の完了の条件（本文のフォントに 500 を書くと落ちる）の趣旨に足りないと判断した。新しく Chrome を起動しなくて済むよう、既存のブラウザのテストが描いているページを使う。
+- 画面を PR に残す方法（plan の DJ-6）: 推奨を「`gh` を上げて `--attach` で添付する」に替えた。草稿の推奨（ブランチにコミットして SHA の URL で出す）は、手元の `gh` の版を `gh` 全体のことと思い込んだ前提から出ていた。`gh` を上げると owner の環境が変わるので、ゲート3 の問いのカードで owner に聞く。
+- `--font-mono` の並び（plan の DJ-3）: Step 2 では、issue と確定版の文と違うので別のカードで owner に問うつもりだった。確定版は「IBM Plex Mono の後ろ」と書いており、推奨（Menlo の後ろ）はその範囲に入ると分かったので、別のカードにはしない。issue の本文の「すぐ後ろ」との違いと理由は、承認のカードの要点に書く。記号の幅は見た目の選び方で、文で問うより、推奨で作った直す前と後の画面を見てもらうほうが判断しやすい。
+- ゲート2: `so-compare --with codex,cursor`（`SO_TIMEOUT=480`）に、ゲート1 を入れた plan と照らす先のファイルを渡した。
+
+### Step 5: ゲート2 の答えを確かめ、推奨の並びで測り直した（2026-12-09 20:55）
+
+- ゲート2 は2レーンとも返った。Codex は refuted、Cursor は survived だった。レーンの記録と採否は plan の「設計SO」節に書いた。
+- 訂正: Step 1 の変更前の表には、本文の2つ目の `code`（「承認 Q2 候補4」・日本語4字）の行が抜けていた。plan の「51 字」は、この4字を含めた数である。Codex がこの食い違い（表から数えると 47 字）を指した。抜けていた行は次のとおりである。
+
+| 部分 | 日本語の字 | 英数字 |
+|---|---|---|
+| 本文の `code`「承認 Q2 候補4」 | `HiraKakuProN-W3` が4字 | `IBMPlexMono-Regular` が5字 |
+
+- 推奨の並び（Menlo の後ろ）で、等幅の4か所を測った。Step 1 と同じページに、同じ等幅の `pre` を日本語だけ・英数字だけ・記号だけの3つ足して対照にした（CDP はフォントごとの字数を返すので、混じる要素では字の種類ごとの行き先を字数だけで決められないため）。
+
+| 部分 | 変更前 | 推奨の並び |
+|---|---|---|
+| 札「承認」 | `HiraKakuProN-W3` が2字 | `BIZUDPGothic-Regular` が2字 |
+| 札「Q1」〜「Q3」 | `IBMPlexMono-Medium` が2字ずつ | 変わらない |
+| `code`「設定の名前 payment.provider」 | W3 が5字・Plex が17字 | BIZ が5字・Plex が17字 |
+| `code`「承認 Q2 候補4」 | W3 が4字・Plex が5字 | BIZ が4字・Plex が5字 |
+| `pre`（2行） | W3 が9字・Plex が28字 | BIZ が9字・Plex が28字 |
+| 返答の文の欄（表示あり・値は 122 字） | W3 が31字・Plex が87字 | BIZ が31字・Plex が87字 |
+| 対照の `pre`（日本語だけ） | — | BIZ が10字・Plex が2字（空白） |
+| 対照の `pre`（英数字だけ） | — | Plex が29字 |
+| 対照の `pre`（記号だけ `→ ≤ ● ✓ ■`） | — | `Menlo-Regular` が5字・Plex が4字（空白） |
+
+- 1回目の測り直しは、`html` の要素の style 属性で `--font-mono` を替えようとしたが、計算された値が元の並びのままで効かなかった（理由は調べていない）。その結果は変更前の測り直しになり、日本語の 51 字がすべて W3 で描かれることを確かめる材料になった。2回目は `:root` に `!important` を付けた style を足して替え、計算された値が推奨の並びになったことを確かめてから測った。
+- 太さのテストの決まり（plan の DJ-2）を直した。Codex の反例は、`status.css` の規則でフォントだけを本文のフォントへ戻すもので、規則の文字を見る層を通り、見本に状況のページが無いので描いた値を見る層も通る。描くページを足すだけでは、描かないページや状態で同じ穴が残る。そこで、本文のフォントになる道を `body` の規則からの受け継ぎだけに絞る決まりを、規則の文字を見る層に足した。いまの CSS は、`var(--font-body)` を `body` の規則にだけ書き、ほかの `font-family` はすべて `var(--font-mono)` で、`font:` は3か所とも `inherit` なので、いまの形をそのまま決まりにできる。
+- 試した: 見本の JSON 12件をすべて作り（`grasp`・`map-tabs`・`map-status` は本文つき）、Chrome 158 で幅 1280px で開いて、表示されているすべての要素と `content` のある疑似要素の、計算された最初のフォントと太さを集めた。本文のフォントの要素の太さは 400 か 700 だけで、誤りは0件だった。等幅の要素は 400 と 500 だった。チェックボックスは最初のフォントが Arial（Chrome の既定）で、字を持たないので判定の外に置く。
+- 採らなかったこと: 直した plan でゲート2 を回し直すこと。弱い SO なので1周で進めてよく、直した決まりは、いまの CSS と見本のページに当てて確かめた。実装のコードは実装SO（ゲート4）で見てもらう。
