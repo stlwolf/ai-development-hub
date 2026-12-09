@@ -387,3 +387,20 @@ I2 と I3 は、2レーンの SO と Copilot の1ラウンドを含み、この�
 - 測り直したあと、`tests/canonical/hooks/` の本体のテスト（31 件）と hook のテスト（82 件・bash 5 と `/bin/bash` 3.2）、今ある hook のテスト、`shellcheck`、ブランチで足した行の検査（受入 A6）を当て直し、すべて通った（本体 31 件・hook 82 件・今ある hook のテスト 80 件。`shellcheck` は終了コード 0、受入 A6 の検査は0件）。
 
 昇格の印: 時間を測る仕組みの結果の内訳（skip・clean・hit の数）を一緒に見る。検査に入る条件を変えると、測る入力が全部 skip になっても時間だけはそれらしく出る
+
+## S17: PR を作り、続きの位置を書く（3人目の実装の担当・文脈の使用量 86%）
+
+- PR #758 を作った（draft でない・ラベルは issue と同じ `enhancement` と `area:harness`）。本文は作業層の `tmp/741-ja-wording/pr-body.md` から作り、検査で指摘0件だった（GATE I2 の PR の本文の部分）。本文には、測った値・実装SO の要約・マージのあとにすること・follow-up がある。
+- Copilot のレビューを依頼した（PR のタイムラインに 2026-12-09 18:54 UTC の `review_requested` がある）。この節を書いた時点では、レビューはまだ届いていない。
+- I3 の decision の下書き（`docs/harness/decisions/2026-12-10-decision-741-ja-wording-check-hook.md`）を書き、検査で指摘0件だったので commit した。中身は、止めずに返す形・足した行だけを見ること・測って返す規則を決めること・R1 の表を入れたこと（decision-571 の判断を変えたことと「版」の扱いを含む）・名簿より規則を狭めること・配る先である。
+
+### 続きの位置（次の担当へ）
+
+文脈の使用量が書面の上限（80%）を超えたので、ここで止める。commit はすべて push してある。次の担当は次の順に進める。
+
+1. Copilot の1ラウンド（`copilot-review-response`）。未返信のスレッドだけを見て、直したら commit と push をし、全部のスレッドに返信する。再依頼はしない。
+2. PR の本文の「decision: このあと同じ PR に足す」の行を、decision のパスに書き換える（`gh pr edit 758 --body-file`）。書き換えた本文にも検査を当てる。
+3. GATE I3: decision に検査を当て直す（直したなら）。
+4. episode の closure（`episode-retrospective`）。tier は heavy である（実装SO と設計SO を明示して起動した・撤回がある・設計判断を比べた）。昇格の印は本文に 12 件ある（S1 に2件・S3 に2件・S6・S7・S10・S11・S14・S15 に2件・S16）。印1件につき `promotion` のエントリを1件置き、判定を書く。「decision-571 で退けた機械の検査を入れる判断」の印は、この PR の decision で `required` を満たしている。Step 4 の外部チェックを行うか、辞退の定型を書く。Step 6 で、書面の negative knowledge の6件（この episode の「negative knowledge（着手時に当てたもの）」節の上の6件）に観測を1件ずつ書き戻す（`ref` は `#741`）。自分で足した `01M07QDKE73BTK0Q3K90FE4G9T` は書面の slot に載っていないので、書き戻しは任意である。
+5. status をそろえる。episode と decision は `stable`、plan は `stable`（PR を ready にした時点で4層の status をそろえる）。
+6. 報告 `.oe/report-741-impl.md`（統括のワークスペースの根の作業層）を書き、統括へ1行で送る。
