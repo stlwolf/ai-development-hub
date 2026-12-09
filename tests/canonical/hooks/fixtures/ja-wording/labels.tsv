@@ -127,3 +127,38 @@ R1	CAN	canonical/skills/diff-audit/SKILL.md:11	拾う	fix	「チェックリス�
 R1	CAN	canonical/hooks/README.md:251	道具	fix	「道具の実行」は tool の実行。分野の呼び方は「ツール」	- **engine の子のための2本**: `oe-prompt-receipt.sh`（取り込み印・Claude と同じスクリプト）と `oe-heartbeat-hook.sh`（hook で書く拍動）。後者は `PostModelR
 R1	CAN	canonical/skills/html-one-pager/glossary.md:187	打つ	quote	用語集の「書かない形」の列	| デプロイ | 打つ・展開 |
 R1	CAN	canonical/orchestration-spec/document-format.md:619	入口	ok	「入口層」は document-format.md の「遷移規則」節が見出しの語として定めた語（plan の entry 1 の選び方の4と同じ形）。直すかは #742	5. **親→子委譲**: 統括が入口層を決め、子には `brief`（§3.2）で渡す。子の作業も同じ判定順に従う（実装系なら子が plan を書く）。
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:350	畳む	ok	「畳まれる表示」は画面の折りたたみの動き。比喩ではない。迷い: 分野の語は「折りたたむ」	- **長くなったとき**: 切り替える点（何件で分けるか）は、まだ決めていない。それまでは1枚のまま、作業ごとの節で止まっている作業を先に置き、答えた問いは回
+R1	M573+	canonical/orchestration-spec/document-format.md:697	拾う	fix	「掃除の前に拾う」は作業層に残ったものを集める意味の比喩。doc-flow-guardrail の 214 行目のラベルと同じ。分野の語は「回収する」	  - (2) **作業層に残った昇格**: どの PR にも昇格先として入らないまま作業層（`.oe/`・`tmp/`）に残ったもの。ブランチを持たない作業で
+R1	CAN	canonical/skills/orchestration-toolkit/SKILL.md:44	入口	fix	「入口 `oe`」はコマンドの意味。owner の指摘で「コマンド」に直した語	- **verb は入口 `oe` から `oe <verb>` で呼ぶ**（#605）。`~/bin` に配るのは入口 `oe` と、互換で残す `oe-tr
+R1	CAN	canonical/skills/playwright-browser/SKILL.md:193	道具	fix	「これらの道具を呼ばない」は MCP のツールのこと。分野の語は「ツール」	- snapshot は `browser_snapshot` だけで撮られるのではない。`browser_navigate`・`browser_click`・
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:431	打つ	fix	「置き換えて打つ」はコマンドを入力・実行する意味。owner の指摘で「実行する」に直した語	`<このスキルのフォルダ>` と `<…>` を置き換えて打つ。どれも、誤りがあれば HTML を書かずに終了コード 1 で止まり、ファイルが読めないなど中身よ
+R1	CAN	canonical/skills/runbook-authoring/examples/docs/runbooks/shop-config-apply.md:106	道具	fix	「依存の道具が無い」はコマンドのツールのこと。分野の語は「ツール」	| C1 | 依存の道具が無い | 道具を入れてから、手順の1をやり直す |
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:283	道具	fix	「道具が振る識別子」はスクリプト（ledger.py）のこと。分野の語は「ツール」	- **形**: 1行1出来事の JSON（JSON Lines）。どの行も `id`（道具が振る26文字の識別子）・`at`（時刻）・`type` を持つ。作
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:604	道具	fix	「Artifact の道具」は MCP のツールのこと。分野の語は「ツール」	- `--body` の本文では、相対のパス（`/assets/chart.png`・`helper.js` など）でファイルを読み込まない。このスキルが作るの
+R1	M729+	projects/orchestration-engine/docs/knowledge/items/01KZVHE0KJ12W3NG6A4R0WSWS4.md:23	打つ	fix	「手で打った走査」は手で実行した意味。分野の語は「実行する」	    note: "見張りの job が止まったことは job 自身に言わせず、launchd から動いた走査だけが書く latest.json の古さを o
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:205	畳む	ok	「カードを畳んで描き」は画面の折りたたみの動き。迷い: 分野の語は「折りたたむ」	- 回答済みのページでは、`answers` に答えのあるカードを畳んで描き、未回答のカードは開いて描く。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:363	道具	fix	「どの道具や人を通したか」はレビューのツールのこと。分野の語は「ツール」	- `target`（対象）は何をレビューしてもらったか、`type`（種類）はどの段のレビューか（実装のレビュー・設計の確認・振り返りの確認など）、`via`
+R1	CAN	canonical/output-styles/readable-conversation.md:25	版	quote	出力のスタイルが避ける語として「枝・版・打つ」を挙げている行	- 一般的な語で書く。作業対象の名前（道具・操作・成果物・概念）は、その分野の人がふだん呼んでいる形で書く。カタカナの外来語も日本語であり、ブランチ・バージョン
+R1	CAN	canonical/skills/so-compare/SKILL.md:178	道具	fix	「すべての道具が正常だった」は Codex のツールのこと。分野の語は「ツール」	- `not_observed`: 読めた記録に、対象の障害が見つからなかった。すべての道具が正常だったことや、必要なファイルを実際に読んだことの証明ではない。
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:42	入口	fix	「入口 `oe`」はコマンドの意味。owner の指摘で「コマンド」に直した語	**verb は入口 `oe` から `oe <verb> [引数...]` で呼ぶ**（例: `oe send --to-parent '…'`・`oe re
+R1	CAN	canonical/skills/html-one-pager/glossary.md:180	枝	quote	用語集の「書かない形」の列	| ブランチ | 枝・分岐 |
+R1	CAN	canonical/skills/orchestration-toolkit/SKILL.md:27	入口	ok	「型・入口・ライフサイクル」の「入口」は document-format.md が定めた「入口層」を指す。直すかは #742。迷い	- 蒸留パイプライン doc の型・入口・ライフサイクルは **`doc-flow-guardrail`**（フロー地図）と `document-format.
+R1	CAN	canonical/cursor/skills/cursor-kickoff/SKILL.md:31	拾う	fix	「拾いきれない」は取り込めない意味の比喩。分野の語は「取り込む・把握する」	本スキルは**新規実装ではなく wrapper / orchestrator**。Composer 2.5 が拾いきれない暗黙のお膳立てを補い、既存の汎用スキル
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:220	版	fix	「ゲート表の版」は文書の改訂の意味。Q211 の答えで指摘の対象にした使い方（「バージョン」）	- **gate 3 の baseline 記録（委譲時のみ・委譲操作軸・「ゲート配置」節との 1:1 索引の対象外）**: 委譲アークで owner HG を
+R1	CAN	canonical/orchestration-spec/document-format.md:742	版	fix	「1行版」は1行の形の意味。「1行の形」と書ける	ガードレール固定節が参照できる1行版:
+R3	CAN	canonical/skills/c4-architecture/SKILL.md:38	→	fix	「正本 → 派生の処理」は記号が述語の代わり	- JSON 正本 → 派生レンダリングの機械処理 — 将来課題
+R3	CAN	canonical/skills/code-path-exhaustion/SKILL.md:33	→	ok	「入力→出力のコードパス」は範囲を表す慣用の書き方で、文のつなぎではない。迷い	1. 入力→出力のコードパスを辿り、**未読区間を可視化**する（どこを読んだ / 読んでいないか）。
+R3	CAN	canonical/commands/review/pr-review-checklist.md:103	→	fix	「不一致 → 同期」は記号が接続の代わり	- **ツール定義の不整合**: プロンプトが言及するツール/capabilities と実際の `tools` 配列が不一致 → 同期
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:18	→	fix	「列挙 → 採否 → 注入の手順」は順序を記号でつないでいる	- **negative knowledge store（standalone・`oe-` 無し・sync-bin 配布）**: `knowledge-list
+R3	CAN	canonical/commands/review/pr-review-checklist.md:131	→	fix	「参照 → 統一」は記号が接続の代わり	- **関連機能間のウィンドウ不整合**: 一方は時間バケット、他方は日バケットで同じデータを参照 → ウィンドウサイズを統一
+R3	CAN	canonical/skills/code-path-exhaustion/SKILL.md:38	〔〕	fix	「あるいは 〔exit0 だが空〕で」は文の途中に括弧を差し込んで主節を埋めている	   - **弱 SO の終了条件**（`canonical/orchestration-spec/document-format.md` の「SO モード」節
+R3	CAN	canonical/commands/investigation/issue-debug.md:129	→	fix	「A → B の順で」は「から」の代わりに記号を置いている	- read-only（情報取得・分析）→ 変更系（修正・PR 作成）の順で進める
+R3	CAN	canonical/commands/investigation/research-intake.md:58	→	fix	場合と行動を矢印でつないでいる	- OSS リポジトリ → `oss-research-session` スキルへハンドオフ（本コマンド終了）
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:15	→	fix	「対話選択→委譲する」は記号が接続の代わり	- **選択 / 観測**: `oe-select`（`oe-list`+fzf で対話選択→`oe-send` 委譲する UX。preview で `tmux
+R3	CAN	canonical/commands/review/copilot-review-response.md:247	→	fix	「A → B の順で」は「から」の代わりに記号を置いている	- read-only（view/list）→ 変更系（edit/commit/push）の順で進める
+R3	CAN	canonical/skills/delegate-task/SKILL.md:224	→	fix	条件と結果を矢印でつないでいる	- `link` の guard: target 非生存 / `%self` / 生存する別親の子 → 拒否（他人の子の横取り防止・`--force` で re
+R3	CAN	canonical/hooks/README.md:9	→	fix	「A → B にフォールバック」は記号が接続の代わり	- 通知フック（`notify.sh`）の配信は **WezTerm の OSC 777 通知**を主とする（tmux 内は DCS passthrough で
+R3	CAN	canonical/orchestration-spec/document-format.md:725	＝	fix	「判断＝再蒸留せず」は記号が述語の代わり	**作業層 plan の扱い**: 実装計画そのものは merged code + PR 各 doc が正本ゆえ再蒸留しない。plan に残る**設計級部分のみ
+R3	CAN	canonical/commands/review/pr-review-checklist.md:115	→	fix	「未処理 → 実装」は記号が接続の代わり	- **80-90% 実装**: ハッピーパスは動作するが、明らかなエッジケース（null、空配列、境界値）が未処理 → 残りを実装
+R3	CAN	canonical/skills/orchestration-toolkit/SKILL.md:13	→	fix	「詳細手順 → スキル」は記号が述語の代わり	- **親子委譲**: `oe-delegate`（子セッション起動 + 最初のキック）/ `oe-kick`（`#N` or kickoff パスを 1 引数
+R3	CAN	canonical/commands/review/pr-review-checklist.md:108	→	fix	「ない → 追加」は記号が接続の代わり	- **ネガティブパス不足**: 正常系のテストのみで異常系（バリデーションエラー、権限不足、タイムアウト）がない → 異常系テストを追加

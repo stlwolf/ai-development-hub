@@ -346,7 +346,10 @@ def read_labels(path):
 
 
 def run_wrapper(path, hfdir, env_extra=None):
-    payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path},
+    # 新しく作った Write は、入力の content とファイルが一致するときだけ検査される（DJ-4）
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        content = fh.read()
+    payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content},
                           "tool_response": {"type": "create"}})
     env = dict(os.environ)
     env["HOOK_FIRING_DIR"] = hfdir
@@ -566,6 +569,8 @@ def main():
     out.append("## 2. 見つけるべき箇所に当たる割合")
     out.append("")
 
+    R1_TABLE_WORDS = {w for w, _rx, _h, _s in jw.R1_WORDS}
+
     def should(recs, words, label):
         rx = re.compile("|".join(r for _w, r in words))
         target = [r for r in recs if rx.search(r.text)]
@@ -578,7 +583,9 @@ def main():
         for w, wr in words:
             c = re.compile(wr)
             t = [r for r in target if c.search(r.text)]
-            h = [r for r in t if any(f[0] == "R1" for f in r.findings)]
+            # 語ごとの数は、その語の指摘だけを数える（同じ行のほかの R1 の語を混ぜない）
+            mine = w if w in R1_TABLE_WORDS else None
+            h = [r for r in t if any(f[0] == "R1" and (mine is None or f[1] == mine) for f in r.findings)]
             out.append("  - %s: %d 行中 %d" % (w, len(t), len(h)))
         miss = [r for r in target if r not in hit]
         why = {}
