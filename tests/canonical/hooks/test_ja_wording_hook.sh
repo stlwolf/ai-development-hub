@@ -167,7 +167,10 @@ mkdir -p "$R/fixtures"
 printf '置き直し\n' > "$R/fixtures/a.md"
 run "$CL" "$(payload_create "$R/fixtures/a.md")"
 ck "何も出さない" none "$(out_shape)"
+ck "--file でも外す（hook と結果が合う）" 0 "$("$PY" -I "$REPO_ROOT/canonical/hooks/scripts/ja-wording-check.py" --file "$R/fixtures/a.md" 2>/dev/null | wc -l | tr -d ' ')"
+ck "--stdin でも外す" 0 "$(printf '置き直し\n' | (cd "$R" && "$PY" -I "$REPO_ROOT/canonical/hooks/scripts/ja-wording-check.py" --stdin fixtures/b.md) 2>/dev/null | wc -l | tr -d ' ')"
 rm -f "$R/.ja-wording-allow.tsv"
+ck "名簿が無ければ --file で指摘が出る" 1 "$("$PY" -I "$REPO_ROOT/canonical/hooks/scripts/ja-wording-check.py" --file "$R/fixtures/a.md" 2>/dev/null | grep -c 'R1')"
 
 echo "== 作業を止めない（受入 A4）"
 before=$(tally claude error)
@@ -185,6 +188,16 @@ ck "本体が無い: exit 0" 0 "$RC"
 ck "本体が無い: 3 秒以内" 1 "$ELAPSED"
 ck "本体が無い: 何も出さない" none "$(out_shape)"
 ck "本体が無い: error に数える" $((before + 1)) "$(tally claude error)"
+
+# 本体が無いときは入力を読まずに終わる。書き手が標準入力を閉じなくても、包みのスクリプトは待たない。
+before=$(tally claude error)
+start=$("$PY" -c 'import time; print(time.time())')
+set +e
+{ payload_edit "$R/doc.md" '[]'; sleep 5; } | { "$HB" "$T/lonely/.claude/ja-wording-check.sh" > "$OUT" 2>/dev/null; "$PY" -c 'import time; print(time.time())' > "$T/lonely-end"; }
+set -e
+ck "本体が無い・閉じない標準入力: 包みのスクリプトは 3 秒以内に終わる" 1 "$("$PY" -c "print(1 if $(cat "$T/lonely-end") - $start <= 3.0 else 0)")"
+ck "本体が無い・閉じない標準入力: 何も出さない" none "$(out_shape)"
+ck "本体が無い・閉じない標準入力: error に数える" $((before + 1)) "$(tally claude error)"
 
 mkdir -p "$T/nopy"
 for c in cat dirname readlink date mkdir; do ln -s "$(command -v "$c")" "$T/nopy/$c"; done

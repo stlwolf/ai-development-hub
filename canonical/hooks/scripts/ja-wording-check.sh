@@ -74,8 +74,8 @@ while [ -L "$self" ] && [ "$hops" -lt 20 ]; do
 done
 body="$(cd "$(dirname "$self")" 2>/dev/null && pwd)/ja-wording-check.py"
 
+# 本体を呼べないときは、入力を読まずにすぐ終わる（標準入力が閉じられないと、読むあいだ待ち続けるため）。
 if ! command -v python3 >/dev/null 2>&1 || [ ! -f "$body" ]; then
-  cat >/dev/null 2>&1 || :
   hfr error
   exit 0
 fi

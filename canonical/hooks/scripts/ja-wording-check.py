@@ -165,7 +165,8 @@ def _markdown_states(lines):
                 states.append((True, False))
                 continue
             starts_in_comment = in_comment
-            rest = _HTML_COMMENT.sub("", line)
+            # インラインコードの中の `<!--` でコメントの中とみなさないよう、先にインラインコードを外す。
+            rest = _HTML_COMMENT.sub("", _INLINE_CODE.sub(" ", line))
             if in_comment:
                 if "-->" in line:
                     in_comment = False
@@ -181,12 +182,13 @@ def _markdown_states(lines):
 
 
 def _strip_markdown_line(line):
-    text = _HTML_COMMENT.sub(" ", line)
+    # インラインコードを先に外す。インラインコードの中の `<!--` と `-->` で、地の文を切らないため。
+    text = _INLINE_CODE.sub(" ", line)
+    text = _HTML_COMMENT.sub(" ", text)
     if "<!--" in text:
         text = text.split("<!--", 1)[0]
     if "-->" in text:
         text = text.split("-->", 1)[1]
-    text = _INLINE_CODE.sub(" ", text)
     text = _LINK_TARGET.sub("]", text)
     text = _URL.sub(" ", text)
     return text
@@ -965,6 +967,10 @@ def _cli(argv):
         root = repo_root_of(path) if os.path.exists(path) else repo_root_of(os.getcwd())
         rel = os.path.relpath(os.path.abspath(path), root) if root else path
         allow = AllowList.load(root)
+        # hook と同じく、名簿の path: の行で外したファイルは検査しない。
+        if allow.allows_path(rel):
+            print("# skipped: path excluded by the allow list", file=sys.stderr)
+            return 0
         res = check_file_text(rel, text, repo_root=root, allow=allow, deadline=Deadline(30.0),
                               use_r5=os.environ.get("JA_WORDING_NO_R5") != "1", rules=_rules_from_env())
         for f in res.findings:

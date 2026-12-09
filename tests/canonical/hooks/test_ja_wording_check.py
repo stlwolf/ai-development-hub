@@ -74,6 +74,12 @@ class TestA2Negatives(unittest.TestCase):
         res = check("docs/a2.md", read_fixture("a2-negatives.md"))
         self.assertEqual(found(res), [])
 
+    def test_comment_marker_in_inline_code_does_not_hide_prose(self):
+        # インラインコードの中の `<!--` と `-->` で、コメントの中とみなしたり地の文を切ったりしない。
+        src = "`<!--` の説明。\njob の置き直しをする。\n`-->` の前で受け持つ。\n<!-- 本当のコメントで穴 -->\n"
+        res = check("x.md", src)
+        self.assertEqual(found(res), [(2, "R1", "置き直し"), (3, "R1", "受け持つ")])
+
     def test_mention_does_not_hide_real_use_on_same_line(self):
         res = check("x.md", "「置き直し」の形は避けるのに、置き直しをした。\n穴埋めの手順に穴がある。\n")
         self.assertEqual(found(res), [(1, "R1", "置き直し"), (2, "R1", "穴")])
