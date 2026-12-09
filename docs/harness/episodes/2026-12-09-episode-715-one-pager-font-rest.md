@@ -194,3 +194,20 @@ const { node } = await client.send('DOM.describeNode', { nodeId, depth: 2, pierc
 const div = node.shadowRoots[0].children.find(c => c.nodeName === 'DIV');
 const inner = await client.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [div.backendNodeId] });
 ```
+
+### Step 10: 実装SO で穴が見つかり、テストの読み方を直した（2026-12-09 21:22）
+
+- 実装SO（ゲート4）は2レーンとも返った。Codex は refuted、Cursor は survived だった。レーンの記録と採否は plan の「実装SO」節に書いた。
+- 失敗: Step 8 で書いた層1 は、CSS を正規表現で規則に分けていた。Codex の反例のうち、次の4つはすべて層1 を黙って通った。
+  - 規則の中で `font-family: var(--font-mono)` のあとに `font: inherit` と `font-weight: 500` を書く形。層1 は最後の `font-family` だけを見て等幅の規則と読んだが、ブラウザでは `font: inherit` がフォントを受け継ぎに戻すので、500 が本文のフォントに付く。
+  - 大文字の `FONT-FAMILY`。
+  - 入れ子の規則（`&::before { … }`）を持つ規則の宣言。
+  - 幅の条件の中の `:root` で、`!important` を付けて `--font-mono` を定義し直す形。
+- なぜそう読んだか: いまの CSS の形（入れ子が無く、`font:` は `inherit` だけ）に合わせて読み方を作り、「いまの CSS をすべて拾えている」ことで足りると考えた。検査が守るのは、これから書かれる CSS である。いまの CSS をすべて拾えることは、この検査の目的には足りない。
+- 直し方: 正規表現をやめ、注記と引用符を飛ばして波括弧を数え、規則ごとに宣言を書いた順に分ける読み方にした。フォントは、規則の中で最後に書いた `font-family` か `font` で決める。Codex の反例を、そのまま層1 の陽性対照に足した（14個目〜19個目）。`body` の規則から本文のフォントを消す形（20個目）も足した。
+- 取り消し: Step 8 の補正の2つ目（見るはずの測定を書かず、測る一覧から回す）を取り消した。plan は「鍵の一覧をテストに書き、欠けたら落とす」と決めていて、Codex が指したとおり、測る一覧から作ると測定を消したときに検査からも消える。見るはずの 55 組を書き、幅を1つ減らした一時の写しで落ちることを確かめた。
+- 層2 は、測定ごとに本文のフォントの要素が1つ以上あることも見るようにした。陽性対照のページで `body` のフォントを Georgia にした一時の写しで、この検査が落ちることを確かめた。
+- 結果: `HP_REQUIRE_BROWSER=1` で、Python 3.13.5 と 3.9.6 の両方で 553 件が通った（件数は Step 8 と同じ。陽性対照は1つのテストの中の subTest なので件数は増えない）。部分ごとに戻した写しの結果は Step 8 と同じだった。`--font-body` の注記を戻した写しと `--font-mono` の注記を戻した写しでは新しいテストが通り、`--font-mono` の値を戻した写しでは `test_loads_and_stacks`・`test_skill_follows_the_rule`・陽性対照の20の subTest などが落ちた。
+- 級: どれもテストの実装を DJ-2 の決まりに合わせる直しで、決まりと受入は変えていないので、補正とした。直したあとの実装は SO に当て直していない。
+
+昇格の印: 検査の正しさを「いまの入力をすべて拾えている」で確かめない。検査が守るのはこれから書かれる入力なので、その書き方の文法（大文字・入れ子・引用符・宣言の順）で反例を作り、陽性対照に入れる。
