@@ -212,7 +212,14 @@ oe_lease_close "$L6"
 ck "session_id で探す" "${L1}${TAB}1" "$(oe_lease_find_by_session sid-2)"
 
 echo "=== (6) generation を進める・親・閉じる ==="
-ck "planned で進める" "2" "$(oe_lease_advance "$L1" 2 planned 302 "$S3" claude)"
+# #710: planned は統括の lease の有効な退任の申告を lib が確かめる。L1 は委譲の lease なので planned では進まない。
+# L1 を進める場合は recover で組み、planned の場合は (6b) の統括の lease で組む。
+ck "#710: 委譲の lease は planned で進まない（退任の申告は統括の lease にしか無い）" "12" "$(rc_of oe_lease_advance "$L1" 2 planned 302 "$S3" claude "$_TMP_DIR/h.md")"
+ck "#710: planned で引き継ぎ文書のパスが無ければ呼び方の誤り" "2" "$(rc_of oe_lease_advance "$L1" 2 planned 302 "$S3" claude)"
+ck "#710: planned で引き継ぎ文書のパスが相対なら呼び方の誤り" "2" "$(rc_of oe_lease_advance "$L1" 2 planned 302 "$S3" claude h.md)"
+sed -i.bak "s/^201|/211|/" "$PS_TABLE"
+ck "前の binding が死んでいれば recover で進める" "2" "$(oe_lease_advance "$L1" 2 recover 302 "$S3" claude)"
+mv "$PS_TABLE.bak" "$PS_TABLE"
 ck "前の generation は退任" "retired" "$(oe_lease_get "$L1" | jq -r '.generations[0].state')"
 ck "前の generation の後任" "2" "$(oe_lease_get "$L1" | jq -r '.generations[0].successor')"
 ck "いまの generation" "2" "$(oe_lease_get "$L1" | jq -r '.current_generation')"
@@ -233,6 +240,141 @@ ck "閉じたものは書けない" "7" "$(rc_of oe_lease_bind "$L2" 1 302 "$S3"
 ck "閉じたあとも検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L2.json")"
 ck "label で探すと開いたものだけ" "$L1" "$(oe_lease_find_by_label '#577')"
 ck "閉じた lease の label は見つからない" "1" "$(rc_of oe_lease_find_by_label '#578')"
+
+echo "=== (6b) #710: 退任の申告と planned ==="
+# 統括の lease LS に、binding 201（S2）を置く。退任の申告は binding 本人だけが書け、planned はロックの中で確かめる。
+LS="$(oe_lease_create supervisor 'cockpit' /ws "")"
+oe_lease_bind "$LS" 0 201 "$S2" claude
+S2n="$(_oe_tpi_norm "$S2")"
+H1="$_TMP_DIR/ws/.oe/handoff.md"; H2="$_TMP_DIR/ws/.oe/handoff-other.md"
+mkdir -p "$_TMP_DIR/ws/.oe"; : > "$H1"; : > "$H2"
+LSF="$OE_LEASE_DIR/$LS.json"
+decl() { oe_lease_get "$LS" | jq -c '.generations[-1].retire_declaration // null'; }
+ck "退任の申告が無ければ none" "none:1" "$(st="$(oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"; printf '%s:%s' "$st" "$(rc_of oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")")"
+cp "$LSF" "$_TMP_DIR/ls.before"
+ck "申告が無ければ planned は 12" "12" "$(rc_of oe_lease_advance "$LS" 1 planned 302 "$S3" claude "$H1")"
+ck "12 のときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ls.before" "$LSF")"
+ck "binding でないプロセスは書けない（rc 5）" "5" "$(rc_of oe_lease_declare_retire "$LS" 302 "$S3" "$H1")"
+ck "開始時刻が違えば本人でない（rc 5）" "5" "$(rc_of oe_lease_declare_retire "$LS" 201 "$S3" "$H1")"
+LD="$(oe_lease_create delegation '#710' /ws "")"; oe_lease_bind "$LD" 0 201 "$S2" claude
+ck "委譲の lease には書けない（rc 2）" "2" "$(rc_of oe_lease_declare_retire "$LD" 201 "$S2" "$H1")"
+oe_lease_close "$LD"
+ck "引き継ぎ文書のパスが相対なら呼び方の誤り" "2" "$(rc_of oe_lease_declare_retire "$LS" 201 "$S2" h.md)"
+ck "期限の設定が正の整数でなければ rc 2（abc）" "2" "$(OE_LEASE_DECLARATION_TTL_SEC=abc rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H1")"
+ck "期限の設定が正の整数でなければ rc 2（0）" "2" "$(OE_LEASE_DECLARATION_TTL_SEC=0 rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H1")"
+ck "期限の設定が正の整数でなければ rc 2（-5）" "2" "$(OE_LEASE_DECLARATION_TTL_SEC=-5 rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H1")"
+ck "断ったときは申告を書かない" "null" "$(decl)"
+E0="$(oe_lease_epoch "$LS")"
+ck "本人は書ける（開始時刻の空白の数が違っても同じプロセス）" "0" "$(rc_of oe_lease_declare_retire "$LS" 201 'Fri Nov 6 03:00:00 2026' "$H1")"
+ck "書いても epoch は増えない" "$E0" "$(oe_lease_epoch "$LS")"
+ck "申告の形（期限は既定の2時間・binding の値・文書のパス）" "$(jq -nc --argjson n "$NOW" --arg st "$S2n" --arg h "$H1" '{declared_at: ($n|todate), expires_at: (($n+7200)|todate), pid: 201, started: $st, handoff: $h}' 2>/dev/null || true)" "$(decl)"
+ck "申告のある記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$LSF")"
+ck "有効な申告で文書が同じなら valid" "valid" "$(oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "文書を渡さなければ文書を照らさない" "valid" "$(oe_lease_declaration_state "$(oe_lease_get "$LS")")"
+ck "文書が違えば handoff-mismatch" "handoff-mismatch" "$(oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H2")"
+ck "期限の境目の1秒前は valid" "valid" "$(OE_LEASE_NOW_EPOCH=$((NOW + 7199)) oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "期限ちょうどは expired" "expired" "$(OE_LEASE_NOW_EPOCH=$((NOW + 7200)) oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "期限を過ぎた申告では planned は 12" "12" "$(OE_LEASE_NOW_EPOCH=$((NOW + 7200)) rc_of oe_lease_advance "$LS" "$E0" planned 302 "$S3" claude "$H1")"
+ck "期限の長さは書くときに決める（読む側の設定で変わらない）" "expired" "$(OE_LEASE_DECLARATION_TTL_SEC=99999 OE_LEASE_NOW_EPOCH=$((NOW + 7200)) oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "declared_at が今より先なら future" "future" "$(OE_LEASE_NOW_EPOCH=$((NOW - 1)) oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "文書が違えば planned は 12" "12" "$(rc_of oe_lease_advance "$LS" "$E0" planned 302 "$S3" claude "$H2")"
+ck "12 のときは記録を1バイトも書き換えない（文書の違い）" "0" "$(cp "$LSF" "$_TMP_DIR/ls.b2"; oe_lease_advance "$LS" "$E0" planned 302 "$S3" claude "$H2" >/dev/null 2>&1 || true; rc_of cmp -s "$_TMP_DIR/ls.b2" "$LSF")"
+ck "ほかの lease が同じ文書を指していなければ、走査はこの lease だけを出す" "$LS" "$(oe_lease_declarations_for "$H1")"
+ck "走査は別の文書を指す申告を出さない" "1" "$(rc_of oe_lease_declarations_for "$H2")"
+H1U="$_TMP_DIR/ws/.oe/HANDOFF.md"
+if [ "$H1U" -ef "$H1" ]; then
+  ck "走査は大文字と小文字だけ違うパスも同じ文書として出す（-ef）" "$LS" "$(oe_lease_declarations_for "$H1U")"
+else
+  ck "走査は大文字と小文字だけ違うパスを別の文書として扱う（大文字と小文字を区別するファイルシステム）" "1" "$(rc_of oe_lease_declarations_for "$H1U")"
+fi
+ck "走査は期限の切れた申告を出さない" "1" "$(OE_LEASE_NOW_EPOCH=$((NOW + 7200)) rc_of oe_lease_declarations_for "$H1")"
+ck "走査のパスが相対なら呼び方の誤り" "2" "$(rc_of oe_lease_declarations_for h.md)"
+ck "消すのも本人だけ（rc 5）" "5" "$(rc_of oe_lease_clear_retire "$LS" 302 "$S3")"
+ck "本人は消せる" "0:null" "$(r="$(rc_of oe_lease_clear_retire "$LS" 201 "$S2")"; printf '%s:%s' "$r" "$(decl)")"
+ck "消しても epoch は増えない" "$E0" "$(oe_lease_epoch "$LS")"
+ck "申告が無いときに消しても 0（何もしない）" "0" "$(rc_of oe_lease_clear_retire "$LS" 201 "$S2")"
+ck "期限を短くして書ける" "0" "$(OE_LEASE_DECLARATION_TTL_SEC=060 rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H1")"
+ck "期限の設定の先頭の 0 は落とす" "$(jq -nr --argjson n "$NOW" '($n+60)|todate')" "$(oe_lease_get "$LS" | jq -r '.generations[-1].retire_declaration.expires_at')"
+ck "もう一度書くと上書きする（文書も新しくなる）" "0:$H2" "$(r="$(rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H2")"; printf '%s:%s' "$r" "$(oe_lease_get "$LS" | jq -r '.generations[-1].retire_declaration.handoff')")"
+
+echo "  -- 写しの epoch を取ったあとの競合（どれも記録を書き換えない） --"
+# 写しの epoch E を取ったあとに状況を変えてから、写しの epoch で planned を呼ぶ（take の写しとロックのあいだの形）。
+race_lease() { # 統括の lease を作って binding 201 と H1 を指す有効な申告を置き、lease_id を出す
+  local id; id="$(oe_lease_create supervisor 'race' /ws "")"; oe_lease_bind "$id" 0 201 "$S2" claude
+  oe_lease_declare_retire "$id" 201 "$S2" "$H1"; printf '%s' "$id"
+}
+R1="$(race_lease)"; ER="$(oe_lease_epoch "$R1")"
+oe_lease_advance "$R1" "$ER" planned 302 "$S3" claude "$H1" >/dev/null
+cp "$OE_LEASE_DIR/$R1.json" "$_TMP_DIR/r1.before"
+ck "別の planned が先に進めたら 3" "3" "$(rc_of oe_lease_advance "$R1" "$ER" planned 101 "$S1" claude "$H1")"
+ck "3 のときは記録を書き換えない（先の planned）" "0" "$(rc_of cmp -s "$_TMP_DIR/r1.before" "$OE_LEASE_DIR/$R1.json")"
+R2="$(race_lease)"; ER="$(oe_lease_epoch "$R2")"
+sed -i.bak "s/^201|/211|/" "$PS_TABLE"
+oe_lease_bind "$R2" "$ER" 101 "$S1" claude
+mv "$PS_TABLE.bak" "$PS_TABLE"
+cp "$OE_LEASE_DIR/$R2.json" "$_TMP_DIR/r2.before"
+ck "recover が binding を張り替えたら 3" "3" "$(rc_of oe_lease_advance "$R2" "$ER" planned 302 "$S3" claude "$H1")"
+ck "3 のときは記録を書き換えない（張り替え）" "0" "$(rc_of cmp -s "$_TMP_DIR/r2.before" "$OE_LEASE_DIR/$R2.json")"
+ck "張り替えたあとの申告は rebound" "rebound" "$(oe_lease_declaration_state "$(oe_lease_get "$R2")" "$H1")"
+R3="$(race_lease)"; ER="$(oe_lease_epoch "$R3")"
+oe_lease_clear_retire "$R3" 201 "$S2"
+cp "$OE_LEASE_DIR/$R3.json" "$_TMP_DIR/r3.before"
+ck "申告が消されたら 12" "12" "$(rc_of oe_lease_advance "$R3" "$ER" planned 302 "$S3" claude "$H1")"
+ck "12 のときは記録を書き換えない（消去）" "0" "$(rc_of cmp -s "$_TMP_DIR/r3.before" "$OE_LEASE_DIR/$R3.json")"
+R4="$(race_lease)"; ER="$(oe_lease_epoch "$R4")"
+oe_lease_declare_retire "$R4" 201 "$S2" "$H2"
+cp "$OE_LEASE_DIR/$R4.json" "$_TMP_DIR/r4.before"
+ck "別の置き場で書き直されたら 12" "12" "$(rc_of oe_lease_advance "$R4" "$ER" planned 302 "$S3" claude "$H1")"
+ck "12 のときは記録を書き換えない（書き直し）" "0" "$(rc_of cmp -s "$_TMP_DIR/r4.before" "$OE_LEASE_DIR/$R4.json")"
+
+echo "  -- 進める・退任した generation・閉じた lease --"
+ELS="$(oe_lease_epoch "$LS")"
+oe_lease_declare_retire "$LS" 201 "$S2" "$H1"
+ck "有効な申告と同じ文書なら planned で進める" "2" "$(oe_lease_advance "$LS" "$ELS" planned 302 "$S3" claude "$H1")"
+ck "前の generation の申告は記録として残る" "$H1" "$(oe_lease_get "$LS" | jq -r '.generations[0].retire_declaration.handoff')"
+ck "新しい generation には申告が無い" "none" "$(oe_lease_declaration_state "$(oe_lease_get "$LS")" "$H1")"
+ck "進めたあとの記録（退任した generation の申告）も検査を通る" "0" "$(rc_of "$VALIDATE" "$LSF")"
+ck "走査は退任した generation の申告を出さない" "1" "$(rc_of oe_lease_declarations_for "$H1")"
+ck "退任した generation の binding は書けない（rc 5）" "5" "$(rc_of oe_lease_declare_retire "$LS" 201 "$S2" "$H1")"
+LC="$(oe_lease_create supervisor 'closed' /ws "")"; oe_lease_bind "$LC" 0 401 "$S3" claude 2>/dev/null || true
+oe_lease_close "$LC"
+ck "閉じた lease には書けない（rc 7）" "7" "$(rc_of oe_lease_declare_retire "$LC" 401 "$S3" "$H1")"
+ck "閉じた lease は not-open" "not-open" "$(oe_lease_declaration_state "$(oe_lease_get "$LC")" "$H1")"
+ck "読めない記録は malformed" "malformed" "$(oe_lease_declaration_state "not json" "$H1")"
+# 文書が消えていて -ef で確かめられないときも、英字の大文字と小文字だけが違えば同じ文書と読む（止まる側に倒れる・実装SO の指摘）
+printf '%s\n' "601|$S3|claude|ttys061|601" >> "$PS_TABLE"
+LCI="$(oe_lease_create supervisor 'ci' /ws "")"; oe_lease_bind "$LCI" 0 601 "$S3" claude
+oe_lease_declare_retire "$LCI" 601 "$S3" "$_TMP_DIR/ci-gone/handoff.md"
+ck "文書が無くても、大文字と小文字だけ違うパスは同じ文書と読む" "$LCI" "$(oe_lease_declarations_for "$_TMP_DIR/ci-gone/Handoff.md")"
+ck "英字のほかが違えば別の文書" "1" "$(rc_of oe_lease_declarations_for "$_TMP_DIR/ci-gone/handoff2.md")"
+oe_lease_close "$LCI"
+# 両方のファイルがあれば -ef の答えを使う（大文字と小文字だけの違いで止めすぎない・実装SO の2回目）
+printf '%s\n' "602|$S3|claude|ttys062|602" >> "$PS_TABLE"
+LCB="$(oe_lease_create supervisor 'cb' /ws "")"; oe_lease_bind "$LCB" 0 602 "$S3" claude
+mkdir -p "$_TMP_DIR/ci-both"; : > "$_TMP_DIR/ci-both/handoff.md"
+oe_lease_declare_retire "$LCB" 602 "$S3" "$_TMP_DIR/ci-both/handoff.md"
+if [ -e "$_TMP_DIR/ci-both/HANDOFF.md" ]; then
+  ck "大文字と小文字を区別しないファイルシステムでは、両方あれば同じファイル（-ef）なので同じ文書" "$LCB" "$(oe_lease_declarations_for "$_TMP_DIR/ci-both/HANDOFF.md")"
+  echo "  SKIP: 大文字と小文字を区別しないファイルシステムなので、両方あって別のファイルの場合は回さない"
+else
+  : > "$_TMP_DIR/ci-both/HANDOFF.md"
+  ck "両方あって別のファイルなら、大文字と小文字だけの違いでも別の文書" "1" "$(rc_of oe_lease_declarations_for "$_TMP_DIR/ci-both/HANDOFF.md")"
+fi
+oe_lease_close "$LCB"
+# 試験用の時刻は、置き場が既定（HOME の下）のときは効かない（実装SO の指摘・本物の環境に残っても期限が効く）
+ck "置き場を動かしていれば OE_LEASE_NOW_EPOCH が効く" "5" "$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"
+# now_with <HOME> <OE_LEASE_DIR> [<読み込んだときに既定として選んだ置き場>] — 実際の時刻なら real、試験用の時刻ならその値
+now_with() { local HOME="$1" OE_LEASE_DIR="$2" _OE_LEASE_DIR_DEFAULT="${3:-}" t
+  t="$(OE_LEASE_NOW_EPOCH=5 _oe_lease_now_epoch)"; if [ "$t" -gt 1000000000 ]; then echo real; else echo "$t"; fi; }
+ck "置き場が既定（HOME の下）なら OE_LEASE_NOW_EPOCH は効かない" "real" "$(now_with /no-such-home /no-such-home/.claude/state/oe-lease)"
+mkdir -p "$_TMP_DIR/h1/.claude/state/oe-lease"; ln -s "$_TMP_DIR/h1" "$_TMP_DIR/h1link"
+ck "既定の置き場を末尾の / 付きで明示しても効かない（実装SO の2回目）" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1/.claude/state/oe-lease/")"
+ck "既定の置き場を symlink の別表記で明示しても効かない" "real" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/h1link/.claude/state/oe-lease")"
+ck "読み込んだときに既定を選んでいれば、あとで HOME だけ変えても効かない" "real" "$(now_with /no-such-home "$_TMP_DIR/h1/.claude/state/oe-lease" "$_TMP_DIR/h1/.claude/state/oe-lease")"
+ck "読み込んだときに既定を選んでいても、置き場を別のディレクトリに変えれば効く（実装SO の3回目）" "5" "$(now_with /no-such-home "$_TMP_DIR/lease-elsewhere" "$_TMP_DIR/h1/.claude/state/oe-lease")"
+ck "既定と別のディレクトリなら効く" "5" "$(now_with "$_TMP_DIR/h1" "$_TMP_DIR/lease-elsewhere")"
+# この節で作った lease を閉じる（あとの節は、開いた lease の binding から自分の lease を引くため）
+for _l in "$LS" "$R1" "$R2" "$R3" "$R4"; do oe_lease_close "$_l"; done
 
 echo "=== (7) whoami と resolve ==="
 ck "環境変数で名乗る" "3" "$(OE_LEASE_ID="$L1" OE_GENERATION=3 oe_lease_whoami | jq -r '.generation')"
@@ -313,6 +455,16 @@ ck "rebinds の要素に replaced_at が無い" "1" "$(bad '.generations[0].rebi
 ck "rebinds が並びでない" "1" "$(bad '.generations[0].rebinds={}')"
 ck "rebinds の形が正しければ通る" "0" "$(bad '.generations[0].rebinds=[{pid:1,started:"x",comm:"claude",bound_at:"",replaced_at:""}]')"
 ck "successor が整数でない" "1" "$(bad '.generations[0].successor=1.5')"
+# #710: 退任の申告の型（受入 A8）。正しい形は、いまの generation にも退任した generation にも置ける
+DECL='{declared_at:"2026-12-09T00:00:00Z",expires_at:"2026-12-09T02:00:00Z",pid:1,started:"x",handoff:"/w/.oe/handoff.md"}'
+ck "退任の申告: 正しい形なら通る" "0" "$(bad ".generations[-1].retire_declaration=$DECL")"
+ck "退任の申告: 退任した generation に置いても通る" "0" "$(bad ".generations[0].retire_declaration=$DECL")"
+ck "退任の申告: 知らない項目" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {extra:1})")"
+ck "退任の申告: handoff が相対パス" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {handoff:\"w/handoff.md\"})")"
+ck "退任の申告: declared_at が UTC の形でない" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {declared_at:\"2026-12-09T09:00:00+09:00\"})")"
+ck "退任の申告: expires_at が無い" "1" "$(bad ".generations[-1].retire_declaration=($DECL | del(.expires_at))")"
+ck "退任の申告: pid が整数でない" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {pid:1.5})")"
+ck "退任の申告: オブジェクトでない" "1" "$(bad '.generations[-1].retire_declaration="x"')"
 
 echo "=== (9b) #562: 許す名前の集合（claude・codex）と agent の項目 ==="
 ck "binding のコマンドが codex なら通る" "0" "$(bad '.generations[-1].binding.comm="codex"')"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lib() が lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない（#710 で lib() を足した）
 set -euo pipefail
 
 # test_handoff_prepare.sh — bin/oe-handoff prepare と lib/handoff-state.sh の検証（#390 PR-1）
@@ -10,7 +11,9 @@ set -euo pipefail
 #   (3) 生きた委譲子の数え方の錨が「引数の pane」であり「自ペイン」ではない
 #       （数え方は変えない。数えた結果で交代を止めないのが owner 裁定 2026-09-13）
 #       （自ペインで数えると後継のセッションでは常に0件になり、fail-closed が反転する）
-#   (4) prepare が引き継ぎ文書以外を書き換えない（board・登記・イベントログの mtime が動かない）
+#   (4) prepare が書くのは引き継ぎ文書と、自分の lease の退任の申告だけ（board・登記・イベントログの mtime が動かない）
+#   (5) #710: 退任の申告を書けるのは binding 本人だけで、前任のペインが自分でない・lease が引けない・同じ文書を
+#       ほかの統括の有効な退任の申告が指している、のどれでも何も書かずに止まる。文書を書く前に申告を消し、最後に書く
 #
 # fixture は runtime に printf / jq で作る（生の制御文字をソースへ置かない）。
 # liveness は PATH-stub の tmux で固定する。
@@ -25,7 +28,8 @@ _TMP_DIR="$(mktemp -d)"
 # #577: lease の記録を本物の置き場へ書かない。セッションの CLAUDE_PID・session_id・lease の環境も外す
 # （外さないと oe-register root などが本物の置き場に lease を作る）。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
-unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION 2>/dev/null || true
+# 引き継ぎ文書の置き場の env も外す（シェルの設定で export されていると、--out の無い prepare が本物の文書に書く・実装SO の指摘）
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION OE_HANDOFF_FILE 2>/dev/null || true
 trap 'rm -rf "$_TMP_DIR"' EXIT
 
 # --- stub: tmux（%10 と %11 だけ alive）/ gh（open PR なし）---
@@ -42,6 +46,24 @@ exit 0
 EOF
 chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
+
+# --- #710: prepare は自分のプロセス（CLAUDE_PID）を binding に持つ統括の lease に退任の申告を書き、前任のペインの
+# フォアグラウンドのプロセスが自分であることを確かめる。ps と、ペインの端末を引く tmux は偽物（fake-proc.sh）にする。
+# 前任のペインとして渡す %10・%11・%16・%98・%99 は、どれも自分（pid 910）の端末を指す（session_id の書き分けを
+# 試す場合を「プロセスとペインは確かめられるが session_id だけ引けない」場合として残すため）。%12 は別の claude（912）。
+# shellcheck source=fixtures/fake-proc.sh
+. "$SCRIPT_DIR/fixtures/fake-proc.sh"
+fake_proc_setup "$_TMP_DIR/fakeproc"
+S910='Sat Nov  7 09:00:00 2026'; S911='Sat Nov  7 10:00:00 2026'; S912='Sat Nov  7 09:30:00 2026'
+S914='Sat Nov  7 11:00:00 2026'; S915='Sat Nov  7 12:00:00 2026'; S916='Sat Nov  7 13:00:00 2026'
+fake_proc_add 910 "$S910" claude ttys010 910
+fake_proc_add 911 "$S911" claude ttys011 911
+fake_proc_add 912 "$S912" claude ttys012 912
+for _p in %10 %11 %16 %98 %99; do fake_pane_add "$_p" /dev/ttys010; done
+fake_pane_add %12 /dev/ttys012
+lib() { ( set +e
+  # shellcheck source=../lib/lease.sh
+  . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
 
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
@@ -85,6 +107,13 @@ mk_transcript() { # mk_transcript <sid> [age_sec]
 }
 
 source "$PROJECT_DIR/lib/handoff-state.sh"
+
+# 自分（pid 910）を binding に持つ統括の lease。以後の prepare は CLAUDE_PID=910 で打つ。
+ME_LEASE="$(lib oe_lease_create supervisor cockpit "$WS" "" 1)"
+lib oe_lease_bind "$ME_LEASE" 0 910 "$S910" claude
+ME_FILE="$OE_LEASE_DIR/$ME_LEASE.json"
+export CLAUDE_PID=910
+decl_of() { jq -r '.current_generation as $g | .generations[] | select(.generation == $g) | .retire_declaration.handoff // "none"' "$1"; }
 
 echo "[1] session_id 逆引き: server_pid が一致する sidecar 1件 + transcript が在る → その値"
 mk_beat "sid-aaa" "%10" "900" 42
@@ -147,7 +176,7 @@ ck "machine:end は1つ" "1" "$(grep -c 'oe-handoff:machine:end' "$OUT" | tr -d 
 ck "人が書いた行が残る" "1" "$(grep -c '人の節の目印 XYZ789' "$OUT" | tr -d ' ')"
 ck "人の節の見出しが残る" "1" "$(grep -c '^## 渡らないもの' "$OUT" | tr -d ' ')"
 
-echo "[9] prepare: 引き継ぎ文書以外を書き換えない"
+echo "[9] prepare: 書くのは引き継ぎ文書と、自分の lease の退任の申告だけ"
 BOARD="$WS/.oe/board.md"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法で、展開させない
 printf '# board\n\n鮮度: 2026-09-11 / 現統括: pane `%%10`\n' > "$BOARD"
@@ -156,8 +185,15 @@ b_before="$(stat -f %m "$BOARD" 2>/dev/null || stat -c %Y "$BOARD")"
 e_before="$(stat -f %m "$EVENTS" 2>/dev/null || stat -c %Y "$EVENTS")"
 REG_FILE="$REG/$(reg_key '%11').json"
 r_before="$(stat -f %m "$REG_FILE" 2>/dev/null || stat -c %Y "$REG_FILE")"
+l_before="$(jq -c 'del(.generations[].retire_declaration)' "$ME_FILE")"
+set +e
 OE_BOARD_FILE="$BOARD" OE_EVENT_DIR="$_TMP_DIR" \
-  "$OE_HANDOFF" prepare -w "$WS" --out "$OUT" --predecessor '%10' >/dev/null 2>&1 || true
+  "$OE_HANDOFF" prepare -w "$WS" --out "$OUT" --predecessor '%10' >/dev/null 2>&1; rc9=$?
+set -e
+ck "#710: 0 で終わる" "0" "$rc9"
+ck "#710: lease は退任の申告の欄だけが変わる" "$l_before" "$(jq -c 'del(.generations[].retire_declaration)' "$ME_FILE")"
+ck "#710: 退任の申告は文書の正規化したパスを指す" "$(cd -P "$WS/.oe" && pwd)/handoff.md" "$(decl_of "$ME_FILE")"
+ck "#710: lease の置き場にほかのファイルを増やさない" "1" "$(find "$OE_LEASE_DIR" -name '*.json' | grep -c .)"
 ck "board の mtime が動かない"   "$b_before" "$(stat -f %m "$BOARD" 2>/dev/null || stat -c %Y "$BOARD")"
 ck "イベントログの mtime が動かない" "$e_before" "$(stat -f %m "$EVENTS" 2>/dev/null || stat -c %Y "$EVENTS")"
 ck "登記の mtime が動かない"     "$r_before" "$(stat -f %m "$REG_FILE" 2>/dev/null || stat -c %Y "$REG_FILE")"
@@ -167,7 +203,8 @@ echo "[10] session_id が引けなくても交代は止めない。ただし引�
 # 交代そのものを止めていたが、復帰の手段は別に在る（`claude --resume` の一覧から選ぶ 等）。
 # **引けなかったことは出すが、交代の可否には効かせない。**
 OUT2="$WS/.oe/handoff2.md"
-out2="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT2" --predecessor '%99' 2>&1)" || true
+rc2=0; out2="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT2" --predecessor '%99' 2>&1)" || rc2=$?
+ck "#710: プロセスとペインを確かめられれば 0 で終わる" "0" "$rc2"
 ckc "画面で引けないと言う"   "$out2" "session_id は引けていません"
 ckc "交代は止まらないと言う" "$out2" "交代は止まりません"
 nck "止める言い方をしない"   "$out2" "まだ交代できません"
@@ -220,6 +257,7 @@ rm -f "$REG/$(printf '%s' '111_%11' | tr -c 'A-Za-z0-9' '_').json"
 echo "[17] tmux が引けないときは「子0件」に化かさない"
 NOTMUX="$_TMP_DIR/notmux"; mkdir -p "$NOTMUX"
 set +e
+# shellcheck disable=SC2030  # この subshell の PATH は、この行の検査のためだけに変える（#710 で、あとの [41] が PATH を読むので出るようになった）
 ( PATH="$NOTMUX:/usr/bin:/bin" ; export PATH ; oe_hs_children_of '%10' >/dev/null 2>&1 ) ; rc_notmux=$?
 set -e
 ck "tmux 不在では失敗を返す（0 件としない）" "2" "$rc_notmux"
@@ -265,8 +303,10 @@ echo "[22] session_id が引けなくても「次は start」と言う（owner �
 # 以前は子のゲートと対称にして「次は start」と言わなかった。**両方とも緩めたので、
 # ここで止める理由は無い。** 引けなかったことは併記する。
 OUT6="$WS/.oe/handoff6.md"
-out6="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT6" --predecessor '%11' 2>&1)" || true
-ckc "start を勧める"         "$out6" "oe-handoff start で後継"
+rc6=0; out6="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT6" --predecessor '%11' 2>&1)" || rc6=$?
+ck "#710: プロセスとペインを確かめられれば 0 で終わる（[22]）" "0" "$rc6"
+ckc "start を勧める（-w と --handoff を付ける・#710）" "$out6" "oe handoff start -w '"
+ck  "案内の start の行は入口 oe から呼ぶ形で、PATH に無い oe-handoff の名前を使わない（Copilot）" "0" "$(printf '%s\n' "$out6" | grep -c '^ *oe-handoff start' | tr -d ' ')"
 ckc "引けないことも書く"     "$out6" "session_id は引けていません"
 nck "止める言い方をしない"   "$out6" "まだ交代できません"
 
@@ -391,6 +431,304 @@ if grep -qF 'unknown 秒前' "$OUT10"; then
 else
   echo "  PASS: unknown に単位を付けない"; PASS=$((PASS+1))
 fi
+
+echo "[37] #710: 退任の申告を書けないときは、引き継ぎ文書も lease も書かずに止まる"
+# 止まる場合ごとに、まだ無い文書のパスを渡し、文書ができないことと、lease の記録が1バイトも変わらないことを見る。
+stop_case() { # stop_case <名前> <期待の rc> <期待の文言> <env に渡す語（空白区切り・無ければ ""）> <prepare の引数...>
+  local name="$1" want_rc="$2" want_msg="$3" envs="$4" o r=0 out_path
+  shift 4
+  out_path="$WS/.oe/stop-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').md"
+  cp "$ME_FILE" "$_TMP_DIR/me.before"
+  # shellcheck disable=SC2086  # envs は空白で区切った env の語の並びとして分ける
+  o="$(env $envs "$OE_HANDOFF" prepare -w "$WS" --out "$out_path" "$@" 2>&1)" || r=$?
+  ck "$name: 終了コード" "$want_rc" "$r"
+  ckc "$name: 理由を言う" "$o" "$want_msg"
+  ck "$name: 文書を作らない" "absent" "$([ -e "$out_path" ] && echo present || echo absent)"
+  ck "$name: lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before" "$ME_FILE"; echo $?)"
+}
+stop_case "期限の設定が正の整数でない" 2 "OE_LEASE_DECLARATION_TTL_SEC が正の整数ではありません" "OE_LEASE_DECLARATION_TTL_SEC=abc" --predecessor %10
+stop_case "CLAUDE_PID が無い" 1 "CLAUDE_PID が無い" "-u CLAUDE_PID" --predecessor %10
+stop_case "binding でないプロセス（lease が無い）" 1 "oe register root で席を取り" "CLAUDE_PID=911" --predecessor %13
+stop_case "前任のペインが自分でない" 1 "が自分（pid 910）ではありません" "" --predecessor %12
+stop_case "前任のペインを確かめられない" 1 "フォアグラウンドのプロセスを確かめられません" "" --predecessor %55
+# resume のあと: session_id で引ける lease はあるが binding が前のプロセス（910）のまま
+lib oe_lease_register_session "$ME_LEASE" sid-me 910 "$S910"
+cp "$ME_FILE" "$_TMP_DIR/me.sid"
+fake_pane_add %13 /dev/ttys011
+stop_case "resume のあと（binding が前のプロセス）" 1 "oe recover で binding を自分に張り替えて" "CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-me" --predecessor %13
+# 退任済み: 911 が binding だった generation を、後継（912）が進めたあと
+RET="$(lib oe_lease_create supervisor retired-one "$WS" "" 1)"; lib oe_lease_bind "$RET" 0 911 "$S911" claude
+lib oe_lease_register_session "$RET" sid-ret 911 "$S911"
+lib oe_lease_declare_retire "$RET" 911 "$S911" "$WS/.oe/ret.md"
+lib oe_lease_advance "$RET" "$(lib oe_lease_epoch "$RET")" planned 912 "$S912" claude "$WS/.oe/ret.md" >/dev/null
+stop_case "退任した generation の binding" 1 "prepare は打ち直せません" "CLAUDE_PID=911" --predecessor %13
+rc_ret=0; o_ret="$(CLAUDE_PID=911 "$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/stop-ret2.md" --predecessor %13 2>&1)" || rc_ret=$?
+ck  "退任した generation の binding: 打ち直しても 1 で止まる" "1" "$rc_ret"
+ckc "退任した generation の binding: 自己申告の節を手で直す案内" "$o_ret" "「前任の自己申告」の節を手で直し"
+# 退任した generation の会話を claude --resume で開き直した（プロセスは新しい 914）。退任済みの案内を出す（実装SO の指摘）
+fake_proc_add 914 "$S914" claude ttys014 914
+stop_case "resume のあとで、session_id が退任した generation のもの" 1 "の退任した generation 1 のものです" "CLAUDE_PID=914 CLAUDE_CODE_SESSION_ID=sid-ret" --predecessor %13
+lib oe_lease_close "$RET"
+# 委譲の lease を binding に持つプロセス
+DEL="$(lib oe_lease_create delegation '#710' "$WS" "" 1)"; lib oe_lease_bind "$DEL" 0 911 "$S911" claude
+stop_case "委譲の lease の binding" 1 "統括の lease ではありません" "CLAUDE_PID=911" --predecessor %13
+lib oe_lease_close "$DEL"
+
+echo "[38] #710: 文書を書く前に退任の申告を消し、最後のステップで書く（打ち直しは書き直す）"
+OUTA="$WS/.oe/handoff-a.md"
+set +e
+OE_LEASE_NOW_EPOCH=$((NOW_EPOCH - 60)) "$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca=$?
+set -e
+ck "1回目は 0" "0" "$rca"
+OUTA_ABS="$(cd -P "$WS/.oe" && pwd)/handoff-a.md"
+ck "1回目の退任の申告は文書 A を指す" "$OUTA_ABS" "$(decl_of "$ME_FILE")"
+d1="$(jq -r '.generations[-1].retire_declaration.declared_at' "$ME_FILE")"
+printf '\n人の節の目印 A1\n' >> "$OUTA"
+set +e
+"$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca2=$?
+set -e
+ck "打ち直しも 0" "0" "$rca2"
+ck "打ち直しは退任の申告を書き直す（declared_at が新しくなる）" "1" "$([ "$(jq -r '.generations[-1].retire_declaration.declared_at' "$ME_FILE")" != "$d1" ] && echo 1 || echo 0)"
+ck "打ち直しでも人が書いた節は残る" "1" "$(grep -c '人の節の目印 A1' "$OUTA" | tr -d ' ')"
+# 消したあとに止まった: 目印の壊れた文書で止まると、申告は消えたまま（前の文書 A も指さない）
+printf '# 目印を消した文書\n' > "$WS/.oe/broken2.md"
+set +e
+"$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/broken2.md" --predecessor %10 >/dev/null 2>&1; rcb=$?
+set -e
+ck "目印の壊れた文書は 2" "2" "$rcb"
+ck "消したあとに止まると、退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+set +e
+"$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca3=$?
+set -e
+ck "打ち直すと退任の申告がまた文書 A を指す" "0:$OUTA_ABS" "$rca3:$(decl_of "$ME_FILE")"
+
+echo "[39] #710: 同じ文書を、ほかの統括の有効な退任の申告が指していれば、消す前に止まる"
+OTH="$(lib oe_lease_create supervisor other "$WS" "" 1)"; lib oe_lease_bind "$OTH" 0 912 "$S912" claude
+OUTS="$WS/.oe/shared.md"; cp "$PROJECT_DIR/templates/handoff.md.template" "$OUTS"; printf '\nA の人の節\n' >> "$OUTS"
+OUTS_ABS="$(cd -P "$WS/.oe" && pwd)/shared.md"
+OE_LEASE_NOW_EPOCH="$NOW_EPOCH" lib oe_lease_declare_retire "$OTH" 912 "$S912" "$OUTS_ABS"
+cp "$OUTS" "$_TMP_DIR/shared.before"; cp "$ME_FILE" "$_TMP_DIR/me.before39"; cp "$OE_LEASE_DIR/$OTH.json" "$_TMP_DIR/oth.before"
+rcs=0; os="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUTS" --predecessor %10 2>&1)" || rcs=$?
+ck "1 で止まる" "1" "$rcs"
+ckc "相手の lease の ID を出す" "$os" "$OTH"
+ckc "別の置き場を --out で渡すよう言う" "$os" "別の置き場を --out で渡して"
+ck "共有の文書を1バイトも書き換えない" "0" "$(cmp -s "$_TMP_DIR/shared.before" "$OUTS"; echo $?)"
+ck "自分の lease を書き換えない（前の退任の申告は文書 A を指したまま）" "0:$OUTA_ABS" "$(cmp -s "$_TMP_DIR/me.before39" "$ME_FILE"; echo $?):$(decl_of "$ME_FILE")"
+ck "相手の lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/oth.before" "$OE_LEASE_DIR/$OTH.json"; echo $?)"
+OUTS_UP="$WS/.oe/SHARED.md"
+if [ "$OUTS_UP" -ef "$OUTS" ]; then
+  rcu=0; ou="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUTS_UP" --predecessor %10 2>&1)" || rcu=$?
+  ck "大文字と小文字だけ違うパスでも止まる" "1:0" "$rcu:$(cmp -s "$_TMP_DIR/shared.before" "$OUTS"; echo $?)"
+  ckc "大文字と小文字だけ違うパスでも相手の lease を出す" "$ou" "別の統括（lease ${OTH}）の有効な退任の申告が"
+else
+  echo "  SKIP: 大文字と小文字を区別するファイルシステムなので、大文字と小文字だけ違うパスの場合は回さない"
+fi
+ck "期限の切れた申告は止めない" "0" "$(OE_LEASE_NOW_EPOCH=$((NOW_EPOCH + 7200)) "$OE_HANDOFF" prepare -w "$WS" --out "$OUTS" --predecessor %10 >/dev/null 2>&1; echo $?)"
+lib oe_lease_close "$OTH"
+
+echo "[40] #710: symlink の直後に .. があるパスでは、mv が書いた場所を退任の申告に書く"
+mkdir -p "$WS/real/sub"; ln -s "$WS/real/sub" "$WS/lnk"
+set +e
+"$OE_HANDOFF" prepare -w "$WS" --out "$WS/lnk/../via-link.md" --predecessor %10 >/dev/null 2>&1; rcl=$?
+set -e
+ck "0 で終わる" "0" "$rcl"
+ck "文書は symlink の先の親（real）に置かれる" "present" "$([ -f "$WS/real/via-link.md" ] && echo present || echo absent)"
+ck "退任の申告は mv が書いた場所を指す" "$(cd -P "$WS/real" && pwd)/via-link.md" "$(decl_of "$ME_FILE")"
+
+echo "[41] #710: ひな形は cp で直に書かない（在れば失敗する作り方で置く）"
+# ここで見るのは作り方である。在れば失敗する作り方（noclobber）では、在るかを確かめるのと開くのが1回の open で済むので、
+# 間に割り込む形は試験で作れない。作り方を外すと、在る文書の人の節がひな形で消えるので、「人の節を消さない」の
+# 確かめ（[1] ほか）が落ちる（実装SO の1回目で、作り方を外した写しで確かめた）。cp の偽物は、呼ばれると先に人の節の
+# 入った文書を書いてから本物の cp を呼ぶ。ひな形を cp で直に書く作りなら、人の節がひな形で消える。
+CPSHIM="$_TMP_DIR/cpshim"; mkdir -p "$CPSHIM"
+cat > "$CPSHIM/cp" <<'EOF'
+#!/usr/bin/env bash
+printf 'cp %s\n' "$*" >> "$CP_LOG"
+dst="${*: -1}"
+{ cat "$CP_HUMAN_SRC"; } > "$dst" 2>/dev/null || true
+exec /bin/cp "$@"
+EOF
+chmod +x "$CPSHIM/cp"
+OUTR="$WS/.oe/race.md"
+cp "$PROJECT_DIR/templates/handoff.md.template" "$_TMP_DIR/human.md"; printf '\n人の節の目印 RACE\n' >> "$_TMP_DIR/human.md"
+set +e
+CP_LOG="$_TMP_DIR/cp.log" CP_HUMAN_SRC="$_TMP_DIR/human.md" PATH="$CPSHIM:$PATH" "$OE_HANDOFF" prepare -w "$WS" --out "$OUTR" --predecessor %10 >/dev/null 2>&1; rcr=$?
+set -e
+ck "0 で終わる" "0" "$rcr"
+ck "ひな形を置くときに cp を呼ばない" "" "$(cat "$_TMP_DIR/cp.log" 2>/dev/null || true)"
+ck "文書ができる" "present" "$([ -f "$OUTR" ] && echo present || echo absent)"
+
+echo "[42] #710: 退任の申告を消せないときは、lib の終了コードと次の手を出す（実装SO の指摘）"
+mkdir "$ME_FILE.lock"; cp "$ME_FILE" "$_TMP_DIR/me.before42"
+rc42=0; o42="$(OE_LEASE_LOCK_RETRY=1 "$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/lock42.md" --predecessor %10 2>&1)" || rc42=$?
+rmdir "$ME_FILE.lock"
+ck  "ロックを取れなければ 1 で止まる" "1" "$rc42"
+ckc "lib の終了コード 4 を出す" "$o42" "rc 4"
+ckc "少し待って打ち直す案内" "$o42" "少し待ってから prepare を打ち直して"
+ck  "文書を作らない" "absent" "$([ -e "$WS/.oe/lock42.md" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before42" "$ME_FILE"; echo $?)"
+
+echo "[43] #710: 既定の置き場は、自分のプロセスを binding に持つ lease の名前から決める（実装SO の指摘）"
+# 名前のある統括がいるワークスペースで、--out を渡さず、OE_LEASE_ID も session_id も無い（whoami では引けない）
+WSN="$_TMP_DIR/wsn"; mkdir -p "$WSN/.oe"
+fake_proc_add 915 "$S915" claude ttys015 915; fake_pane_add %15 /dev/ttys015
+fake_proc_add 916 "$S916" claude ttys016 916; fake_pane_add %16b /dev/ttys016
+LNA="$(lib oe_lease_create supervisor cockpit "$WSN" "" 1 "" alpha)"; lib oe_lease_bind "$LNA" 0 915 "$S915" claude
+rc43=0; o43="$(CLAUDE_PID=915 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %15 2>&1)" || rc43=$?
+ck  "名前のある統括の prepare は --out が無くても 0 で終わる" "0" "$rc43"
+ckc "名前のある統括の prepare は退任の申告を書いたと言う" "$o43" "退任の申告を lease ${LNA} に書きました"
+ckc "start には -w と --handoff を付け、引用符で囲んで案内する（実装SO の2回目と3回目）" "$o43" "oe handoff start -w '$(cd -P "$WSN" && pwd)' --handoff '$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md'"
+ck  "文書は名前のフォルダに置かれる" "present" "$([ -f "$WSN/.oe/supervisors/alpha/handoff.md" ] && echo present || echo absent)"
+ck  "退任の申告は名前のフォルダの文書を指す" "$(cd -P "$WSN/.oe/supervisors/alpha" && pwd)/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LNA.json")"
+rc43b=0; o43b="$(CLAUDE_PID=916 "$OE_HANDOFF" prepare -w "$WSN" --predecessor %16b 2>&1)" || rc43b=$?
+ck  "lease の無いプロセスは、名前のある統括がいても 1 で止まる（置き場を決める前に本人を確かめる）" "1" "$rc43b"
+ckc "lease の無いプロセスには oe register root を案内する" "$o43b" "oe register root で席を取り"
+lib oe_lease_close "$LNA"
+
+echo "[44] #710: 改行のあるパスは使わない（正規化で末尾の改行が落ちて別のファイルと同じパスになるため・実装SO の指摘）"
+cp "$ME_FILE" "$_TMP_DIR/me.before44"
+rc44=0; o44="$("$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/nl44.md"$'\n' --predecessor %10 2>&1)" || rc44=$?
+ck  "改行のあるパスは 2 で止まる" "2" "$rc44"
+ckc "改行があると言う" "$o44" "引き継ぎ文書のパスに改行があります"
+ck  "文書を作らない" "absent" "$([ -e "$WS/.oe/nl44.md" ] || [ -e "$WS/.oe/nl44.md"$'\n' ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before44" "$ME_FILE"; echo $?)"
+
+echo "[45] #710: 置き場の親が無くても、ほかの統括の退任の申告と同じ文書かを実のパスで照らす（実装SO の2回目）"
+# 別の統括 X が、いまは無いディレクトリの文書を指す退任の申告を持つ（実のパスで書かれている）。自分は symlink の
+# 別表記のパスで prepare を打つ。親が無いので、文字の上で畳むだけでは X の退任の申告を見落とす
+RT="$(cd -P "$_TMP_DIR" && pwd)"; mkdir -p "$_TMP_DIR/realdir"; ln -s "$_TMP_DIR/realdir" "$_TMP_DIR/lnkdir"
+fake_proc_add 917 "$S916" claude ttys017 917
+LX="$(lib oe_lease_create supervisor other-x "$WS" "" 1)"; lib oe_lease_bind "$LX" 0 917 "$S916" claude
+lib oe_lease_declare_retire "$LX" 917 "$S916" "$RT/realdir/gone/handoff.md" >/dev/null
+cp "$ME_FILE" "$_TMP_DIR/me.before45"
+rc45=0; o45="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/lnkdir/gone/handoff.md" --predecessor %10 2>&1)" || rc45=$?
+ck  "1 で止まる" "1" "$rc45"
+ckc "別の統括の退任の申告を言う" "$o45" "別の統括（lease ${LX}）の有効な退任の申告が"
+ck  "置き場を作らない" "absent" "$([ -e "$_TMP_DIR/realdir/gone" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before45" "$ME_FILE"; echo $?)"
+lib oe_lease_close "$LX"
+
+echo "[46] #710: たどった先の実のパスに改行があれば使わない（実装SO の2回目）"
+mkdir "$_TMP_DIR/nld"$'\n'; ln -s "$_TMP_DIR/nld"$'\n' "$_TMP_DIR/nlk"
+cp "$ME_FILE" "$_TMP_DIR/me.before46"
+rc46=0; o46="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/nlk/handoff.md" --predecessor %10 2>&1)" || rc46=$?
+ck  "2 で止まる" "2" "$rc46"
+ckc "正規化できないと言う" "$o46" "正規化できません"
+ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/nld"$'\n'"/handoff.md" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before46" "$ME_FILE"; echo $?)"
+
+echo "[47] #710: 文書を置いたあとで退任の申告だけを書けないときは、1 で止まり、退任の申告は無い（実装SO の2回目）"
+# mv の偽物は、本物の mv を呼んだあと、宛先が引き継ぎ文書のときだけ自分の lease のロックを取る。文書は置かれ、
+# 続く退任の申告の書き込みだけがロックを取れずに失敗する（lib の lease の書き込みも mv を使うが、宛先が違う）
+MVSHIM="$_TMP_DIR/mvshim"; mkdir -p "$MVSHIM"
+cat > "$MVSHIM/mv" <<'EOF'
+#!/usr/bin/env bash
+/bin/mv "$@" || exit $?
+if [ "${*: -1}" = "$MV_TRIGGER_DST" ]; then mkdir "$MV_LOCK"; fi
+EOF
+chmod +x "$MVSHIM/mv"
+OUT47="$WS/.oe/mv47.md"
+rc47=0; o47="$(MV_TRIGGER_DST="$OUT47" MV_LOCK="$ME_FILE.lock" OE_LEASE_LOCK_RETRY=1 PATH="$MVSHIM:$PATH" "$OE_HANDOFF" prepare -w "$WS" --out "$OUT47" --predecessor %10 2>&1)" || rc47=$?
+rmdir "$ME_FILE.lock" 2>/dev/null || true
+ck  "1 で止まる" "1" "$rc47"
+ckc "文書は書いたが退任の申告を書けなかったと言う" "$o47" "引き継ぎ文書は書きましたが、退任の申告を lease ${ME_LEASE} に書けませんでした（rc 4）"
+ckc "prepare を打ち直す案内" "$o47" "prepare を打ち直してください"
+ck  "文書は置かれている" "present" "$([ -f "$OUT47" ] && echo present || echo absent)"
+ck  "退任の申告は無い（前の退任の申告も消えている）" "none" "$(decl_of "$ME_FILE")"
+
+echo "[48] #710: 自分の lease の workspace と、prepare の workspace が違えば止まる（実装SO の2回目）"
+cp "$ME_FILE" "$_TMP_DIR/me.before48"
+rc48=0; o48="$("$OE_HANDOFF" prepare -w "$WSN" --out "$WSN/.oe/ws48.md" --predecessor %10 2>&1)" || rc48=$?
+ck  "1 で止まる" "1" "$rc48"
+ckc "workspace が違うと言う" "$o48" "この prepare の workspace（${WSN}）と違います"
+ck  "文書を作らない" "absent" "$([ -e "$WSN/.oe/ws48.md" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before48" "$ME_FILE"; echo $?)"
+
+echo "[49] #710: 置き場の親を作ったあとの照合で、ほかの統括の退任の申告の文書と同じなら、文書を書かずに止まる（実装SO の3回目と4回目）"
+# 無い部分の .. の先に symlink がある形。初めの走査は文字の上で畳むので alias のパスになるが、文書は symlink の先
+# （real）に置かれる。別の統括 X の退任の申告は、いまは無い real の文書を指している
+mkdir -p "$_TMP_DIR/w49/real"; ln -s "$_TMP_DIR/w49/real" "$_TMP_DIR/w49/alias"
+fake_proc_add 918 "$S916" claude ttys018 918
+LX9="$(lib oe_lease_create supervisor other-x9 "$WS" "" 1)"; lib oe_lease_bind "$LX9" 0 918 "$S916" claude
+lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/w49/real/handoff.md" >/dev/null
+rc49=0; o49="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/w49/missing/../alias/handoff.md" --predecessor %10 2>&1)" || rc49=$?
+ck  "1 で止まる" "1" "$rc49"
+ckc "別の統括の退任の申告がこの文書を指すと言う" "$o49" "別の統括（lease ${LX9}）の有効な退任の申告が、この文書（${RT}/w49/real/handoff.md）を指しています。文書は書いていません"
+ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/w49/real/handoff.md" ] && echo present || echo absent)"
+ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+ck  "X の退任の申告はそのまま" "$RT/w49/real/handoff.md" "$(decl_of "$OE_LEASE_DIR/$LX9.json")"
+
+echo "[50] #710: ファイルシステムが同じ名前と読む別の綴り（Unicode の正規化の違い）でも、置いたあとで見つける（実装SO の3回目）"
+mkdir -p "$_TMP_DIR/u50"
+NFC="$(printf '\303\251')"; NFD="$(printf 'e\314\201')"
+: > "$_TMP_DIR/u50/probe-$NFD"
+if [ -e "$_TMP_DIR/u50/probe-$NFC" ]; then
+  rm -f "$_TMP_DIR/u50/probe-$NFD"
+  lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/u50/$NFC.md" >/dev/null
+  rc50=0; o50="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/u50/$NFD.md" --predecessor %10 2>&1)" || rc50=$?
+  ck  "1 で止まる" "1" "$rc50"
+  ckc "別の統括の退任の申告が同じ文書を指すと言う" "$o50" "別の統括（lease ${LX9}）の有効な退任の申告が、同じ文書"
+  ck  "作った文書は残っていない" "absent" "$([ -e "$_TMP_DIR/u50/$NFD.md" ] && echo present || echo absent)"
+  ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+else
+  echo "  SKIP: Unicode の正規化の違いを同じ名前と読まないファイルシステムなので回さない"
+fi
+
+echo "[52] #710: 在るほかの統括の文書を、.. と symlink を重ねたパスで指しても、機械の節を書き換えない（実装SO の4回目）"
+# 初めの走査は無い部分を文字の上で畳むので w/docs のパスになるが、親を作ると other/docs の在る文書を指す
+mkdir -p "$_TMP_DIR/w52/w" "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/other/docs"; ln -s "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/w/link"
+cp "$PROJECT_DIR/templates/handoff.md.template" "$_TMP_DIR/w52/other/docs/handoff.md"; printf '\n人の節の目印 X52\n' >> "$_TMP_DIR/w52/other/docs/handoff.md"
+cp "$_TMP_DIR/w52/other/docs/handoff.md" "$_TMP_DIR/x52.before"
+lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/w52/other/docs/handoff.md" >/dev/null
+rc52=0; o52="$("$OE_HANDOFF" prepare -w "$WS" --out "$_TMP_DIR/w52/w/missing/../link/../docs/handoff.md" --predecessor %10 2>&1)" || rc52=$?
+ck  "1 で止まる" "1" "$rc52"
+ckc "別の統括の退任の申告がこの文書を指すと言う" "$o52" "別の統括（lease ${LX9}）の有効な退任の申告が、この文書（${RT}/w52/other/docs/handoff.md）を指しています。文書は書いていません"
+ck  "ほかの統括の文書は1バイトも変わらない" "0" "$(cmp -s "$_TMP_DIR/x52.before" "$_TMP_DIR/w52/other/docs/handoff.md"; echo $?)"
+ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+
+echo "[53] #710: 置いたあとで別のプロセスが置き換えた文書は消さない（実装SO の4回目）"
+# Unicode の正規化の違いで、置いたあとの照合まで届く形を使う。stat の偽物は、置いた文書の同一性（%d:%i）を初めて
+# 答えた直後に、同じ中身の別のファイルで置き換える（inode が変わる）。prepare が記録した同一性と、消す前に見る同一性が
+# 食い違う形になる
+mkdir -p "$_TMP_DIR/u53"; : > "$_TMP_DIR/u53/probe-$NFD"
+if [ -e "$_TMP_DIR/u53/probe-$NFC" ]; then
+  rm -f "$_TMP_DIR/u53/probe-$NFD"
+  lib oe_lease_declare_retire "$LX9" 918 "$S916" "$RT/u53/$NFC.md" >/dev/null
+  SWSHIM="$_TMP_DIR/swshim"; mkdir -p "$SWSHIM"
+  cat > "$SWSHIM/stat" <<'EOF'
+#!/usr/bin/env bash
+f="${*: -1}"
+out="$(/usr/bin/stat "$@" 2>/dev/null)"; rc=$?
+case "$*" in
+  *'%d:%i'*)
+    if [ "$rc" -eq 0 ] && [ "$f" = "$STAT_TRIGGER" ] && [ ! -e "$STAT_DONE" ]; then
+      : > "$STAT_DONE"; /bin/cp -p "$f" "$f.swap" && /bin/mv -f "$f.swap" "$f"
+    fi ;;
+esac
+[ "$rc" -eq 0 ] && printf '%s\n' "$out"
+exit "$rc"
+EOF
+  chmod +x "$SWSHIM/stat"
+  OUT53="$_TMP_DIR/u53/$NFD.md"
+  rc53=0; o53="$(STAT_TRIGGER="$OUT53" STAT_DONE="$_TMP_DIR/stat53.done" PATH="$SWSHIM:$PATH" "$OE_HANDOFF" prepare -w "$WS" --out "$OUT53" --predecessor %10 2>&1)" || rc53=$?
+  ck  "1 で止まる" "1" "$rc53"
+  ckc "消せなかったと言う" "$o53" "この prepare が作った文書を消せませんでした"
+  ck  "置き換えられた文書は残る" "present" "$([ -e "$OUT53" ] && echo present || echo absent)"
+  ck  "自分の退任の申告は無い" "none" "$(decl_of "$ME_FILE")"
+else
+  echo "  SKIP: Unicode の正規化の違いを同じ名前と読まないファイルシステムなので回さない"
+fi
+lib oe_lease_close "$LX9"
+
+echo "[51] #710: workspace は実のディレクトリで比べる（symlink の直後の .. を文字の上で解かない・実装SO の3回目）"
+mkdir -p "$_TMP_DIR/other51/sub"; ln -s "$_TMP_DIR/other51/sub" "$WS/link51"
+cp "$ME_FILE" "$_TMP_DIR/me.before51"
+rc51=0; o51="$("$OE_HANDOFF" prepare -w "$WS/link51/.." --out "$_TMP_DIR/ws51.md" --predecessor %10 2>&1)" || rc51=$?
+rm -f "$WS/link51"
+ck  "1 で止まる" "1" "$rc51"
+ckc "workspace が違うと言う" "$o51" "この prepare の workspace（${WS}/link51/..）と違います"
+ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/ws51.md" ] && echo present || echo absent)"
+ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before51" "$ME_FILE"; echo $?)"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

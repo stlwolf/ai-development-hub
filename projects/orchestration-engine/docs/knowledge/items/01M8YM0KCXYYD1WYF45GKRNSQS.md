@@ -8,7 +8,11 @@ prediction: "材料どうしが互いに合っているかだけを見ると、�
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-11-30-episode-671-multi-supervisor.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-09
+    ref: "#710"
+    state: externally_verified
+    note: "take の照合の組に、前任本人がいまの generation で書く退任の申告と、後継が start から受け取って --handoff で渡す文書を入れた。陽性対照で、修正の前のコードは、別の統括の席の宣言だけを渡した take と、その統括の文書も渡した take で lease を進めることを出力で確かめ、修正のあとは止まった。設計の途中で、退任の申告だけでは『どの後継のための操作か』を表さないことと、既定の文書のパスを進める相手の lease から決めると照合の2つの値が同じ記録から来て何も確かめないことに気づいた。どちらも、材料が全部相手のものになる形だった"
 exclusions:
   - "持ち場が1つしか無い形（統括が1人のワークスペース）。取り違える相手がいない"
 ---

@@ -165,7 +165,8 @@ mk_lease() { # [前任の session_id] — 置き場を作り直して統括の l
     id="$(oe_lease_create supervisor cockpit "${LEASE_WS:-$WS}" "" 14)"
     oe_lease_bind "$id" 0 910 "$S910" claude
     [ -z "${1:-}" ] || oe_lease_register_session "$id" "$1" 910 "$S910"
-    oe_lease_advance "$id" "$(oe_lease_epoch "$id")" planned 911 "$S911" claude >/dev/null
+    oe_lease_declare_retire "$id" 910 "$S910" "${LEASE_WS:-$WS}/.oe/handoff.md"   # #710: planned は前任の有効な退任の申告を求める
+    oe_lease_advance "$id" "$(oe_lease_epoch "$id")" planned 911 "$S911" claude "${LEASE_WS:-$WS}/.oe/handoff.md" >/dev/null
     oe_lease_register_session "$id" sid-succ 911 "$S911"
     printf '%s' "$id" )
 }

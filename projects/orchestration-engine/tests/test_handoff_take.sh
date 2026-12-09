@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lease_lib() が lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない
 set -euo pipefail
 
 # test_handoff_take.sh — oe-handoff take / start と lib/seat.sh の検証（#390 PR-2）
@@ -120,7 +121,9 @@ mk_beat "sid-pred" "%10" 90 60
 export TMUX_PANE="%11"
 # #577 PR-4: take は統括の lease を進めてから席を動かす。前任（%10）と後継（%11）のペインのフォアグラウンドの
 # プロセスを偽の ps と tmux に置く。後継の Bash にある CLAUDE_PID と session_id も偽の値にする。
-# 最初の take が前任の lease を作って進め、以後の take は「lease は既に自分」で飛ばして席の処理へ進む。
+# #710 の DJ-5: take は前任の lease を作らない。前任が席に着くときに作った lease（generation 14）と、前任が
+# prepare で書く退任の申告を先に置く。最初の take が前任の lease を進め、以後の take は「lease は既に自分」で
+# 飛ばして席の処理へ進む。
 # shellcheck source=fixtures/fake-proc.sh
 . "$SCRIPT_DIR/fixtures/fake-proc.sh"
 fake_proc_setup "$_TMP_DIR/fakeproc"
@@ -128,6 +131,13 @@ fake_proc_add 910 'Sat Nov  7 09:00:00 2026' claude ttys010 910
 fake_proc_add 911 'Sat Nov  7 10:00:00 2026' claude ttys011 911
 fake_pane_add %10 /dev/ttys010; fake_pane_add %11 /dev/ttys011
 export CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ
+lease_lib() { ( set +e
+  # shellcheck source=../lib/lease.sh
+  . "$PROJECT_DIR/lib/lease.sh"; "$@" ); }
+PRED_LEASE="$(lease_lib oe_lease_create supervisor cockpit "$WS" "" 14)"
+lease_lib oe_lease_bind "$PRED_LEASE" 0 910 'Sat Nov  7 09:00:00 2026' claude
+HAB="$(cd -P "$WS/.oe" && pwd)/handoff.md"
+lease_lib oe_lease_declare_retire "$PRED_LEASE" 910 'Sat Nov  7 09:00:00 2026' "$HAB" || { echo "FAIL: 前提の状態として前任の退任の申告を書けない"; exit 1; }
 
 echo "[1] 席の張替と検算（正常系）"
 out="$("$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --reason context_exhaustion 2>&1)" || true
@@ -325,7 +335,7 @@ ck  "登記を作らない"               "0" "$(find "$REG" -name '*.json' | gr
 echo "[14] start: kickoff は起動より後に出る"
 ck "split が先" "split" "$(awk 'NR==1{print $1}' "$CALL_LOG")"
 ck "send が後"  "send"  "$(awk '/^send /{print $1; exit}' "$CALL_LOG")"
-ckc "送ったのは引き継ぎ文書のパス" "$(cat "$CALL_LOG")" "$HANDOFF を読んで進めて。"
+ckc "送ったのは引き継ぎ文書のパス（#710: 正規化した絶対パス）" "$(cat "$CALL_LOG")" "$HAB を読んで進めて。"
 
 echo "[15] start: 引き継ぎ文書が無ければ起こさない"
 : > "$CALL_LOG"
