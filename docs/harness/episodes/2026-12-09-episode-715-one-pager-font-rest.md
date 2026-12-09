@@ -211,3 +211,11 @@ const inner = await client.send('DOM.pushNodesByBackendIdsToFrontend', { backend
 - 級: どれもテストの実装を DJ-2 の決まりに合わせる直しで、決まりと受入は変えていないので、補正とした。直したあとの実装は SO に当て直していない。
 
 昇格の印: 検査の正しさを「いまの入力をすべて拾えている」で確かめない。検査が守るのはこれから書かれる入力なので、その書き方の文法（大文字・入れ子・引用符・宣言の順）で反例を作り、陽性対照に入れる。
+
+### Step 11: 画面を PR に添付し、本文を書き直し、Copilot に頼んだ（2026-12-09 21:25）
+
+- `brew upgrade gh` で `gh` を 2.93.0 から 2.106.1 に上げた（ゲート3 で owner が選んだ方法）。`gh pr comment --help` に `--attach` があることを確かめた。
+- 2倍の解像度で撮った札の画面は、横に 2,300 ピクセルあって札が左の端に小さく写るだけで、違いが読めなかった。札「承認」と、比べるための札「Q1」を、見出しの左から 420px の幅で3倍の解像度で撮り直した。master の「承認」はヒラギノの W3、ブランチは BIZ UDPGothic の 400 で、字の形の違いが見える。
+- `gh pr comment 753 --body-file … --attach …` で7枚を添付した。コメントの画像の URL は7つとも `image/png` を返し、ブランチの差分に画像は無い（A7）。
+- PR の本文に、変更・測った表・部分ごとに戻した写しの表・ゲート・この PR の外に残すもの・マージのあとにすることを書いた。
+- `gh pr edit 753 --add-reviewer @copilot` で頼んだ。依頼の一覧（`requested_reviewers`）には Copilot が出ないが、PR の時系列に `review_requested`（Copilot）が記録されている。
