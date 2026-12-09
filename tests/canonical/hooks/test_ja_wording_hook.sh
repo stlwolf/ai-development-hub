@@ -195,13 +195,22 @@ for mode in crash partial; do
   ck "本体が落ちる（${mode}）: error に数える" $((before + 1)) "$(tally claude error)"
 done
 
-# 5秒待つ git を PATH の先頭に置く。2 秒の期限で打ち切り、そこまでの指摘だけを返す。
+# 5秒待つ git を PATH の先頭に置く。hook が返す規則（R1〜R3）は git を呼ばないので、すぐに終わる。
 mkdir -p "$T/slowgit"
 real_git="$(command -v git)"
 printf '#!/bin/bash\nsleep 5\nexec "%s" "$@"\n' "$real_git" > "$T/slowgit/git"
 chmod +x "$T/slowgit/git"
-before=$(tally claude error)
+before=$(tally claude hit)
 PATH="$T/slowgit:$PATH" run "$CL" "$(payload_edit "$R/doc.md" '[{"newStart":1,"lines":[" 既存の行で受け持つ。","+job の置き直しをする。"]}]')"
+ck "遅い git（R1〜R3）: exit 0" 0 "$RC"
+ck "遅い git（R1〜R3）: 3 秒以内" 1 "$ELAPSED"
+ck "遅い git（R1〜R3）: 指摘を返す" 1 "$(ctx | grep -c 'doc.md:2 \[R1\]')"
+ck "遅い git（R1〜R3）: R5 を書かない" 0 "$(ctx | grep -c 'R5')"
+ck "遅い git（R1〜R3）: hit に数える" $((before + 1)) "$(tally claude hit)"
+
+# 全部の規則（R5 を含む）を当てると git を呼ぶ。2 秒の期限で打ち切り、そこまでの指摘だけを返す。
+before=$(tally claude error)
+JA_WORDING_ALL_RULES=1 PATH="$T/slowgit:$PATH" run "$CL" "$(payload_edit "$R/doc.md" '[{"newStart":1,"lines":[" 既存の行で受け持つ。","+job の置き直しをする。"]}]')"
 ck "遅い git: exit 0" 0 "$RC"
 ck "遅い git: 3 秒以内" 1 "$ELAPSED"
 ck "遅い git: 完全な JSON" json "$(out_shape)"

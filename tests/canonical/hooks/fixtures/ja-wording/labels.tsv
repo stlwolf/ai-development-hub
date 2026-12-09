@@ -107,3 +107,23 @@ R1cand	CAN	canonical/skills/unmet-gate-check/SKILL.md:43	版	ok	承認の記録�
 R1cand	CAN	canonical/skills/html-one-pager/SKILL.md:604	版	ok	公開したページの前の版。迷い: artifact の version（ソフトウェアの版に近い）と読めば「バージョン」	- `--body` の本文では、相対のパス（`/assets/chart.png`・`helper.js` など）でファイルを読み込まない。このスキルが作るのは CSS と JS とデータを中に持つ1枚の HTML で、公開するときもペー
 R1cand	CAN	canonical/skills/question-driven-design/SKILL.md:62	版	ok	「深掘り中の版」は文書の版（#103 と同じ）	`issue-intake` から受け渡されたときは、次のステップへ進む前に `issue-intake` の確定版の投稿へ戻る。深掘りの結果を反映した確定版を issue コメントに投稿しないと、深掘り中の版が最後のコメントのまま残り、委
 R1cand	CAN	canonical/skills/predecision-exploration/SKILL.md:57	版	ok	「hard 版」は「簡易版」と同じ接尾語の使い方。迷い: 英語と漢字の間に空白があるので、前後の漢字を除く当て方が効かない	- これは disposition（モデル依存の暫定停止）であって確定的な収束判定ではない。「収束をモデルに委ねない＝スクリプト層カウント」は hard 版（defer）の領分。新カテゴリが出続ける場合の上限・打切りは人間判断。
+# I1-4 の2回目（R1 の表と R2 の一覧を直したあと）に新しく選ばれた R1 の箇所。1回目の行のうち選ばれなくなったものは、1回目の値の根拠として残す
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:427	道具	fix	「道具からは分からず」は Artifact のツールを指す。分野の呼び方は「ツール」（owner が指摘した語）	- owner がアカウントや組織を切り替えたことは、道具からは分からず、ページを読もうとして・出し直そうとして拒まれて初めて分かる。作り直したあと、前のページに owner が答えていても、owner が会話で言わなければ統括は気づかない
+R1	CAN	canonical/skills/episode-retrospective/SKILL.md:60	塞ぐ	fix	「opt-out を塞ぐ」は「opt-out を選べなくする」の比喩	| standard | 上記以外（失格条件への該当は opt-out を塞ぐだけで heavy にはしない） | Step 2 + Step 3（自己申告で可） |
+R1	CAN	canonical/skills/runbook-authoring/SKILL.md:41	入口	fix	「AI の入口のスキル」はエントリーポイントのスキルの意味（owner が指摘した語）	業務のリポジトリに、手順書ごとの AI の入口のスキルを置くときは、次の形で書く。手順の中身は写さない。
+R1	M729+	projects/orchestration-engine/docs/plans/2026-12-07-plan-726-vitals-single-job.md:134	打つ	fix	「sync は人が打つ」は実行する意味の口語（owner が指摘した語）	  - 常駐の変更を、配布元（sync）の1か所に寄せて直列にする（Codex のレーンの指摘）。`~/bin/oe` の張り替えと job の再登録が同じ場所で起きる利点があるが、sync は人が打つので、統括の出入りで自動に登録し直す形
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:158	打つ	fix	「oe register root を打ち直して」は実行し直す意味	   - **検算は `oe-tree`。** **前任の pane が木に現れないこと**と、**引き受けた子が自分の下に出ること**を見る。**root の本数では見ない** — 前任の登記が消えても、つけかえ残しがあるかぎり前任は `
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:363	道具	fix	「Artifact の道具」は tool の直訳。分野の呼び方は「ツール」	- **別の会話から出し直す**: 先に Artifact の道具の `read` で同じページを読む。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:204	畳む	ok	UI のカードを折りたたむ意味で、字どおりの使い方（同じスキルの 203 行目と同じ）。迷い: 分野の語は「折りたたむ」	- 回答待ち・随時更新のページでは、保存先の答えを最初に読み終えたときに1回だけ、答えのあるカードを畳む。読み終える前に選んだか補足を書いたカード、中の要素（補足欄・選択肢のボタン・リンク）にフォーカスがあるカード、選んだ行が選べる数を超え
+R1	CAN	canonical/skills/diff-audit/SKILL.md:181	入口	fix	「diff-audit は入口を担う」は最初の確認を担う意味の比喩。迷い: 窓口の意味の普通の日本語とも読める	- セキュリティ・IaC の深掘りは `/security-review` へ委譲する。diff-audit は入口を担う
+R1	CAN	canonical/skills/runbook-authoring/SKILL.md:194	道具	fix	「道具が一部の差分を省略して出す」は diff を出すツールを指す。分野の呼び方は「ツール」	- **判定を「出力に X が出る」だけで書かない。** 「出ないときの読み方」も書く。道具が一部の差分（ASCII 以外の文字を含むものなど）を省略して出すことがある。
+R1	CAN	canonical/skills/html-one-pager/SKILL.md:610	読み込ませる	ok	スキルをロードさせる意味で、ファイルの読み込みと同じ普通の語（1回目のラベルの runbook-authoring の 284 行目と同じ判定）。迷い: #726 では launchd の job で「ロードする」に直している	- 入口の発火は、この description との一致に頼っている。発火を確かめたのは Claude Code だけで、ほかのツールでは名前を指して読み込ませる。
+R1	CAN	canonical/skills/judgment-board-flow/SKILL.md:323	道具	fix	「道具の検査」はスクリプトのテストを指す。分野の呼び方は「ツール」かスクリプトの名前	道具の検査は、どの作業ディレクトリからでも回せる。
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:220	穴	fix	「同じ穴が開く」は抜けが生じる意味の比喩	- **gate 3 の baseline 記録（委譲時のみ・委譲操作軸・「ゲート配置」節との 1:1 索引の対象外）**: 委譲アークで owner HG を通すとき、統括は **baseline を承認の記録と同じ場所に残す**。対象は
+R1	CAN	canonical/skills/doc-flow-guardrail/SKILL.md:18	穴	fix	「到達性の穴を塞ぐ」は抜けを防ぐ意味の比喩	本スキルが持つのは **(a) 各層の大原則1行** と **(b) 遷移・ゲートごとの「必ず通すスキル」routing 表** の2つのみ。**到達性の穴を塞ぐための例外が3つある。統括の計画的な交代の工程（④）・応答しない統括の復帰の工
+R1	M729+	projects/orchestration-engine/docs/episodes/2026-12-07-episode-726-vitals-single-job.md:205	打つ	fix	「--write-latest を打った」は実行する意味の口語	| 手で `--write-latest` を打った走査も印を処理する。`OE_EVENT_DIR` を上書きすると印を job が見つけられない（Codex） | 印は launchd から動いた走査だけが処理する。本物の形では `OE_
+R1	CAN	canonical/skills/delegate-task/SKILL.md:320	穴	fix	「穴は残る」は見落としが残る意味の比喩	**2つが食い違ったときの扱いを非対称にする。** 「実入力がある」と結論してよいのは2つが一致したときだけで、**どちらか一方でも欠けたら不明として人へ上げる**。2本を通しても穴は残るので、**入力欄の中身を根拠に消したり報告したりしな
+R1	CAN	canonical/skills/diff-audit/SKILL.md:11	拾う	fix	「チェックリスト外を拾う」は検出する意味の口語（owner が #742 で直す語にした）。迷い: 分野の口語として定着している	4つの問いが天井（チェックリスト外を拾う）、各問いの下のヒントが床（最低限の保証）。
+R1	CAN	canonical/hooks/README.md:251	道具	fix	「道具の実行」は tool の実行。分野の呼び方は「ツール」	- **engine の子のための2本**: `oe-prompt-receipt.sh`（取り込み印・Claude と同じスクリプト）と `oe-heartbeat-hook.sh`（hook で書く拍動）。後者は `PostModelR
+R1	CAN	canonical/skills/html-one-pager/glossary.md:187	打つ	quote	用語集の「書かない形」の列	| デプロイ | 打つ・展開 |
+R1	CAN	canonical/orchestration-spec/document-format.md:619	入口	ok	「入口層」は document-format.md の「遷移規則」節が見出しの語として定めた語（plan の entry 1 の選び方の4と同じ形）。直すかは #742	5. **親→子委譲**: 統括が入口層を決め、子には `brief`（§3.2）で渡す。子の作業も同じ判定順に従う（実装系なら子が plan を書く）。

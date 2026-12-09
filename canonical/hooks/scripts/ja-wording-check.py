@@ -11,6 +11,9 @@ Python 3 の標準ライブラリだけを使う。
   R4 AI に多い言い回し   予告・言い直し・あいまいな評価
   R5 前から無い語         default ブランチに一度も出ない語（副次の規則）
 
+hook と --file・--stdin が返すのは R1〜R3 だけである（HOOK_RULES）。R4 と R5 は、当たり方を測って
+返す基準に届かなかったので、環境変数 JA_WORDING_ALL_RULES=1 を付けたときだけ当てる（測り直しと試験のため）。
+
 使い方:
   ja-wording-check.py --hook             hook の入力（JSON）を標準入力から読む
   ja-wording-check.py --file PATH        ファイルの全行を「足した行」として検査する
@@ -45,22 +48,32 @@ R1_WORDS = [
     ("〜の根", r"の根(?![拠本底源幹回付強っ])", "ルートディレクトリなど、実際の名前", "#726"),
     ("本当の家", r"本当の家|家のディレクトリ", "実際のホームディレクトリ", "#726"),
     ("出口", r"出口", "終了の経路など、実際の動きを書く", "#726"),
-    ("席", r"(?<![出欠即座空着客議])席(?![次巻])", "engine の部品の名前でない使い方なら、実際の役割を書く（名前は #564 で扱う）", "#742"),
+    # 「席」（#742）は表に入れない。engine の部品の名前としての使い方が多く、名前は #564 で扱う。
     ("拾う", r"拾[うわいえっ]", "取り込む・検出する・集める", "#742"),
     ("畳む", r"畳[むまみめん]", "閉じる・終える・まとめる", "#742"),
     ("塞ぐ", r"塞[ぐがぎげい]", "防ぐ・修正する", "#742"),
-    ("張り替え", r"張り(?:替え|替わ|直し|直す|直さ)", "作り直す・付け替える", "#742"),
+    # 「張り直し」は implementer-contract が定めた語なので当てない（直すかは #742 で扱う）。
+    ("張り替え", r"張り(?:替え|替わ)", "作り直す・付け替える", "#742"),
+    ("枝", r"(?<![一-龥])枝(?![一-龥])", "ブランチ・分岐", "#571"),
+    ("打つ", r"(?<!値)打(?!ち(?:切|消|合|明|上|込|出))[つちたっ]", "実行する", "owner の指摘"),
+    ("入口", r"入口|入り口", "コマンド・エントリーポイント", "owner の指摘"),
+    ("道具", r"道具", "ツール", "owner の指摘"),
+    ("資源", r"資源", "リソース", "owner の指摘"),
+    ("撤去", r"撤去", "削除", "owner の指摘"),
+    ("巻き戻し", r"巻き戻", "ロールバック", "owner の指摘"),
+    ("向け先", r"向け先", "何を指しているかを書く（例: 〜を向いている）", "owner の指摘"),
+    ("小さく流す", r"小さく流", "何をどう進めるかを書く", "owner の指摘"),
+    ("緊張", r"緊張", "トレードオフ", "owner の指摘"),
 ]
 
 # R2: 他動詞の連用形を1語だけ名詞にした形。「の」が前に付き、後ろに語が続かないときだけ当てる。
 # 定着した名詞と複合語（見出し・写し・残り・動き・仕組み・見直し・選び方・知らせ・切り分け・
-# 洗い出し・置き換え・入れ替え・読み・作り・つなぎ）と、後ろに語が続きやすいもの（当て: 当てはめ）は
-# 一覧に入れない。
+# 洗い出し・置き換え・入れ替え・読み・作り・つなぎ・書き換え・出し直し・やり直し）と、後ろに語が
+# 続きやすいもの（当て: 当てはめ）は一覧に入れない。
 R2_NOUNS = [
     "確かめ", "戻し", "直し", "比べ", "見せ", "調べ", "探し", "試し", "消し", "書き",
     "渡し", "足し", "外し", "分け", "揃え", "そろえ", "返し", "止め", "閉じ", "開け",
-    "決め", "拾い", "並べ", "数え", "集め", "伝え", "書き換え",
-    "付け直し", "やり直し", "出し直し", "確かめ直し", "持ち帰り", "取り込み直し",
+    "決め", "拾い", "並べ", "数え", "集め", "伝え",
 ]
 R2_HINT = "目的語と動詞で書くか（〜を確かめる）、分野の漢語の名詞にする（確認・復元・修正）"
 
@@ -81,6 +94,12 @@ R4_PATTERNS = [
 ]
 
 R5_HINT = "このリポジトリで初めて出る語。その分野の人がふだん呼んでいる形かを確かめる"
+
+# hook で返す規則。R4 と R5 は、当たり方を測って返す基準（plan の DJ-2）に届かなかったので、hook では
+# 返さない（ゲート3 の答え）。測り直せるように、規則そのものは残し、環境変数 JA_WORDING_ALL_RULES=1
+# を付けたときと、check_lines の rules に渡したときだけ当てる。
+ALL_RULES = ("R1", "R2", "R3", "R4", "R5")
+HOOK_RULES = ("R1", "R2", "R3")
 
 JP_CHAR = r"ぁ-んァ-ヶ一-龥々ー"
 HAS_JP = re.compile(r"[ぁ-んァ-ヶ一-龥]")
@@ -255,7 +274,7 @@ _R1 = [(word, re.compile(rx), hint, src) for word, rx, hint, src in R1_WORDS]
 _R2 = re.compile(
     "の(" + "|".join(sorted((re.escape(w) for w in R2_NOUNS), key=len, reverse=True)) + ")"
 )
-_R2_PARTICLE_AFTER = re.compile(r"(?:[をがはにでもとのへや、。，．）」』\s]|$)")
+_R2_PARTICLE_AFTER = re.compile(r"(?:[をがはにでもとのへや、。，．）」』・（(：:／/\s]|$)")
 _R3_ARROW = re.compile(r"[" + JP_CHAR + r"）」』]\s*([→⇒＝])\s*[" + JP_CHAR + r"（「『]")
 _R3_STAR = re.compile(r"[★☆]")
 _R3_BRACKET = re.compile(r"〔[^〕]*〕")
@@ -275,19 +294,19 @@ class Finding:
         return "Finding(%r, %d, %s, %r)" % (self.path, self.line, self.rule, self.word)
 
 
-def check_segment(path, no, text, prose, allow):
-    """1行分の文に R1〜R4 を当てる。"""
+def check_segment(path, no, text, prose, allow, rules=ALL_RULES):
+    """1行分の文に R1〜R4 のうち rules にあるものを当てる。"""
     found = []
-    for word, rx, hint, _src in _R1:
+    for word, rx, hint, _src in (_R1 if "R1" in rules else ()):
         if rx.search(text) and not allow.allows("R1", word):
             found.append(Finding(path, no, "R1", word, hint))
-    for m in _R2.finditer(text):
+    for m in (_R2.finditer(text) if "R2" in rules else ()):
         tail = text[m.end():m.end() + 1]
         if _R2_PARTICLE_AFTER.match(tail) or tail == "":
             word = "の" + m.group(1)
             if not allow.allows("R2", word):
                 found.append(Finding(path, no, "R2", word, R2_HINT))
-    if prose:
+    if prose and "R3" in rules:
         for m in _R3_ARROW.finditer(text):
             if not allow.allows("R3", m.group(1)):
                 found.append(Finding(path, no, "R3", m.group(1), R3_HINT))
@@ -295,7 +314,7 @@ def check_segment(path, no, text, prose, allow):
             found.append(Finding(path, no, "R3", "★", R3_HINT))
         if _R3_BRACKET.search(text) and not allow.allows("R3", "〔〕"):
             found.append(Finding(path, no, "R3", "〔〕", R3_HINT))
-    for rx, label, hint in _R4:
+    for rx, label, hint in (_R4 if "R4" in rules else ()):
         if rx.search(text) and not allow.allows("R4", label):
             found.append(Finding(path, no, "R4", label, hint))
     return found
@@ -517,8 +536,9 @@ class Result:
         self.segments = 0  # 日本語の文として検査した行の数（0 なら対象外）
 
 
-def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=None, use_r5=True):
-    """書いたあとのファイルの全行 lines のうち、足した行 targets（1始まり）を検査する。"""
+def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=None, use_r5=True,
+                rules=ALL_RULES):
+    """書いたあとのファイルの全行 lines のうち、足した行 targets（1始まり）を、rules の規則で検査する。"""
     res = Result()
     allow = allow or AllowList()
     deadline = deadline or Deadline(2.0)
@@ -526,11 +546,11 @@ def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=No
     res.segments = len(segments)
     seen = set()
     for no, text, prose in segments:
-        for f in check_segment(relpath, no, text, prose, allow):
+        for f in check_segment(relpath, no, text, prose, allow, rules):
             if f.key() not in seen:
                 seen.add(f.key())
                 res.findings.append(f)
-    if not use_r5 or not segments:
+    if not use_r5 or "R5" not in rules or not segments:
         return res
     if not repo_root:
         res.skipped_rules.append("R5（git の作業ツリーの外）")
@@ -786,7 +806,7 @@ def _read_lines(path):
     return text.split("\n")
 
 
-def run_hook(raw, deadline):
+def run_hook(raw, deadline, rules=HOOK_RULES):
     """hook の標準入力を受けて (終了コード, 標準出力に書く文) を返す。"""
     try:
         data = json.loads(raw)
@@ -811,7 +831,8 @@ def run_hook(raw, deadline):
         if allows[root].allows_path(rel):
             continue
         lines = _read_lines(path) or []
-        res = check_lines(rel, lines, added, repo_root=root, allow=allows[root], deadline=deadline)
+        res = check_lines(rel, lines, added, repo_root=root, allow=allows[root], deadline=deadline,
+                          rules=rules)
         checked = checked or res.segments > 0
         total.findings += res.findings
         for sk in res.skipped_rules:
@@ -833,10 +854,14 @@ def run_hook(raw, deadline):
     return (EXIT_HIT, out) if out else (EXIT_CLEAN, "")
 
 
+def _rules_from_env():
+    return ALL_RULES if os.environ.get("JA_WORDING_ALL_RULES") == "1" else HOOK_RULES
+
+
 def _cli(argv):
     if len(argv) == 2 and argv[1] == "--hook":
         deadline = Deadline(float(os.environ.get("JA_WORDING_DEADLINE", "2.0")))
-        code, out = run_hook(sys.stdin.read(), deadline)
+        code, out = run_hook(sys.stdin.read(), deadline, _rules_from_env())
         if out:
             sys.stdout.write(out)
         return code
@@ -851,7 +876,7 @@ def _cli(argv):
         rel = os.path.relpath(os.path.abspath(path), root) if root else path
         allow = AllowList.load(root)
         res = check_file_text(rel, text, repo_root=root, allow=allow, deadline=Deadline(30.0),
-                              use_r5=os.environ.get("JA_WORDING_NO_R5") != "1")
+                              use_r5=os.environ.get("JA_WORDING_NO_R5") != "1", rules=_rules_from_env())
         for f in res.findings:
             print("%s\t%d\t%s\t%s" % (f.path, f.line, f.rule, f.word))
         for s in res.skipped_rules:

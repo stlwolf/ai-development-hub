@@ -6,6 +6,7 @@ Python 3.9 以上の標準ライブラリだけを使う。
 """
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -115,6 +116,67 @@ class TestR2(unittest.TestCase):
     def test_bad_forms_hit(self):
         text = "設定の戻しをする。値の比べで決める。\n"
         self.assertEqual(found(check("x.md", text)), [(1, "R2", "の戻し"), (1, "R2", "の比べ")])
+
+    def test_compound_nouns_from_measurement_do_not_hit(self):
+        # I1-4 で一覧から外した複合語（plan の DJ-2 は複合語を一覧に入れないと決めている）
+        text = "本文の書き換えと、ページの出し直しと、作業のやり直しと、値の付け直し。\n"
+        self.assertEqual(found(check("x.md", text)), [])
+
+    def test_tail_symbols_count_as_end_of_word(self):
+        text = "設定の確かめ・修正をする。\n値の比べ（2回）で決める。\n"
+        self.assertEqual(found(check("x.md", text)), [(1, "R2", "の確かめ"), (2, "R2", "の比べ")])
+
+
+class TestR1Table(unittest.TestCase):
+    """I1-4 で当たり方を見て直した R1 の表（足した語・外した語・狭めた当て方）。"""
+
+    def test_added_words_hit(self):
+        lines = [
+            ("コマンドを打つ。", "打つ"),
+            ("入口の oe を呼ぶ。", "入口"),
+            ("MCP の道具を使う。", "道具"),
+            ("外の資源に触れない。", "資源"),
+            ("古い設定を撤去する。", "撤去"),
+            ("変更を巻き戻す。", "巻き戻し"),
+            ("向け先を変える。", "向け先"),
+            ("まず小さく流す。", "小さく流す"),
+            ("速さと正しさの緊張がある。", "緊張"),
+            ("作業の枝を切る。", "枝"),
+            ("binding を自分に張り替える。", "張り替え"),
+        ]
+        text = "\n".join(t for t, _w in lines) + "\n"
+        expected = [(i + 1, "R1", w) for i, (_t, w) in enumerate(lines)]
+        self.assertEqual(found(check("x.md", text)), sorted(expected))
+
+    def test_narrowed_forms_do_not_hit(self):
+        # 「席」は表に入れない（engine の名前・#564）。「張り直し」は決まりが定めた語。
+        # 「打ち切る」などの複合語と「値打ち」、漢字に挟まれた「枝」は当てない。
+        text = ("席を取ってから進む。\n承認の記録を張り直した。\n処理を打ち切る。値打ちがある。\n"
+                "打ち合わせをする。案を打ち出す。\n検査枝と枝分かれを見る。\n")
+        self.assertEqual([f for f in found(check("x.md", text)) if f[1] == "R1"], [])
+
+
+class TestHookRules(unittest.TestCase):
+    """hook の経路は R1〜R3 だけを返す（R4 と R5 は基準に届かなかった・ゲート3 の答え）。"""
+
+    def test_hook_rules(self):
+        self.assertEqual(jw.HOOK_RULES, ("R1", "R2", "R3"))
+
+    def test_run_hook_skips_r4(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, ".git"))
+            path = os.path.join(d, "doc.md")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("以下では手順を説明する。\njob の置き直しをする。\n")
+            raw = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path},
+                              "tool_response": {"type": "create"}})
+            code, out = jw.run_hook(raw, jw.Deadline(10))
+            self.assertEqual(code, jw.EXIT_HIT)
+            ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("doc.md:2 [R1] 「置き直し」", ctx)
+            self.assertNotIn("[R4]", ctx)
+            code, out = jw.run_hook(raw, jw.Deadline(10), rules=jw.ALL_RULES)
+            self.assertIn("[R4]", json.loads(out)["hookSpecificOutput"]["additionalContext"])
 
 
 class TestAllowList(unittest.TestCase):
