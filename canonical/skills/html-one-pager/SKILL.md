@@ -555,7 +555,7 @@ E-C3 sections[0].cards[0].recommend: 推奨 "ok" が選択肢（go, fix）に無
 - **ページのファイル**: `build.py build` で書き出したファイルを、手を加えずに渡す（「隣の指示との順序」の節）。ページのヘッダーの「版」（作った時刻）と、ツールが返す `version`（MCP の版）は別のものである。
 - **新しく公開する**: `publish_files` に、`title`（データの `title` と同じ言葉）・`icon`・`files`（`[{"as": "index.html", "path": "<ページのファイルの絶対パス>"}]`）を渡す。`slug` と `base_version` は渡さない。返った `slug`・`version`・URL を控える。答える部品のあるページは、続けて保存先を宣言する。`read_declaration` に `slug` を渡して版を読み、`declare_capabilities` に `slug`・`base_version`（その版）・`capabilities`（`{"db": {}}`）を渡す。宣言が失敗したら、同じ `slug` で `read_declaration` から続け、新しく公開し直さない。
 - **同じ URL に出し直す**: 先に `get_artifact` に URL を渡し、`slug` と `version`（MCP の版）を控える。控えるのはページのデータを作り直す前にし、控え直したらデータを作るところからやり直す（同じページにほかの会話も出すとき、古いデータで相手の変更を消さないため）。`list_files` に `slug` を渡し、ファイルが `index.html` の1つだけであることを見る。ほかのファイルがあれば、このスキルで作ったページではないものが混ざっているので、出し直す前に依頼した人に確かめる。それから `publish_files` に `slug`・`base_version`（控えた版）・同じ形の `files` を渡す。保存先の宣言と答えは残る。返った `version` が次の `base_version` になる。`get_artifact` が返した `read` が `owner` でないとき（`users`・`org`・`public`。共有したページ）は、`shared_live` にその値も渡す（サーバの `guide` の決まり。共有したページでは確かめていない）。
-- **版の取り方**: 版は `get_artifact` から取る。`read_artifact` を `offset` や `limit` で区切って呼ぶと、返る `version` に `#part` が付き、その値を `base_version` に渡すと断られる（HTTP 400）。
+- **版の取り方**: 版は `get_artifact` から取る。`read_artifact` を `offset` や `limit` で区切って呼ぶと、返る `version` に `#part` が付き、その値を `publish_files` の `base_version` に渡すと断られる（HTTP 400）。
 - **新しい版があると断られたとき**: 控えた版のあとにほかの出し直しがあると、`publish_files` は HTTP 409 で断り、今の版（`live`）だけを返す。ページの中身は返らない。`live` を新しく控えた版とし、ページのデータを作るところからやり直してから出す。前に作ったページのファイルのまま、`live` を付けて出し直さない。
 
 ### 保存先を読む
