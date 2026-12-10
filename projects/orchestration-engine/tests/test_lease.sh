@@ -14,8 +14,8 @@ set -euo pipefail
 #   (7) whoami（環境変数・session_id・退任）と resolve（送る前の確かめ）
 #   (8) gc は閉じた古い lease と古い sidecar だけを消し、.hb.* と参照されている sidecar を残す
 #   (9) 検査のスクリプトが正しい記録を通し、壊れた記録を落とす
-#   (9d) #727: 統括の名前の書き換え（境の確かめ・落ちた書き手の一時ファイル）・付け替えが走っているあいだの lease の書き込み・
-#        名前が要るかの判定・名前の確かめの文・退任の申告の引き継ぎ文書の置き場
+#   (9d) #727: 統括の名前の書き換え（境で確かめること・落ちた書き手の一時ファイル）・付け替えが走っているあいだの lease の書き込み・
+#        名前が要るかの判定・名前を確かめたときの文・退任の申告の引き継ぎ文書の置き場
 #   (9e) #727: 名前が要るワークスペースでは、名前の無い統括の lease を作らない（lib と oe-lease create）・作成のロック
 #   (10) 本物の ~/.claude/state/ と本物の tmux・ps に届く経路が無い
 #
@@ -663,7 +663,7 @@ rm -f "$QJF"; printf '{"new_name":"q2"}\n' > "$WQ/.oe/.renamed-to"
 ck "名前の無い置き場を付け替えで閉じたあとは要る" "0:closed" "$(nreq "$WQ")"
 rm -f "$WQ/.oe/.renamed-to"
 
-echo "  -- 名前の確かめの文（DJ-5） --"
+echo "  -- 名前を確かめたときの文（DJ-5） --"
 WN="$_TMP_DIR/ws-n"; mkdir -p "$WN/.oe/supervisors"
 printf '{"nonce":"n","phase":"copying","old_name":"","new_name":"nu"}\n' > "$WN/.oe/.supervisor-rename-$QJ.json"
 out="$(oe_lease_name_check "$WN" nu 2>&1)" && r=0 || r=$?
