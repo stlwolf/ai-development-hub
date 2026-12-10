@@ -338,6 +338,24 @@ def find_build_py():
     return p if os.path.isfile(p) else None
 
 
+def pause_after_read(ws):
+    """試験用の差し替え（#727）: OE_BOARD_MERGE_PAUSE_AFTER_READ=<ファイル> なら、データを読んだあと、ロックを持ったまま、その
+    ファイルができるまで待つ（60秒まで）。着いたら <ファイル>.at を作る。ワークスペースがホームディレクトリの下なら効かない
+    （本物の環境に残っても、合わせ直しを止めない）。"""
+    f = os.environ.get("OE_BOARD_MERGE_PAUSE_AFTER_READ")
+    if not f:
+        return
+    home = os.path.realpath(os.path.expanduser("~"))
+    real = os.path.realpath(ws)
+    if real == home or real.startswith(home + os.sep):
+        return
+    open(f + ".at", "w").close()
+    for _ in range(1200):
+        if os.path.exists(f):
+            return
+        time.sleep(0.05)
+
+
 def cmd_merge(args):
     ws = os.path.abspath(args.workspace)
     if not os.path.isdir(oe_dir(ws)):
@@ -358,6 +376,7 @@ def cmd_merge(args):
         stop_if_renaming(ws)
         stop_if_closed_data(ws)
         text, names = merge(ws, args.header)
+        pause_after_read(ws)
         real = check_out_path(ws, out)
         write_atomic(real, text)
     finally:
