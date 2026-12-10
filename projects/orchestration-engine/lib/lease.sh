@@ -47,7 +47,7 @@
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
 #   4 ロックが取れない / 5 張り替えを断った（前の binding が生きている・分からない・本人でない）
-#   6 コマンドが許す名前（claude・codex）でない / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
+#   6 エージェント名が無効か、Codex の会話 ID が lease と不一致 / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
 #   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
 #   12 有効な退任の申告が無い・退任の申告の引き継ぎ文書が渡されたパスと違う（oe_lease_advance の planned・#710）
 
@@ -290,6 +290,16 @@ oe_lease_register_session() {
   return "$rc"
 }
 
+# Codex の今の generation に ID があれば、その会話だけが引き継げる。
+# 登録前の lease は空の配列を持つ。呼び出し元はプロセスとログを照合してから登録する。
+oe_lease_codex_session_matches() {
+  printf '%s' "$1" | jq -e --arg sid "$2" '
+    .current_generation as $g
+    | any(.generations[]; .generation == $g and
+        ((.session_ids // []) | length == 0 or index($sid) != null))
+  ' >/dev/null
+}
+
 # --- 本人が binding と session_id を一緒に取る（bind の verb と create --root が使う） ---
 # oe_lease_claim <lease_id> <expect_epoch> <pid> <started> <comm> <session_id>
 #   binding の張り替え（oe_lease_bind と同じ決まり）と session_id の登録（oe_lease_register_session と同じ決まり）を、
@@ -318,6 +328,9 @@ oe_lease_claim() {
     elif [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$expect" ]; then rc=3
     elif [ "$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | .state')" != "active" ]; then rc=7
     fi
+  fi
+  if [ "$rc" -eq 0 ] && [ "$comm" = "codex" ] && ! oe_lease_codex_session_matches "$cur" "$sid"; then
+    rc=6
   fi
   if [ "$rc" -eq 0 ]; then
     for f in "$OE_LEASE_DIR"/*.json; do

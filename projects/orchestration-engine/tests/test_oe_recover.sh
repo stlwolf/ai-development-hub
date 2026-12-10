@@ -39,7 +39,7 @@ START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
 VERB="$(via_entry_verb "$VERB" "$_TMP_DIR")"
 REAL_HOME="${HOME:-}"
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
-unset TMUX_PANE PARENT_TMUX_PANE CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION OE_BOARD_FILE 2>/dev/null || true
+unset TMUX_PANE PARENT_TMUX_PANE CLAUDE_PID CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OE_LEASE_ID OE_GENERATION OE_BOARD_FILE 2>/dev/null || true
 
 # --- 偽の道具。足がかりの oe-tree も偽の bin に置き、~/bin を PATH から外す ---
 FAKE="$_TMP_DIR/bin"; mkdir -p "$FAKE"
@@ -57,8 +57,9 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$tty" ]; then awk -F '|' -v t="$tty" '$4==t {print $1" "$5}' "$PS_TABLE"; exit 0; fi
 row="$(awk -F '|' -v p="$pid" '$1==p' "$PS_TABLE")"
-[ -n "$row" ] || exit 1
+[ -n "$row" ] || [ "$mode" = ppid= ] || exit 1
 case "$mode" in
+  ppid=) printf '%s\n' "${FAKE_CODEX_PPID:-}" ;;
   lstart=) printf '%s\n' "$(printf '%s' "$row" | cut -d'|' -f2)" ;;
   comm=)   printf '%s\n' "$(printf '%s' "$row" | cut -d'|' -f3)" ;;
   pid=)    printf '%s\n' "$pid" ;;
@@ -367,6 +368,63 @@ jq -cn '{format:1, request_id:"x:1", name:"cockpit ws gen23", requested_at:"2026
 run "$VERB" hint -w "$WS"
 ckc "セッション名の記録があれば名前で入る1行も出す（#576）" "$OUT" "claude -r 'cockpit ws gen23'"
 unset OE_SESSION_TITLE_DIR
+
+echo "=== #653 Codex の登録と復帰 ==="
+setup codex
+mk_beat sid-sup %1 5 "$SUP" 1
+CX_WS="$_TMP_DIR/case-codex/cws"
+export CODEX_HOME="$_TMP_DIR/codex-home"
+mkdir -p "$CODEX_HOME/sessions"
+create_rollout() {
+  jq -cn --arg id "$1" --arg source "$2" '{type:"session_meta",payload:{id:$id,source:$source}}' \
+    > "$CODEX_HOME/sessions/rollout-2026-11-08T09-00-00-$1.jsonl"
+}
+create_rollout thread-main cli
+create_rollout thread-other cli
+create_rollout thread-exec exec
+CX="$(. "$PROJECT_DIR/lib/lease.sh"; oe_lease_create delegation codex-child "$CX_WS" "$SUP" 1 codex; )"
+( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_bind "$CX" 0 501 "$S1" codex )
+run "$VERB" hint -w "$WS" --all
+ckc "ID が空の Codex lease は codex resume を案内する" "$OUT" "codex resume の一覧"
+LVERB="$PROJECT_DIR/bin/oe-lease"
+printf '%s\n' "501|$S1|codex|ttys006|501" >> "$PS_TABLE"
+printf '%s\n' "%6 /dev/ttys006" >> "$PANES"
+codex_child() {
+  local pid="$1" sid="$2" pane="$3"; shift 3
+  run env FAKE_CODEX_PPID="$pid" TMUX="/tmp/fake-sock,900,0" TMUX_PANE="$pane" \
+    CODEX_THREAD_ID="$sid" OE_LEASE_ID="$CX" OE_GENERATION=1 "$@"
+}
+codex_child 501 thread-exec %6 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "exec の会話 ID は登録しない" "6" "$RC"
+codex_child 501 thread-main %3 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "前面のプロセスが違うペインからは登録しない" "2" "$RC"
+codex_child 501 thread-main %6 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "初回登録は Codex の会話 ID を使う" "0:thread-main" "$RC:$(jq -r '.generations[0].session_ids | join(",")' "$OE_LEASE_DIR/$CX.json")"
+SNAP="$(cat "$OE_LEASE_DIR/$CX.json")"
+codex_child 501 thread-other %6 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "同じペインでも別の会話 ID は拒む" "6:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
+printf '%s\n' "601|$S6|codex|ttys007|601" >> "$PS_TABLE"
+printf '%s\n' "%7 /dev/ttys007" >> "$PANES"
+codex_child 601 thread-main %7 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "旧プロセスが生きていれば張り替えない" "5:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
+awk -F '|' '$1 != 501' "$PS_TABLE" > "$PS_TABLE.next"; mv "$PS_TABLE.next" "$PS_TABLE"
+run "$VERB" hint -w "$WS" --all
+ckc "落ちた Codex の会話 ID で resume を案内する" "$OUT" "resume thread-main"
+codex_child 601 thread-main %7 "$VERB" -w "$CX_WS"
+[ "$RC" -eq 0 ] || printf '%s\n' "$OUT"
+ck "復帰して同じ generation と ID のまま binding の PID を更新する" "0:1:thread-main:601" \
+  "$RC:$(jq -r '[.current_generation,.generations[0].session_ids[],.generations[0].binding.pid] | join(":")' "$OE_LEASE_DIR/$CX.json")"
+ck "復帰後の registry も Codex を示す" "codex" "$(jq -r .agent "$OE_DELEGATE_STATE_DIR/900__7.json")"
+ck "フック無しでも復帰後の拍動が新しいペインを示す" "%7" "$(jq -r .pane "$OE_HEARTBEAT_DIR/$CX.json")"
+SNAP="$(cat "$OE_LEASE_DIR/$CX.json")"
+codex_child 501 thread-main %6 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "終了した前の子は binding を更新できない" "$SNAP" "$(cat "$OE_LEASE_DIR/$CX.json")"
+printf '%s\n' "701|$S6|codex|ttys008|701" >> "$PS_TABLE"
+printf '%s\n' "%8 /dev/ttys008" >> "$PANES"
+codex_child 701 thread-other %8 "$LVERB" create --root --label codex-root -w "$CX_WS"
+ck "create --root は Codex の agent と ID を記録する" "0:codex:thread-other" \
+  "$RC:$(jq -r 'select(.label == "codex-root") | [.agent,.generations[0].session_ids[]] | join(":")' "$OE_LEASE_DIR"/*.json)"
+unset CODEX_HOME
 
 ND="$_TMP_DIR/no-lease-dir"
 run env OE_LEASE_DIR="$ND" "$VERB" hint -w "$WS"

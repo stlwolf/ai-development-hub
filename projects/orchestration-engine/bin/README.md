@@ -126,7 +126,7 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
 | 拍動の statusLine | `PostModelRequest`・`UserPromptSubmit` の hook（`canonical/hooks/scripts/oe-heartbeat-hook.sh`・配布物）で同じ sidecar を書く。床として `oe-delegate`（起こしたとき）と `oe-send`（子が送るたび）が engine で書く | 床だけで動く。`oe-tree` は model と context% なし。900秒を超えて黙る子はラベルでの送信が保留になる（生のペイン番号と lease_id では送れる） |
 | 受領の印の hook | `UserPromptSubmit` に `oe-prompt-receipt.sh` を配線（配布物）。印の決まりは起こしの1行の `-c developer_instructions` と書面の固定節で伝える | 受領の印なし。`oe-confirm` は「確認できていない」。統括は子の返事で確かめる |
 | 会話の ID | `CODEX_THREAD_ID`（`lib/agent.sh` の `oe_agent_self`） | — |
-| resume | `oe recover hint` が lease の `agent` で `codex --no-daemon … resume <sid>` を出す | — |
+| resume | 子が最初の指示で `oe lease bind` を実行して会話 ID を登録する。`oe recover hint --all` がその ID で `codex --no-daemon … resume <sid>` を出す。再開した会話で `oe recover` を実行する | — |
 | 起動のコマンド | `--agent codex` の既定の引数 | — |
 | lease のコマンド名の検査 | 許す名前の集合（`claude`・`codex`・basename の完全一致）。schema の `comm` も同じ | — |
 | 入力欄の判定 | `oe-send` が宛先のエージェントを lease か registry から引き、codex なら行頭 `›`・`»` と補完の文 `Ask Codex to do anything` で見る | 宛先が分からなければ claude の値で、今までと同じ |
