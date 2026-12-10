@@ -23,6 +23,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3] in [$2])"; FAIL=$((FAIL+1)); fi; }
 rc_of() { local r=0; "$@" >/dev/null 2>&1 || r=$?; printf '%s' "$r"; }
 
 echo "=== (1) 名前の形 ==="
@@ -181,7 +182,8 @@ ck "読めない印は rc 2" "2" "$(rc_of oe_supervisor_closed_read "$CD")"
 
 echo "=== (11) #727: 記録の横のロック（flock(2)・fd 7） ==="
 LW="$TD/lw"; mkdir -p "$LW/.oe"; LF="$LW/.oe/.supervisor-rename-$L1.lock"
-other_free() { local r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$LW" "$L1" 2>/dev/null || r=$?; printf '%s' "$r"; }
+# ほかのプロセスの見方。fd 7 を閉じて起こす（受け継ぐと、親のロックを持っているものとして見るため・下の「受け継いだ fd」）。
+other_free() { local r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$LW" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r"; }
 ck "ロックのファイルが無ければ走っていない" "0" "$(other_free)"
 rc=0; oe_rename_jlock_hold "$LW" "$L1" 0 || rc=$?
 ck "取れる" "0" "$rc"
@@ -200,6 +202,14 @@ rc=0; oe_rename_jlock_hold "$LW" "$L1" 0 || rc=$?
 ck "同じ lease をもう一度取ると、印の fd で取り直して成功する" "0" "$rc"
 rc=0; oe_rename_jlock_hold "$LW" "$L2" 0 2>/dev/null || rc=$?
 ck "別の lease を fd 7 で重ねて取らない" "2" "$rc"
+# 受け継いだ fd（I1-3）: 親の verb がロックを持ったまま起こした子（oe-register・oe-lease）は fd 7 を受け継ぐ。印は受け継がない
+# ので、子は fd 7 が同じロックのファイルを指すことで見分け、その fd で試す。
+ck "受け継いだ fd: 子の free は、親のロックを自分のものとして見る（0）" "0" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$LW" "$L1" 2>/dev/null || r=$?; printf '%s' "$r")"
+ck "受け継いだ fd: 子の hold は開き直さずに取れて、印を立てる" "0:$L1 7" "$(bash -c '. "$1/lib/supervisor-dir.sh"; r=0; oe_rename_jlock_hold "$2" "$3" 0 || r=$?; printf "%s:%s" "$r" "$_OE_RENAME_JLOCK_HELD"' _ "$PROJECT_DIR" "$LW" "$L1" 2>/dev/null)"
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 && oe_rename_jlock_release' _ "$PROJECT_DIR" "$LW" "$L1" 2>/dev/null || true
+ck "受け継いだ fd: 子が外しても、親のロックは残る" "75" "$(other_free)"
+ck "受け継いだ fd: fd 7 がほかのファイルを指していれば、受け継いだものと見ない（75）" "75" "$(r=0; bash -c 'exec 7>>"$4"; . "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$LW" "$L1" "$TD/other-file" 2>/dev/null || r=$?; printf '%s' "$r")"
+ck "受け継いだ fd: 子が別の lease のロックを取ると、自分の fd 7 だけを開き直す（親のロックは残る）" "0:75" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0' _ "$PROJECT_DIR" "$LW" "$L2" 2>/dev/null || r=$?; printf '%s:%s' "$r" "$(other_free)")"
 oe_rename_jlock_release
 ck "外すと印を下ろす" "" "$_OE_RENAME_JLOCK_HELD"
 ck "外したあとはほかのプロセスが取れる" "0" "$(other_free)"
@@ -254,6 +264,75 @@ ck "待てば、python3 が外したあとに取れる" "0" "$rc"
 oe_board_lock_release; wait "$PYH" 2>/dev/null || true
 rc=0; oe_board_lock_hold "$TD/nows" 0 2>/dev/null || rc=$?
 ck "作業層が無ければ rc 2" "2" "$rc"
+
+echo "=== (13) #727 I1-3: verb が見る付け替えの状態・文・置き場の確かめ ==="
+SW="$TD/sw"; mkdir -p "$SW/.oe/supervisors/beta"
+US=$'\037'
+st_of() { oe_rename_state "$@" | cut -d "$US" -f1; }
+jput() { oe_supervisor_rename_journal create "$SW" "$1" "$2" >/dev/null; }
+jdel() { rm -f "$(oe_supervisor_rename_journal path "$SW" "$1")"; }
+ck "記録が無ければ none" "none" "$(st_of "$SW" "$L1")"
+ck "none の行も8つの項目を持つ（空の項目を落とさない）" "8:${L1}" "$(oe_rename_state "$SW" "$L1" | awk -F "$US" '{print NF ":" $8}')"
+ck "busy なら、記録がまだ無くても running" "running" "$(st_of "$SW" "$L1" busy)"
+jput "$L1" '{"nonce":"n1","phase":"copying","old_name":"","new_name":"engine","board":"/w/.oe/START-HERE.md","pid":4242}'
+ck "段 copying は stopped" "stopped" "$(st_of "$SW" "$L1")"
+ck "stopped の行は段・元の名前・新しい名前・席の宣言・pid を持つ" "copying||engine|/w/.oe/START-HERE.md|4242" "$(oe_rename_state "$SW" "$L1" | awk -F "$US" '{print $2 "|" $3 "|" $4 "|" $5 "|" $6}')"
+txt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")")"
+ckc "stopped の文は元と新しい名前を出す（名前の無い元は「名前なし」）" "$txt" "統括の名前の付け替え（名前なし から engine へ）が途中で止まっています"
+ckc "stopped の文は打ち直す行を出す" "$txt" "oe register rename --name engine --board /w/.oe/START-HERE.md を打つと、もとの名前に戻すか、付け替えを終えます"
+ttxt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")" take)"
+ckc "take の文は前任に打ってもらうよう出す" "$ttxt" "後継はこの付け替えを打てません。前任に oe register rename --name engine"
+ckc "take の文は owner に確かめて bind する道を出す" "$ttxt" "oe-lease bind --owner-confirmed ${L1}"
+oe_supervisor_rename_journal update "$SW" "$L1" '{"nonce":"n1","phase":"committed","old_name":"","new_name":"engine","board":"/w/.oe/START-HERE.md","pid":4242}' >/dev/null
+ck "段 committed も stopped" "stopped" "$(st_of "$SW" "$L1")"
+oe_supervisor_rename_journal update "$SW" "$L1" '{"nonce":"n1","phase":"closed","old_name":"alpha","new_name":"beta","board":"/w/.oe/supervisors/alpha/START-HERE.md","pid":4242}' >/dev/null
+ck "段 closed は closed" "closed" "$(st_of "$SW" "$L1")"
+ckc "closed の文は診断で、打ち直す行を出す" "$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")")" "診断: 統括の名前の付け替え（alpha から beta へ）のあと、表示の反映（セッション名と登記の label）が済んでいません。oe register rename --name beta"
+oe_supervisor_rename_journal update "$SW" "$L1" '{"nonce":"n1","phase":"weird"}' >/dev/null
+ck "知らない段は unknown" "unknown" "$(st_of "$SW" "$L1")"
+printf 'not json' > "$(oe_supervisor_rename_journal path "$SW" "$L1")"
+ck "読めない記録は unknown" "unknown" "$(st_of "$SW" "$L1")"
+ckc "unknown の文は記録を確かめるコマンドを出す" "$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")")" "jq . $(oe_supervisor_rename_journal path "$SW" "$L1")"
+jdel "$L1"; jput "$L1" '{"nonce":"n1","phase":"copying","old_name":"","new_name":"engine","pid":1}'
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$SW" "$L1" "$TD/sw.ready" 7>&- &
+SWH=$!
+for _ in $(seq 1 50); do [ -e "$TD/sw.ready" ] && break; sleep 0.1; done
+ck "ロックをほかが持っていれば、段によらず running" "running" "$(st_of "$SW" "$L1")"
+rtxt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")")"
+ckc "running の文は lease と pid を出す" "$rtxt" "統括の名前の付け替えが走っています（lease ${L1}・付け替えのプロセス pid 1）"
+ckc "記録の pid が生きていなければ、ロックを持つプロセスを探すコマンドを出す" "$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1" | awk -F "$US" -v OFS="$US" '{$6=99999999; print}')")" "lsof $(oe_supervisor_rename_journal lockfile "$SW" "$L1")"
+ck "verb の hold は、ほかが持っていれば 75" "75" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_verb_hold "$2" "$3"' _ "$PROJECT_DIR" "$SW" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r")"
+kill "$SWH" 2>/dev/null || true; wait "$SWH" 2>/dev/null || true
+ck "持ち主が終われば stopped に戻る" "stopped" "$(st_of "$SW" "$L1")"
+jdel "$L1"
+ck "verb の hold は、記録が無くてもロックのファイルを作って取る" "0:yes" "$(bash -c '. "$1/lib/supervisor-dir.sh"; r=0; oe_rename_verb_hold "$2" "$3" || r=$?; [ -f "$4" ] && f=yes || f=no; printf "%s:%s" "$r" "$f"' _ "$PROJECT_DIR" "$SW" "$L2" "$(oe_supervisor_rename_journal lockfile "$SW" "$L2")" 2>/dev/null 7>&-)"
+ck "verb の hold は、作業層が無ければロックなしで続ける（0）" "0" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_verb_hold "$2" "$3"' _ "$PROJECT_DIR" "$TD/no-ws" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r")"
+ck "verb の hold は、道具が無く記録も無ければロックなしで続ける（0）" "0" "$(r=0; OE_SUPERVISOR_LOCKF="$TD/no-lockf" bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_verb_hold "$2" "$3"' _ "$PROJECT_DIR" "$SW" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r")"
+jput "$L1" '{"nonce":"n1","phase":"copying","old_name":"","new_name":"engine"}'
+ck "verb の hold は、道具が無く記録があれば確かめられない（2）" "2" "$(r=0; OE_SUPERVISOR_LOCKF="$TD/no-lockf" bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_verb_hold "$2" "$3"' _ "$PROJECT_DIR" "$SW" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r")"
+ck "道具が無く記録があれば、状態は unknown" "unknown" "$(OE_SUPERVISOR_LOCKF="$TD/no-lockf" bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_state "$2" "$3" | cut -d "$4" -f1' _ "$PROJECT_DIR" "$SW" "$L1" "$US" 7>&-)"
+jdel "$L1"
+echo "  -- 付け替えで閉じた置き場の新しいパスと、引き継ぎ文書の置き場 --"
+CW="$TD/cw"; mkdir -p "$CW/.oe/supervisors/alpha" "$CW/.oe/supervisors/engine" "$CW/.oe/supervisors/beta"
+CW="$(cd -P "$CW" && pwd -P)"
+printf '{"new_name":"engine","lease_id":"%s","closed":["START-HERE.md","handoff.md"]}\n' "$L1" > "$CW/.oe/.renamed-to"
+printf '{"new_name":"beta","lease_id":"%s","closed":["SEAT.md"]}\n' "$L2" > "$CW/.oe/supervisors/alpha/.renamed-to"
+ck "閉じた名前（席の宣言・古いパスが無い）は新しいパスを出す" "$CW/.oe/supervisors/engine/START-HERE.md" "$(oe_supervisor_moved_path "$CW/.oe/START-HERE.md")"
+: > "$CW/.oe/START-HERE.md"
+ck "古いパスに作り直されていても、新しいパスを出す" "$CW/.oe/supervisors/engine/START-HERE.md" "$(oe_supervisor_moved_path "$CW/.oe/START-HERE.md")"
+ck "集合の名前（board.json）も閉じた名前" "$CW/.oe/supervisors/engine/board.json" "$(oe_supervisor_moved_path "$CW/.oe/board.json")"
+ck "集合の外の名前（子への書面）は閉じた名前でない（1）" "1" "$(r=0; oe_supervisor_moved_path "$CW/.oe/brief-9.md" >/dev/null || r=$?; printf '%s' "$r")"
+ck "名前のある統括の閉じた置き場" "$CW/.oe/supervisors/beta/SEAT.md" "$(oe_supervisor_moved_path "$CW/.oe/supervisors/alpha/SEAT.md")"
+ck "大文字と小文字の違う綴りも閉じた名前" "$CW/.oe/supervisors/engine/Handoff.MD" "$(oe_supervisor_moved_path "$CW/.oe/Handoff.MD")"
+ck "閉じた印の無い置き場は1" "1" "$(r=0; oe_supervisor_moved_path "$CW/.oe/supervisors/engine/handoff.md" >/dev/null || r=$?; printf '%s' "$r")"
+gate() { local o r=0; o="$(oe_supervisor_handoff_gate "$1")" || r=$?; printf '%s|%s' "$r" "$o"; }
+ckc "引き継ぎ文書の閉じた古いパスは止まり、新しいパスを出す" "$(gate "$CW/.oe/handoff.md")" "新しいパスは $CW/.oe/supervisors/engine/handoff.md です。"
+ck "閉じた .oe/ でも、名前のある統括が渡すほかの名前の文書は通る" "0|" "$(gate "$CW/.oe/ws48.md")"
+ckc "作業層の直下の . で始まる名前は止まる" "$(gate "$SW/.oe/.supervisor-rename-$L1.json")" "1|引き継ぎ文書の名前（.supervisor-rename-$L1.json）が . で始まります"
+ckc "統括ごとのフォルダの . で始まる名前も止まる" "$(gate "$SW/.oe/supervisors/beta/.renamed-to")" "1|"
+ckc "まだ無い統括のフォルダの . で始まる名前も止まる" "$(gate "$SW/.oe/supervisors/gamma/.x")" "1|"
+ck "作業層の外の . で始まる名前は通る" "0|" "$(gate "$TD/.handoff-outside.md")"
+ck "作業層のほかの場所（.oe/tmp/）の . で始まる名前は通る" "0|" "$(mkdir -p "$SW/.oe/tmp"; gate "$SW/.oe/tmp/.x.md")"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="

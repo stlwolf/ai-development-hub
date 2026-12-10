@@ -33,6 +33,11 @@
 #   oe_supervisor_rename_journal <操作> ...           — 付け替えの記録を読み書きする（DJ-3）
 #   oe_supervisor_closed_read / _write / _name        — 閉じた印（.renamed-to）を読み書きし、閉じた名前かを見る（DJ-5・DJ-10）
 #   oe_rename_jlock_hold / _release / _free           — 記録の横のロック（flock(2)・fd 7。DJ-3 の「ロックの決まり」）
+#   oe_rename_verb_hold <ws> <lease_id>               — 名前を読んで登記かセッション名を書く verb が、記録の横のロックを持つ
+#   oe_rename_state <ws> <lease_id>                   — verb が lease を決めた直後に、その lease の付け替えの状態を見る（DJ-3）
+#   oe_rename_state_text <状態の行> [take]            — 付け替えの状態から、止まるときの文か診断の文を出す
+#   oe_supervisor_moved_path <パス>                   — 付け替えで閉じた置き場の閉じた名前なら、新しいパスを出す（DJ-10）
+#   oe_supervisor_handoff_gate <引き継ぎ文書>         — prepare と start が書く前に、文書の置き場を確かめる（DJ-10）
 #   oe_board_lock_hold / _release                     — 判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock(2)・fd 8）
 #
 # シェルオプションに正しさを依存させない（bash 3.2 でも同じに動く書き方にする）。
@@ -411,9 +416,22 @@ _oe_sd_lockf_ready() {
   [ -x "$OE_SUPERVISOR_LOCKF" ] || { echo "ロックの道具（${OE_SUPERVISOR_LOCKF}）が無い。付け替えのロックは macOS の lockf(1) で取る" >&2; return 2; }
 }
 
+# _oe_sd_fd7_is <ロックのファイル>
+#   fd 7 が開いていて、そのロックのファイルを指していれば 0（デバイスと inode で比べる）。親の verb が記録の横のロックを持った
+#   まま子のプロセス（oe-register・oe-lease）を起こすと、子は fd 7 を受け継ぐ。印は export しないので、子は印でなくこの照合で
+#   受け継いだ fd を見分け、その fd で試し直す（同じ「開いたファイル」なので、親が持っていれば成功する）。macOS の stat は、
+#   ファイルを渡さないと標準入力を fstat する。
+_oe_sd_fd7_is() {
+  local a b
+  a="$( (stat -f '%d:%i' <&7) 2>/dev/null )" || return 1
+  b="$(stat -f '%d:%i' "${1:-}" 2>/dev/null)" || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 # oe_rename_jlock_hold <ws> <lease_id> <待つ秒>
 #   記録の横のロックを fd 7 で取り、持っている印（_OE_RENAME_JLOCK_HELD）を立てる。ロックのファイルが無ければ作る。
 #   もう同じ lease の印を持っていれば、その fd で取り直す（同じ「開いたファイル」なので、持っていれば成功する）。
+#   印が無くても、fd 7 が同じロックのファイルを指していれば（親の verb から受け継いだ fd）、開き直さずにその fd で取る。
 oe_rename_jlock_hold() {
   local ws="${1:-}" lid="${2:-}" t="${3:-0}" lf rc=0
   case "$t" in ''|*[!0-9]*) return 2 ;; esac
@@ -425,6 +443,14 @@ oe_rename_jlock_hold() {
       return 0
     fi
     echo "記録の横のロックを、もう別の lease（${_OE_RENAME_JLOCK_HELD%% *}）で持っている" >&2; return 2
+  fi
+  if _oe_sd_fd7_is "$lf"; then
+    "$OE_SUPERVISOR_LOCKF" -s -t "$t" 7 2>/dev/null || rc=$?
+    case "$rc" in
+      0)  _OE_RENAME_JLOCK_HELD="$lid 7"; return 0 ;;
+      75) return 75 ;;
+      *)  echo "記録の横のロック（${lf}）を、受け継いだ fd で取れない（lockf の終了コード ${rc}）" >&2; return 2 ;;
+    esac
   fi
   [ -d "${ws%/}/.oe" ] || { echo "作業層（${ws%/}/.oe）が無い" >&2; return 2; }
   if [ -L "$lf" ] || { [ -e "$lf" ] && [ ! -f "$lf" ]; }; then
@@ -448,7 +474,8 @@ oe_rename_jlock_release() {
 
 # oe_rename_jlock_free <ws> <lease_id>
 #   その lease の付け替えが走っていないかを、記録の横のロックを待たずに試して確かめる（fd 6 で開いてすぐ外す）。持っている印が
-#   その lease なら、印の fd で試し直す（自分で持っているので走っていないと読む）。ロックのファイルが無ければ走っていない。
+#   その lease なら、印の fd で試し直す（自分で持っているので走っていないと読む）。印が無くても、fd 7 が同じロックのファイルを
+#   指していれば（親の verb から受け継いだ fd）、その fd で試す。ロックのファイルが無ければ走っていない。
 #   rc: 0 走っていない / 75 走っている（ほかが持っている）/ 2 確かめられない
 oe_rename_jlock_free() {
   local ws="${1:-}" lid="${2:-}" lf rc=0
@@ -461,6 +488,14 @@ oe_rename_jlock_free() {
   if [ ! -e "$lf" ] && [ ! -L "$lf" ]; then return 0; fi
   [ -f "$lf" ] && [ ! -L "$lf" ] || { echo "記録の横のロックのファイルの場所（${lf}）に通常のファイルでないものがある" >&2; return 2; }
   _oe_sd_lockf_ready || return 2
+  if [ -z "$_OE_RENAME_JLOCK_HELD" ] && _oe_sd_fd7_is "$lf"; then
+    "$OE_SUPERVISOR_LOCKF" -s -t 0 7 2>/dev/null || rc=$?
+    case "$rc" in
+      0)  return 0 ;;
+      75) return 75 ;;
+      *)  echo "記録の横のロック（${lf}）を、受け継いだ fd で確かめられない（lockf の終了コード ${rc}）" >&2; return 2 ;;
+    esac
+  fi
   { exec 6>>"$lf"; } 2>/dev/null || { echo "記録の横のロックのファイル（${lf}）を開けない" >&2; return 2; }
   "$OE_SUPERVISOR_LOCKF" -s -t 0 6 2>/dev/null || rc=$?
   exec 6>&-
@@ -469,6 +504,144 @@ oe_rename_jlock_free() {
     75) return 75 ;;
     *)  echo "記録の横のロック（${lf}）を確かめられない（lockf の終了コード ${rc}）" >&2; return 2 ;;
   esac
+}
+
+# oe_rename_verb_hold <ws> <lease_id>
+#   統括の lease の名前を読んで登記の label かセッション名の要求を書く verb（oe register root・take・recover）が、名前を読む前に
+#   記録の横のロックを待たずに試し、取れたら持つ（DJ-3 の「いつまで持つか」。登記とセッション名の要求を書き終えるまで持ち、
+#   oe_rename_jlock_release で外す。外し忘れても、プロセスが終われば OS が外す）。記録があってもなくても試し、ロックのファイルが
+#   無ければ作る。名前を読んだあとで付け替えが最後まで済み、そのあとで元の名前を書く形を作らないためである。
+#   作業層が無いか、ロックの道具が無くて記録も無ければ、ロックなしで続ける（付け替えは作業層とこの道具が無いと走らない）。
+#   rc: 0 取れた・ロックなしで続ける / 75 付け替えが走っている / 2 確かめられない（理由を stderr に1行）
+oe_rename_verb_hold() {
+  local ws="${1:-}" lid="${2:-}" jf
+  jf="$(oe_supervisor_rename_journal path "$ws" "$lid")" || return 2
+  [ -d "${ws%/}/.oe" ] || return 0
+  if [ ! -x "$OE_SUPERVISOR_LOCKF" ] && [ ! -e "$jf" ] && [ ! -L "$jf" ]; then return 0; fi
+  oe_rename_jlock_hold "$ws" "$lid" 0
+}
+
+# oe_rename_state <ws> <lease_id> [busy]
+#   verb が lease を決めた直後に、その lease の付け替えの記録を見る（#727・DJ-3 の「落ちたあと」）。何も書かない。記録が
+#   あるときだけ、記録の横のロックを待たずに試す（付け替えをしていないリポジトリの verb は新しい道具を要らない）。
+#   busy は、呼ぶ側が記録の横のロックを試して取れなかったことを示す。記録の有無によらず running にする（付け替えはロックを
+#   取ってから記録を置くので、ロックが取れないのに記録がまだ無い形がある）。
+#   出力（1行・US 区切り。空の項目があるのでタブで区切らない）:
+#     <状態> <段> <元の名前> <新しい名前> <席の宣言> <pid> <記録のパス> <lease_id>
+#     状態: none 記録が無い / running 付け替えが走っている（記録の横のロックが取れない）/ stopped 段が copying か committed
+#           / closed 段が closed / unknown 記録が読めないか、走っているかを確かめられない
+#   rc: 0（状態は出力で見る）/ 2 呼び方の誤り
+oe_rename_state() {
+  local ws="${1:-}" lid="${2:-}" jf j rc=0 st ph="" old="" new="" board="" pid="" us=$'\037'
+  jf="$(oe_supervisor_rename_journal path "$ws" "$lid")" || return 2
+  if [ "${3:-}" = busy ] && [ ! -e "$jf" ] && [ ! -L "$jf" ]; then
+    printf '%s\n' "running${us}${us}${us}${us}${us}${us}${jf}${us}${lid}"; return 0
+  fi
+  if [ ! -e "$jf" ] && [ ! -L "$jf" ]; then
+    printf '%s\n' "none${us}${us}${us}${us}${us}${us}${jf}${us}${lid}"; return 0
+  fi
+  if [ "${3:-}" = busy ]; then rc=75; else oe_rename_jlock_free "$ws" "$lid" 2>/dev/null || rc=$?; fi
+  j="$(oe_supervisor_rename_journal read "$ws" "$lid" 2>/dev/null)" || j=""
+  if [ -n "$j" ]; then
+    ph="$(printf '%s' "$j" | jq -r '(.phase // "") | tostring' | tr -d '\n\037')"
+    old="$(printf '%s' "$j" | jq -r '(.old_name // "") | tostring' | tr -d '\n\037')"
+    new="$(printf '%s' "$j" | jq -r '(.new_name // "") | tostring' | tr -d '\n\037')"
+    board="$(printf '%s' "$j" | jq -r '(.board // "") | tostring' | tr -d '\n\037')"
+    pid="$(printf '%s' "$j" | jq -r '(.pid // "") | tostring' | tr -d '\n\037')"
+  fi
+  if [ "$rc" -eq 75 ]; then st=running
+  elif [ "$rc" -ne 0 ] || [ -z "$j" ]; then st=unknown
+  else
+    case "$ph" in copying|committed) st=stopped ;; closed) st=closed ;; *) st=unknown ;; esac
+  fi
+  printf '%s\n' "${st}${us}${ph}${us}${old}${us}${new}${us}${board}${us}${pid}${us}${jf}${us}${lid}"
+}
+
+# oe_rename_state_text <状態の行> [take]
+#   oe_rename_state の行から、止まるときの文（running・stopped・unknown）か診断の文（closed。先頭は「診断:」）を1行ずつ出す。
+#   none なら何も出さない。take を渡すと、stopped の文を後継向けにする（後継は付け替えを打てない）。
+oe_rename_state_text() {
+  local line="${1:-}" mode="${2:-}" st ph old new board pid jf lid lf oldd cmd
+  IFS=$'\037' read -r st ph old new board pid jf lid <<EOF
+$line
+EOF
+  oldd="${old:-名前なし}"
+  cmd="oe register rename --name ${new:-<新しい名前>} --board ${board:-<席の宣言>}"
+  case "$st" in
+    running)
+      lf="${jf%.json}.lock"
+      printf '%s\n' "統括の名前の付け替えが走っています（lease ${lid}・付け替えのプロセス pid ${pid:-不明}）。"
+      case "$pid" in
+        ''|*[!0-9]*) ;;
+        *) if ! kill -0 "$pid" 2>/dev/null; then
+             printf '%s\n' "付け替えのプロセスは終わっていますが、ほかの処理が付け替えのロックを持っています。持っているプロセスは lsof ${lf} で探せます。"
+           fi ;;
+      esac
+      printf '%s\n' "終わるのを待ってから、もう一度打ってください。" ;;
+    stopped)
+      printf '%s\n' "統括の名前の付け替え（${oldd} から ${new:-?} へ）が途中で止まっています（lease ${lid}・段 ${ph}）。"
+      if [ "$mode" = take ]; then
+        printf '%s\n' "後継はこの付け替えを打てません。前任に ${cmd} を打ってもらってください（もとの名前に戻すか、付け替えを終えます）。"
+        printf '%s\n' "前任が終わっていれば、owner に確かめてから oe-lease bind --owner-confirmed ${lid} で lease を自分に結び、そのあとで同じ行を打ちます。"
+      else
+        printf '%s\n' "${cmd} を打つと、もとの名前に戻すか、付け替えを終えます。そのあとで、もう一度打ってください。"
+      fi ;;
+    closed)
+      printf '%s\n' "診断: 統括の名前の付け替え（${oldd} から ${new:-?} へ）のあと、表示の反映（セッション名と登記の label）が済んでいません。${cmd} を打ち直してください。" ;;
+    unknown)
+      printf '%s\n' "統括の名前の付け替えの記録（${jf}）が読めないか、付け替えが走っているかを確かめられません。記録の中身は jq . ${jf} で確かめられます。" ;;
+  esac
+  return 0
+}
+
+# oe_supervisor_moved_path <パス>
+#   パス（無くてよい）のフォルダに閉じた印があり、名前が閉じた名前に当たれば 0 で、付け替えたあとの新しいパスを出す
+#   （<ws>/.oe/supervisors/<新しい名前>/<同じ名前>）。新しい名前かワークスペースが読めなければ、0 で何も出さない。
+#   閉じた名前でなければ 1。ファイルが在っても無くても同じに見る（古いパスに作り直されたファイルも、閉じた名前に当たる）。
+oe_supervisor_moved_path() {
+  local p="${1:-}" d b newn pl pws
+  [ -n "$p" ] || return 1
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  d="${p%/*}"; b="${p##*/}"; [ -n "$d" ] || d=/
+  [ -d "$d" ] || return 1
+  newn="$(oe_supervisor_closed_name "$d" "$b" 2>/dev/null)" || return 1
+  [ -n "$newn" ] || return 0
+  pl="$(oe_supervisor_place_of "$p" 2>/dev/null)" || return 0
+  pws="${pl%%$'\t'*}"
+  [ -n "$pws" ] || return 0
+  printf '%s\n' "${pws%/}/.oe/${OE_SUPERVISOR_DIRNAME}/${newn}/${b}"
+}
+
+# oe_supervisor_handoff_gate <引き継ぎ文書の正規化した絶対パス>
+#   oe handoff prepare と start が、引き継ぎ文書を書く・送る前に置き場を確かめる（#727・DJ-10）。何も書かない。
+#   - 文書が作業層の .oe/ の直下か統括ごとのフォルダの中にあり、名前が . で始まれば止まる（付け替えの記録・記録の横のロック・
+#     閉じた印を、引き継ぎ文書の書き込みですり替えないため）。
+#   - 文書のフォルダに閉じた印があり、名前が閉じた名前に当たれば止まり、新しいパスを出す（閉じた置き場にひな形を作り直さない）。
+#   rc: 0 使える / 1 使えない（理由を stdout に1行・閉じた名前なら2行目に新しいパス）
+oe_supervisor_handoff_gate() {
+  local h="${1:-}" pl pkind base hdir np
+  [ -n "$h" ] || return 1
+  base="${h##*/}"; hdir="${h%/*}"; [ -n "$hdir" ] || hdir=/
+  if pl="$(oe_supervisor_place_of "$h" 2>/dev/null)"; then
+    pkind="${pl#*$'\t'}"; pkind="${pkind%%$'\t'*}"
+    case "$pkind" in
+      root|sup|sup-new)
+        case "$base" in
+          .*) printf '%s\n' "引き継ぎ文書の名前（${base}）が . で始まります。作業層の中では、. で始まる名前は付け替えの記録と印に使うので、引き継ぎ文書には使えません。"
+              return 1 ;;
+        esac ;;
+    esac
+  fi
+  if np="$(oe_supervisor_moved_path "$h")"; then
+    printf '%s\n' "引き継ぎ文書（${base}）の置き場（${hdir}）は、統括の名前の付け替えで閉じています。閉じた置き場には書きません。"
+    if [ -n "$np" ]; then
+      printf '%s\n' "新しいパスは ${np} です。"
+    else
+      printf '%s\n' "新しいパスは、閉じた印（${hdir}/${OE_SUPERVISOR_CLOSED_MARK}）から読めませんでした。"
+    fi
+    return 1
+  fi
+  return 0
 }
 
 # oe_board_lock_hold <ws> <待つ秒>

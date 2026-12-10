@@ -31,6 +31,9 @@
 #                  --owner-confirmed（owner が確かめた）を求める（DJ-7）。
 #   whoami         環境変数（OE_LEASE_ID・OE_GENERATION）か、自分の CLAUDE_CODE_SESSION_ID で、自分の lease を出す。
 #   resolve        いまの generation の binding と照らしたペインを出す（照らせなければ出さない）。
+#   close          統括の lease の付け替えの記録があれば（#727・DJ-3）、記録の横のロックを待たずに試してから、lease のロックの
+#                  中で記録を確かめる。付け替えが走っているか、途中で止まっていれば閉じずに exit 13 で止まる。段が closed なら
+#                  閉じたあとで記録を消す（閉じた lease の表示は要らない）。
 #   gc             閉じた lease と、古い heartbeat の sidecar を消す（.hb.* は触らない）。既定 30 日。
 #   adopt          一度だけの取り込み（#577 PR-2・DJ-11）。いまの tmux server の registry の記録ごとに、ペインの
 #                  フォアグラウンドのプロセスをキーにして lease を作り binding を書き、registry の親子から親を書く。
@@ -43,6 +46,7 @@
 #   5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している
 #   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ）
 #   11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い）
+#   13 統括の名前の付け替えが走っているか、途中で止まっている（#727）
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -219,8 +223,47 @@ case "$cmd" in
     ;;
   close)
     id="${1:-}"; [ -n "$id" ] || { err "close requires a lease_id"; exit 2; }
-    rc=0; oe_lease_close "$id" || rc=$?
-    case "$rc" in 0) ;; 1) err "lease ${id} は無いか、もう閉じています"; exit 1 ;; *) exit "$rc" ;; esac
+    # 統括の lease の付け替えの記録があれば（#727・DJ-3）、lease のロックより先に記録の横のロックを待たずに試し、閉じて記録を
+    # 消し終えるまで持つ。lease のロックの中でも記録を確かめる（oe_lease_close の stopped-rename）。
+    cws=""; cst=""; cnonce=""
+    if ccur="$(oe_lease_get "$id" 2>/dev/null)" && [ "$(printf '%s' "$ccur" | jq -r '.kind // ""')" = "supervisor" ]; then
+      cws="$(printf '%s' "$ccur" | jq -r '.workspace // ""')"
+      cjf="$(oe_supervisor_rename_journal path "$cws" "$id" 2>/dev/null)" || cjf=""
+      if [ -n "$cjf" ] && { [ -e "$cjf" ] || [ -L "$cjf" ]; }; then
+        rc=0; oe_rename_jlock_hold "$cws" "$id" 0 || rc=$?
+        case "$rc" in
+          0)  ;;
+          75) cst="$(oe_rename_state "$cws" "$id" busy)" || cst=""
+              while IFS= read -r line; do [ -n "$line" ] && err "$line"; done <<< "$(oe_rename_state_text "$cst")"
+              err "lease ${id} を閉じていません"; exit 13 ;;
+          *)  err "付け替えの記録の横のロックを確かめられないので、lease ${id} を閉じていません"; exit 2 ;;
+        esac
+        cst="$(oe_rename_state "$cws" "$id")" || cst=""
+        case "${cst%%$'\037'*}" in
+          closed) cnonce="$(oe_supervisor_rename_journal read "$cws" "$id" 2>/dev/null | jq -r '.nonce // ""' 2>/dev/null)" || cnonce="" ;;
+          *) while IFS= read -r line; do [ -n "$line" ] && err "$line"; done <<< "$(oe_rename_state_text "$cst")"
+             err "lease ${id} を閉じていません"; exit 13 ;;
+        esac
+      fi
+    fi
+    rc=0; oe_lease_close "$id" stopped-rename || rc=$?
+    case "$rc" in
+      0) ;;
+      1) err "lease ${id} は無いか、もう閉じています"; exit 1 ;;
+      13|15) cst="$(oe_rename_state "$cws" "$id" 2>/dev/null)" || cst=""
+             while IFS= read -r line; do [ -n "$line" ] && err "$line"; done <<< "$(oe_rename_state_text "$cst")"
+             err "lease ${id} を閉じていません"; exit 13 ;;
+      *) exit "$rc" ;;
+    esac
+    # 段が closed の記録は、閉じたあとで、記録の横のロックの中で読み直し、段と nonce が同じときだけ消す。
+    if [ -n "$cnonce" ]; then
+      if oe_supervisor_rename_journal remove "$cws" "$id" "$cnonce" closed 2>/dev/null; then
+        printf '%s\n' "lease ${id} の付け替えの記録（段 closed）を消しました" >&2
+      else
+        err "lease ${id} は閉じましたが、付け替えの記録（段 closed）を消せませんでした（$(oe_supervisor_rename_journal path "$cws" "$id")）"
+      fi
+    fi
+    oe_rename_jlock_release
     ;;
   gc)
     days=30; dry=""

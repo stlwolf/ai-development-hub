@@ -103,6 +103,41 @@ session_title_root_best_effort() {
   fi
 }
 
+# root: 自分の統括の lease がもうあれば、名前を読む前に記録の横のロックを待たずに試して持ち、その lease の付け替えの記録を見る
+# （#727・DJ-3）。付け替えが走っているか途中で止まっていれば、何も書かずに exit 1。段が closed なら診断を出して続ける。ロックは
+# 登記とセッション名の要求を書き終えたあとで外す（名前を読んだあとで付け替えが最後まで済み、そのあとで元の名前を書く形を
+# 作らないため）。中で起こす oe-lease は fd を受け継ぎ、同じロックを持っているものとして書く。lease がまだ無ければ何もしない。
+root_rename_gate() {
+  declare -F oe_rename_verb_hold >/dev/null 2>&1 || return 0
+  [[ -n "${OE_LEASE_DIR:-}" ]] || return 0
+  local me lid="" cur lws rc st started line
+  if me="$(oe_lease_whoami 2>/dev/null)"; then lid="$(printf '%s' "$me" | jq -r '.lease_id // ""' 2>/dev/null)" || lid=""; fi
+  if [[ -z "$lid" && -n "${CLAUDE_PID:-}" ]] && started="$(oe_tpi_proc_started "$CLAUDE_PID" 2>/dev/null)"; then
+    lid="$(oe_lease_find_by_binding "$CLAUDE_PID" "$started" 2>/dev/null)" || lid=""
+    [[ "$(printf '%s\n' "$lid" | grep -c .)" -eq 1 ]] || lid=""
+  fi
+  [[ -n "$lid" ]] || return 0
+  cur="$(oe_lease_get "$lid" 2>/dev/null)" || return 0
+  [[ "$(printf '%s' "$cur" | jq -r '.kind // ""')" == "supervisor" ]] || return 0
+  lws="$(printf '%s' "$cur" | jq -r '.workspace // ""')"
+  [[ -n "$lws" ]] || return 0
+  rc=0; oe_rename_verb_hold "$lws" "$lid" || rc=$?
+  case "$rc" in
+    0)  st="$(oe_rename_state "$lws" "$lid")" || st="" ;;
+    75) st="$(oe_rename_state "$lws" "$lid" busy)" || st="" ;;
+    *)  echo "oe-register: 付け替えの記録の横のロックを確かめられないので、lease も登記も書いていません（lease ${lid}）" >&2; exit 1 ;;
+  esac
+  case "${st%%$'\037'*}" in
+    none) return 0 ;;
+    closed)
+      while IFS= read -r line; do [[ -n "$line" ]] && echo "oe-register: ${line}" >&2; done <<< "$(oe_rename_state_text "$st")"
+      return 0 ;;
+  esac
+  while IFS= read -r line; do [[ -n "$line" ]] && echo "oe-register: ${line}" >&2; done <<< "$(oe_rename_state_text "$st")"
+  echo "oe-register: lease も登記も書いていません" >&2
+  exit 1
+}
+
 # root で名前（--name）があるとき、登記を書く前に名前つきの lease を確保する（#671 DJ-3）。
 # 自分の lease がもうあれば、その名前が同じであることだけを確かめる（付け替えない）。無ければ oe-lease create --root --name で
 # 作る。名前の重なりと予約は oe-lease が共通のロックの中で確かめる。確保できなければ exit 1 で、登記も lease も書かない。
@@ -400,6 +435,7 @@ if [[ "$MODE" == root ]]; then
   # lease の label と登記の label を分ける（#671 DJ-8）。名前の無い root は、どちらもいまと同じ LABEL。
   # 名前のある root は、lease の label を cockpit のまま、登記の label を `cockpit <名前>` にする。
   LEASE_LABEL="$LABEL"
+  root_rename_gate
   supervisor_name_prepare
   if [[ -n "$SNAME" ]]; then
     LEASE_LABEL="cockpit"
@@ -420,6 +456,7 @@ if [[ "$MODE" == root ]]; then
   echo "oe-register: registered ${SELF} as root${LABEL:+ (label: ${LABEL})}" >&2
   lease_root_best_effort || true
   session_title_root_best_effort || true
+  if declare -F oe_rename_jlock_release >/dev/null 2>&1; then oe_rename_jlock_release; fi
   warn_unnamed_peer || true
   vitals_status_root_best_effort || true
   exit 0

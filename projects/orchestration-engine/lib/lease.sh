@@ -689,8 +689,13 @@ oe_lease_set_parent() {
 }
 
 # --- 閉じる ---
+# oe_lease_close <lease_id> [stopped-rename]
+#   stopped-rename を渡すと（oe-lease close のコマンドが渡す）、lease のロックの中で、その lease の付け替えの記録を見て、段が
+#   copying か committed か、記録が読めなければ、閉じずに 15 を返す（#727・DJ-3。記録を確かめてから lease を閉じるまでの
+#   あいだに、付け替えが lease の名前を書き換える形を作らないため）。lease を作れなかったときに中から閉じる処理は渡さない。
+#   rc: 0 閉じた / 1 無いか、もう閉じている / 2 / 4 ロック / 13 付け替えが走っている / 15 付け替えが途中で止まっている
 oe_lease_close() {
-  local id="${1:-}" file lock rc=0 cur
+  local id="${1:-}" file lock rc=0 cur cws jf ph
   _oe_lease_valid_id "$id" || return 2
   _oe_lease_ready || return 2
   file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
@@ -698,6 +703,13 @@ oe_lease_close() {
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
   [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
+  if [ "$rc" -eq 0 ] && [ "${2:-}" = "stopped-rename" ]; then
+    cws="$(printf '%s' "$cur" | jq -r '.workspace // ""' 2>/dev/null)" || cws=""
+    if [ -n "$cws" ] && jf="$(oe_supervisor_rename_journal path "$cws" "$id" 2>/dev/null)" && { [ -e "$jf" ] || [ -L "$jf" ]; }; then
+      ph="$(oe_supervisor_rename_journal read "$cws" "$id" 2>/dev/null | jq -r '.phase // ""' 2>/dev/null)" || ph=""
+      case "$ph" in closed) ;; *) rc=15 ;; esac
+    fi
+  fi
   if [ "$rc" -eq 0 ]; then
     if [ "$(printf '%s' "$cur" | jq -r '.state')" = "closed" ]; then rc=1
     else

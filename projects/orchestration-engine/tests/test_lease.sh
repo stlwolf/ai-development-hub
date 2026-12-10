@@ -106,6 +106,7 @@ printf '%s\n' "%1 /dev/ttys001" "%2 /dev/ttys002" "%3 /dev/ttys003" "%4 /dev/tty
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
 rc_of() { local r=0; "$@" >/dev/null 2>&1 || r=$?; printf '%s' "$r"; }
+ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 TAB="$(printf '\t')"
 
 echo "=== (1) プロセスの生死は3つの値 ==="
@@ -770,6 +771,47 @@ ck "create --root: 自分を binding に書けなければ失敗する（claude 
 ck "create --root: 書けなかった名前の無い lease も、開いたまま残さない" "0" "$(nopen_unnamed "$WN4")"
 ck "create --root: 作ってから閉じた（陽性対照の1本と合わせて閉じた lease が2本）" "2" "$(w="$(cd -P "$WN4" && pwd -P)"; for f in "$OE_LEASE_DIR"/*.json; do lw="$(jq -r 'select(.state=="closed" and .kind=="supervisor") | .workspace' "$f")"; [ -n "$lw" ] && [ "$(cd -P "$lw" && pwd -P)" = "$w" ] && echo x; done | grep -c . || true)"
 ck "名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
+
+echo "=== (9f) #727 I1-3: oe-lease close は、付け替えが走っているか途中で止まっている統括の lease を閉じない ==="
+WF="$_TMP_DIR/ws-f"; mkdir -p "$WF/.oe"
+nf() { oe_lease_create supervisor cockpit "$WF" "" 1 "" "$1"; }
+fstate() { jq -r '.state' "$OE_LEASE_DIR/$1.json"; }
+fjp() { oe_supervisor_rename_journal path "$WF" "$1"; }
+fj() { # <lease_id> <段> — 付け替えの記録を lib の関数で置く（前の記録は消す）
+  rm -f "$(fjp "$1")"
+  oe_supervisor_rename_journal create "$WF" "$1" "$(jq -cn --arg l "$1" --arg p "$2" \
+    '{lease_id:$l, generation:1, nonce:"nf", pid:999999, old_name:"fa", new_name:"fb", board:"/w/.oe/supervisors/fa/START-HERE.md", phase:$p}')" >/dev/null; }
+fclose() { local o r=0; o="$("$OE_LEASE_BIN" close "$1" 2>&1)" || r=$?; FOUT="$o"; printf '%s:%s' "$r" "$(fstate "$1")"; }
+F1="$(nf fa)"
+fj "$F1" copying
+ck "段 copying の記録があれば exit 13 で閉じない" "13:open" "$(fclose "$F1")"
+fclose "$F1" >/dev/null
+ckc "途中で止まっていると出す" "$FOUT" "統括の名前の付け替え（fa から fb へ）が途中で止まっています（lease ${F1}・段 copying）"
+ckc "閉じていないと出す" "$FOUT" "lease ${F1} を閉じていません"
+fj "$F1" committed
+ck "段 committed も exit 13 で閉じない" "13:open" "$(fclose "$F1")"
+fj "$F1" weird
+ck "知らない段も exit 13 で閉じない" "13:open" "$(fclose "$F1")"
+printf 'not json' > "$(fjp "$F1")"
+ck "読めない記録も exit 13 で閉じない" "13:open" "$(fclose "$F1")"
+fj "$F1" closed
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$WF" "$F1" "$_TMP_DIR/hold-f.ready" &
+HOLDF=$!
+for _ in $(seq 1 50); do [ -e "$_TMP_DIR/hold-f.ready" ] && break; sleep 0.1; done
+ck "記録の横のロックをほかが持っていれば、段が closed でも exit 13 で閉じない（走っている）" "13:open" "$(fclose "$F1")"
+fclose "$F1" >/dev/null
+ckc "走っていると出す" "$FOUT" "統括の名前の付け替えが走っています（lease ${F1}"
+kill "$HOLDF" 2>/dev/null || true; wait "$HOLDF" 2>/dev/null || true
+ck "段 closed の記録なら閉じる" "0:closed" "$(fclose "$F1")"
+ck "閉じたら段 closed の記録を消す" "no" "$([ -e "$(fjp "$F1")" ] && echo yes || echo no)"
+ck "記録の横のロックのファイルは消さずに残す" "yes" "$([ -f "$(oe_supervisor_rename_journal lockfile "$WF" "$F1")" ] && echo yes || echo no)"
+F2="$(nf fc)"
+ck "記録が無ければ、いままでどおり閉じる" "0:closed" "$(fclose "$F2")"
+ck "記録が無ければ、記録の横のロックのファイルを作らない" "no" "$([ -e "$(oe_supervisor_rename_journal lockfile "$WF" "$F2")" ] && echo yes || echo no)"
+F3="$(nf fd)"; fj "$F3" copying
+ck "lib: stopped-rename を付けると、段 copying の記録では閉じない（15）" "15:open" "$(r=0; oe_lease_close "$F3" stopped-rename >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
+ck "lib: 付けなければ、いままでどおり閉じる（打ち直しは verb が扱う）" "0:closed" "$(r=0; oe_lease_close "$F3" >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
+rm -f "$(fjp "$F3")"
 
 echo "=== (10) 本物に届く経路が無い ==="
 ck "ps と tmux は偽物だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
