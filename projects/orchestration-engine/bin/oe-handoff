@@ -572,6 +572,9 @@ cmd_prepare() {
   HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
     err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れません）。文書は書いていません"
     exit 2; }
+  # . で始まる名前と閉じた置き場も、親を作ったあとの実のパスでもう一度照らす（#727・実装SO の4回目の指摘）。親を作る前の
+  # 正規化は、無い部分の `..` を文字の上で畳むので、symlink の先で `..` をたどるパスでは、書く先と違う場所を照らしている。
+  _handoff_gate_stop "$HANDOFF_ABS" "prepare" "$OUT"
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
     err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。文書は書いていません"
@@ -910,30 +913,36 @@ cmd_take() {
     report_and_exit 1
   }
 
-  # 自分の統括の lease の ID を出す（決まらなければ何も出さない）。lease を進める前の「席は既に自分」の分岐で使う。
-  # binding で1件に決まらなければ、binding の候補と whoami の lease をすべて出す（呼ぶ側はすべてを確かめる。whoami だけを見ると、
-  # 環境変数や会話の ID が別の lease を指したとき、自分の lease の付け替えを見落とす・実装SO の2回目の指摘）。
-  take_self_lease() {
-    local sp ss sl="" w
-    sp="${CLAUDE_PID:-}"
-    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)"; then
-      sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" || sl=""
-      if [ "$(printf '%s\n' "$sl" | grep -c .)" -eq 1 ]; then printf '%s\n' "$sl"; return 0; fi
-    fi
-    w="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || w=""
-    sl="$(printf '%s\n%s\n' "$sl" "$w" | awk 'NF && !seen[$0]++')"
-    # このワークスペースの統括の lease に絞る（ほかのワークスペースの付け替えで止まらず、そこにロックのファイルを作らない・
-    # 実装SO の3回目の指摘）。絞って1件も残らなければ、候補をすべて出す。
-    local x xc mine=""
+  # このワークスペースの統括の lease だけを、渡された順に出す（take_self_lease が候補を絞るのに使う）。
+  take_mine_of() {
+    local x xc
     while IFS= read -r x; do
       [ -n "$x" ] || continue
       xc="$(oe_lease_get "$x" 2>/dev/null)" || continue
       [ "$(printf '%s' "$xc" | jq -r '.kind // ""')" = supervisor ] || continue
       _same_dir "$(printf '%s' "$xc" | jq -r '.workspace // ""')" "$WORKSPACE" || continue
-      mine="${mine}${x}
-"
-    done <<< "$sl"
-    if [ -n "$mine" ]; then printf '%s' "$mine"; else printf '%s\n' "$sl"; fi
+      printf '%s\n' "$x"
+    done <<< "${1:-}"
+  }
+
+  # 自分の統括の lease の ID を出す（決まらなければ何も出さない）。lease を進める前の「席は既に自分」の分岐で使う。
+  # 候補は、このワークスペースの統括の lease に絞る（ほかのワークスペースの付け替えで止まらず、そこにロックのファイルを作らない・
+  # 実装SO の3回目と4回目の指摘）。絞った binding の候補が1件なら、それだけを出す。そうでなければ、binding の候補と whoami の
+  # lease を絞ってすべて出す（呼ぶ側はすべてを確かめる。whoami だけを見ると、環境変数や会話の ID が別の lease を指したとき、
+  # 自分の lease の付け替えを見落とす・実装SO の2回目の指摘）。絞って1件も残らなければ（worktree の中で -w を付けずに打つと、
+  # lease のワークスペースと違う）、絞らずにすべて出す。
+  take_self_lease() {
+    local sp ss sl="" w bm all m
+    sp="${CLAUDE_PID:-}"
+    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)"; then
+      sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" || sl=""
+      bm="$(take_mine_of "$sl")"
+      if [ "$(printf '%s\n' "$bm" | grep -c .)" -eq 1 ]; then printf '%s\n' "$bm"; return 0; fi
+    fi
+    w="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || w=""
+    all="$(printf '%s\n%s\n' "$sl" "$w" | awk 'NF && !seen[$0]++')"
+    m="$(take_mine_of "$all")"
+    if [ -n "$m" ]; then printf '%s\n' "$m"; else printf '%s\n' "$all"; fi
   }
 
   printf '=== oe-handoff take ===\n'
