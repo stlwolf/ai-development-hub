@@ -692,5 +692,72 @@ class TestRenameGuard(unittest.TestCase):
         self.assertFalse(os.path.exists(r["path"]), "写しは検査のあとで消す")
 
 
+class TestAfterRename(unittest.TestCase):
+    """#727 A11: 付け替えのあとの形で、データを読み、番号を数え、最新の URL を引ける。
+
+    形は付け替えの verb（engine の oe register rename）が残すものを直に置く: 元の置き場（.oe/ の直下）の集合のファイルは
+    閉じた名前（<名前>.renamed-to-engine）になり、閉じた印（.oe/.renamed-to）があり、新しい置き場に同じ中身がある。
+    付け替えを打つ通しの形は engine の tests/test_multi_supervisor.sh の M9 にある。
+    """
+
+    def setUp(self):
+        self.w = Workspace()
+        self.oe = os.path.join(self.w.ws, ".oe")
+        self.data = example()
+        self.pub1 = self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1", "v1")
+        self.w.put("engine", self.data)
+        self.w.ledger("engine", [self.pub1])
+        for name, body in (("board.json", json.dumps(self.data, ensure_ascii=False, indent=1)),
+                           ("board-ledger.jsonl", json.dumps(self.pub1, ensure_ascii=False) + "\n")):
+            with open(os.path.join(self.oe, name + ".renamed-to-engine"), "w", encoding="utf-8") as f:
+                f.write(body)
+        with open(os.path.join(self.oe, ".renamed-to"), "w", encoding="utf-8") as f:
+            json.dump({"new_name": "engine", "lease_id": L1, "closed": ["board.json", "board-ledger.jsonl"]}, f)
+
+    def tearDown(self):
+        self.w.close()
+
+    @staticmethod
+    def pub(at, url, version):
+        return {"id": at, "at": at, "type": "published", "url": url, "version": version, "open": [], "added": [], "held": []}
+
+    @staticmethod
+    def cards(sections, tab=None):
+        return [(c["key"], c.get("tag")) for s in sections if tab is None or s.get("tab") == tab for c in s.get("cards", [])]
+
+    def test_merge_reads_new_place_with_same_keys(self):
+        self.w.put("beta", shifted(example(), "sup_beta_", 100))
+        rc, _, err = run("merge", self.w.ws, "--header", "engine", "--no-check")
+        self.assertEqual(rc, 0, err)
+        m = self.w.merged("engine")
+        self.assertEqual(sorted(t["key"] for t in m["tabs"]), ["sbeta", "sengine"])
+        self.assertEqual(self.cards(m["sections"], "sengine"), self.cards(self.data["sections"]),
+                         "カードの key と番号は付け替えの前と同じ")
+        self.assertFalse(os.path.exists(os.path.join(self.oe, "board-merged.json")), "閉じた置き場には書かない")
+
+    def test_numbers_continue_after_rename(self):
+        used_q = max(int(n) for n in re.findall(r'"Q(\d+)"', json.dumps(self.data, ensure_ascii=False)))
+        rc, out, err = run("next-number", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.strip(), "Q%d" % (used_q + 1), "新しい置き場のデータの番号を使い直さない")
+
+    def test_latest_url_after_rename(self):
+        rc, out, err = run("latest-url", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.split("\t")[:2], ["https://claude.ai/artifact/u1", "v1"])
+        self.assertTrue(out.strip().endswith(os.path.join("supervisors", "engine", "board-ledger.jsonl")), out)
+        # 閉じた名前の台帳は数えない。同じ時刻に別の URL を書いても、決まらない形にならない
+        with open(os.path.join(self.oe, "board-ledger.jsonl.renamed-to-engine"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/old", "v0"), ensure_ascii=False) + "\n")
+        rc, out, err = run("latest-url", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.split("\t")[0], "https://claude.ai/artifact/u1")
+        # 新しい置き場で出し直すと、その URL を引く
+        self.w.ledger("engine", [self.pub("2026-12-03T00:00:00Z", "https://claude.ai/artifact/u2", "v2")])
+        rc, out, err = run("latest-url", self.w.ws)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.split("\t")[:2], ["https://claude.ai/artifact/u2", "v2"])
+
+
 if __name__ == "__main__":
     unittest.main()
