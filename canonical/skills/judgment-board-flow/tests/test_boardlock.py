@@ -121,6 +121,13 @@ class TestPlace(Base):
             r = subprocess.run(["bash", "-c", '. "$1"; oe_supervisor_place_of "$2" "$3"', "_", sd, os.path.realpath(p), p],
                                capture_output=True, text=True)
             self.assertEqual(tuple(r.stdout.rstrip("\n").split("\t")), want, "engine")
+        # まだ無いフォルダの `..` を通るパスは、畳んだパスで .oe に届く（実装SO の3回目の指摘）
+        q = os.path.join(ws3, "missing", "..", ".oe", "board-ledger.jsonl")
+        self.assertEqual(boardlock.place_of_target(q), want)
+        if os.path.isfile(sd) and shutil.which("bash"):
+            r = subprocess.run(["bash", "-c", '. "$1"; oe_supervisor_place_of "$2" "$3"', "_", sd, os.path.realpath(q), q],
+                               capture_output=True, text=True)
+            self.assertEqual(tuple(r.stdout.rstrip("\n").split("\t")), want, "engine: missing/..")
 
     def test_file_symlink_from_inside_to_outside(self):
         """作業層の中から外を指すファイルの symlink は、外と読む（書く先の実体で決める・実装SO の2回目の指摘）。"""

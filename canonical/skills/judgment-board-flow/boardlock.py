@@ -125,25 +125,26 @@ def _oe_by_link(p, t):
     実体のパスから祖先をたどる探し方では、この形の作業層が見えない。渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、
     書き込む先の実体（t）がその候補の実体の中にあるときだけ、その作業層とする。(.oe の実のパス, ワークスペースの実のパス) を
     返し、見つからなければ (None, None)。`.` と `..` は畳まずにたどる（畳むと、symlink の先で `..` が指す場所と文字の上の
-    場所が食い違い、通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。
+    場所が食い違い、通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。見つからなければ、畳んだ
+    パスでもたどる（まだ無いフォルダの `..` は OS がたどれないので、畳まないと .oe に届かない・実装SO の3回目の指摘）。どちらの
+    候補も、書く先の実体が候補の実体の中にあるときだけ当たりにする。
     """
-    x = p if p.startswith("/") else os.path.join(os.getcwd(), p)
-    x = os.path.dirname(x) or "/"
-    while x != "/" and x:
-        parent = os.path.dirname(x) or "/"
-        if parent == x:
-            break
-        if os.path.basename(x) in ("", ".", ".."):
+    raw = p if p.startswith("/") else os.path.join(os.getcwd(), p)
+    for g in (raw, os.path.normpath(raw)):
+        x = os.path.dirname(g) or "/"
+        while x != "/" and x:
+            parent = os.path.dirname(x) or "/"
+            if parent == x:
+                break
+            if os.path.basename(x) in ("", ".", ".."):
+                x = parent
+                continue
+            cand = os.path.join(parent, ".oe")
+            if os.path.isdir(cand) and os.path.isdir(x) and _samefile(x, cand):
+                r = os.path.realpath(cand)
+                if t == r or t.startswith(r.rstrip("/") + "/"):
+                    return r, os.path.realpath(parent)
             x = parent
-            continue
-        cand = os.path.join(parent, ".oe")
-        if os.path.isdir(cand) and os.path.isdir(x) and _samefile(x, cand):
-            r = os.path.realpath(cand)
-            if t == r or t.startswith(r.rstrip("/") + "/"):
-                return r, os.path.realpath(parent)
-        if parent == x:
-            break
-        x = parent
     return None, None
 
 

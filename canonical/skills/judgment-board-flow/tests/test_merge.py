@@ -658,6 +658,12 @@ class TestRenameGuard(unittest.TestCase):
         self.assertEqual(rc, 1, err)
         self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場には書かない", err)
         self.assertFalse(os.path.exists(os.path.join(store, "board-merged.json")))
+        # まだ無いフォルダの `..` を通る出力先でも、閉じた置き場の検査が効く（実装SO の3回目の指摘）
+        out = os.path.join(self.w.ws, "missing", "..", ".oe", "board-merged.json")
+        rc, _, err = run("merge", self.w.ws, "--header", "engine", "--out", out, "--no-check")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場には書かない", err)
+        self.assertFalse(os.path.exists(os.path.join(store, "board-merged.json")))
 
     def test_out_in_closed_place_stops(self):
         self.w.put("engine", example())
