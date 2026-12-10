@@ -189,4 +189,15 @@ owner は7版目（commit `e093b45`）を条件つきで承認した。8件と�
 
 順序の開示: 基準の回を回しているあいだに I1-1 のコードを書き始めた。基準の回は別の場所に取り出した変更の前のコードで回したので、書いている途中のコードは基準の回に入っていない。この節を、I1-1 の commit より先に commit する。I1-1 で足した試験のうち、名前の無い lease を名前のある lease より後に作っていた2か所は、I1-2 の判定のあとも同じ形を作れるように、名前の無い lease を先に作る順に直した。
 
-昇格の印: 隔離の包みは、試験が本物に任せている部分（setuid の `ps`・PATH の読むだけの `launchctl`）まで変える。包みの中の基準の回で落ちたものは、包みが原因のものと元からあるものに分けて記録してから、変更の後と比べる
+昇格の印: 隔離の包みは、試験が本物に任せている部分（setuid の `ps`・PATH の読むだけの `launchctl`）まで変える。包みの中の基準の回で落ちたものは、包みが原因のものと元からあるものに分けて記録してから、変更の後と比べる。
+
+## I1-1: lib の部品（2026-12-10）
+
+- 入れたもの: `lib/supervisor-dir.sh` に、付け替えの記録（`.oe/.supervisor-rename-<lease_id>.json`）を読み書きする関数、記録の横のロック（fd 7 を `lockf` で取る）、判断ボードの書き込みのロック（`.oe` そのものを fd 8 で取る）、閉じた置き場の印（`.oe/.renamed-to`）、置き場の判定（在る祖先を `cd -P` で実のパスにし、残りを字句のまま足す）を足した。`lib/lease.sh` には、名前が要るかの判定（`oe_lease_name_required`）、在る lease を書き換える関数が付け替えの途中なら書かずに 13 を返す処理（`_oe_lease_rename_guard`）、統括の名前を書き換える関数を足した。`lib/session-title.sh` には名前を含むセッション名の要求の ID を、`lib/delegate-registry.sh` には登記の label だけを書き換える関数を足した。判断ボードのスキルには、同じロックと置き場の判定の Python 版（`boardlock.py`）を足した。
+- 記録（plan の読み方）: plan の I1-1 の文には、`merge.py` と `ledger.py` が `fcntl.flock` を取るとある。I1-1 では部品（`boardlock.py` とその試験）だけを入れ、`merge.py` と `ledger.py` から呼ぶのは、I1-3 の文のとおり I1-3 で行う。部品を先に入れても、呼ぶ側の振る舞いは変わらない。
+- grep: lease の記録を書く `_oe_lease_write` の呼び手は `lib/lease.sh` の中に10か所ある。作成（`oe_lease_create`）を除く9か所は、すべて同じ関数の中で、書く前に `_oe_lease_rename_guard` を呼ぶ。`lib/lease.sh` の外で lease の記録を書く箇所は、`bin`・`lib`・`canonical` を grep して無かった。
+- bash と Python の置き場の判定が同じ答えを出すことは、`test_boardlock.py` の中で engine の lib を呼んで答えを突き合わせる試験で確かめた。
+- 通しの回（包みの中・bash 5 と bash 3.2）: 変更の前の回と比べて、落ちる試験のファイルと、落ちる項目の名前は同じだった。bash 3.2 の recover の1件は、出力の中の lease ID だけが違う。件数が変わったのは項目を足したファイルだけである（`test_lease.sh` は 268 件から 339 件、`test_supervisor_dir.sh` は 58 件から 150 件、ほかに `test_delegate_registry.sh` と `test_session_name.sh`、新しい `test_boardlock.py` の13件）。
+- 1回目の通しの回では、bash 3.2 の側だけ3本が落ちた（`test_lease.sh`・`test_supervisor_dir.sh`・`test_boardlock.py`）。どれも、ロックを持たせる子を `bash -c '…; sleep 30'` の形で起こし、その pid を殺したあとにロックが外れることを見る項目だった。bash 5 は `-c` の最後のコマンドを exec するので、殺した pid が `sleep` そのものになる。bash 3.2 は exec しないので、殺したのは bash だけで、fd を受け継いだ `sleep` がロックを持ち続けた。lib ではなく試験の子の起こし方の問題なので、最後を `exec sleep` にして I1-1 の commit に入れ直し、3本が両方の bash で通ることを確かめた。commit の前に両方の bash で回したときに気付かなかったのは、包みの外で回したためである。包みの外では、試験を `/bin/bash` で回しても、中の `bash -c` は PATH の bash 5 になる（`/bin/bash -c 'command -v bash'` が `/opt/homebrew/bin/bash` を返す）。
+
+昇格の印: bash 3.2 は `bash -c` の最後のコマンドを exec しない。子のプロセスを殺して fd やロックが外れることを見る試験は、最後のコマンドを明示して exec する。bash 3.2 で回すときは、試験の中で起こす bash も PATH で 3.2 にそろえる。
