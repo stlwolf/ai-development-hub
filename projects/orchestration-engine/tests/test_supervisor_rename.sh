@@ -500,7 +500,7 @@ R=$BG
 S10="$(dsnap)"
 rn as_d "$W3" d5 "$(dboard)"
 ck  "付け替えは記録の横のロックを取れずに止まる（exit 1）" "1" "$RC"
-ckc "付け替えはほかで走っていると出す" "$OUT" "この lease の付け替えがほかで走っています"
+ckc "付け替えは、記録がまだ無いので、ほかの処理（root など）がロックを持っていると出す（実装SO の3回目の指摘）" "$OUT" "の付け替えの記録の横のロックを、ほかの処理が持っています"
 ck  "付け替えは何も書かない" "$S10" "$(dsnap)"
 release
 wait_rc "$R"; ck  "root は終える" "0" "$WRC"
@@ -1044,25 +1044,21 @@ ck  "lease の置き場が無ければ止まる（exit 1）" "1" "$RC"
 ck  "lease の置き場を作らない" "no" "$(yn "$NOLD")"
 
 echo "=== (28) 実装SO の2回目の指摘（close と記録を置く ln・打ち直しの本人・take の候補・席の宣言のハードリンク・子の label・.oe の symlink） ==="
-echo "  -- 記録の横のロックをほかが持ち、記録がまだ無いとき、close は待ってから記録を見る --"
+echo "  -- 記録がまだ無ければ、記録の横のロックをほかが持っていても、close は試さずに閉じる（既存の verb に拒否を足さない） --"
 fake_proc_add 968 "$ST" claude ttys968 968; fake_pane_add %68 /dev/ttys968
 W28C="$_TMP_DIR/ws28c"; new_ws "$W28C"
 rc=0; env CLAUDE_PID=968 CLAUDE_CODE_SESSION_ID=sid-cee TMUX_PANE=%68 bash "$BIN/oe-register" root --name cee --label cockpit -w "$W28C" >/dev/null 2>&1 || rc=$?
 LC="$(lease_of sid-cee)"; CJ="$W28C/.oe/.supervisor-rename-$LC.json"
 ck  "前置き: 名前 cee の統括の lease を作る" "0:cee" "$rc:$(lname "$LC")"
-CJSON="$(jq -cn --arg l "$LC" --arg b "$W28C/.oe/supervisors/cee/START-HERE.md" '{lease_id:$l, generation:1, nonce:"n28", pid:1, phase:"copying", old_name:"cee", new_name:"cee2", board:$b}')"
 HELD="$_TMP_DIR/held28"
-bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; sleep 1; oe_supervisor_rename_journal create "$2" "$3" "$5"' \
-  _ "$PROJECT_DIR" "$W28C" "$LC" "$HELD" "$CJSON" &
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$W28C" "$LC" "$HELD" &
 H28=$!; BGPIDS="$BGPIDS $H28"
 for _ in $(seq 1 100); do [ -e "$HELD" ] && break; sleep 0.05; done
-ck  "前置き: 記録の横のロックをほかが持ち、記録はまだ無い" "yes:no" "$(yn "$HELD"):$(yn "$CJ")"
+ck  "前置き: 記録の横のロックをほかが持ち（root・take・recover が持つ形）、記録は無い" "yes:no" "$(yn "$HELD"):$(yn "$CJ")"
 rc=0; o="$(bash "$BIN/oe-lease" close "$LC" 2>&1)" || rc=$?
-wait "$H28" 2>/dev/null || true
-ck  "close は待ってから記録を見つけ、閉じずに止まる（exit 13・lease は開いたまま）" "13:open:yes" "$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LC.json"):$(yn "$CJ")"
-trm "$CJ"
-rc=0; bash "$BIN/oe-lease" close "$LC" >/dev/null 2>&1 || rc=$?
-ck  "陽性対照: ロックのファイルがあっても誰も持たず、記録も無ければ閉じる" "0:closed" "$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LC.json")"
+ck  "close は記録の横のロックを試さずに閉じる（exit 0）" "0:closed" "$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LC.json")"
+ck  "ロックは持っていたプロセスが持ったまま" "75" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$W28C" "$LC" 2>/dev/null || r=$?; echo "$r")"
+kill "$H28" 2>/dev/null || true; wait "$H28" 2>/dev/null || true
 
 echo "  -- 打ち直しがロックを待つあいだに binding が張り替わったら止まる --"
 G10="$W23/.oe/supervisors/gen10"; G10B="$G10/START-HERE-cockpit-succession.md"; G11="$W23/.oe/supervisors/gen11"
@@ -1095,6 +1091,7 @@ ck  "前置き: 手順4で落とす（段 copying・引き継ぎ文書は元の�
 rc=0; o="$(OE_LEASE_ID="$GX" as_g3 bash "$BIN/oe-handoff" take -w "$W23" --board "$G11B" --handoff "$G11H" 2>&1)" || rc=$?
 ck  "whoami が別の lease を指しても、take は自分の lease の付け替えが途中で止まっているので止まる（exit 1）" "1" "$rc"
 ckc "take は付け替えが途中で止まっていると出す" "$o" "途中で止まっています"
+ck  "take は候補をこのワークスペースの統括の lease に絞り、ほかのワークスペースにロックのファイルを作らない" "no" "$(yn "$W28X/.oe/.supervisor-rename-$GX.lock")"
 rn as_g3 "$W23" gen12 "$G11B"
 ck  "打ち直しは戻す（exit 1・名前は gen11・記録は無い）" "1:gen11:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
 lib oe_lease_close "$GX" >/dev/null 2>&1 || true
@@ -1111,6 +1108,16 @@ G12="$W23/.oe/supervisors/gen12"
 ck  "席の宣言と同じ inode の別の名前があっても、渡された名前で付け替える（exit 0）" "0:gen12" "$RC:$(lname "$LG")"
 ck  "席の宣言は渡された名前のまま新しい置き場へ移る" "yes:no" "$(yn "$G12/START-HERE-cockpit-succession.md"):$(yn "$G12/A.md")"
 ckc "label に改行のある子を数える（改行は空白にして出す）" "$OUT" "lease ${GD}（two lines）"
+G12B="$G12/START-HERE-cockpit-succession.md"
+if [ -e "$G12/start-here-cockpit-succession.md" ]; then
+  ln "$G12B" "$G12/A.md"
+  rn as_g3 "$W23" gen13 "$G12/start-here-cockpit-succession.md"
+  G13="$W23/.oe/supervisors/gen13"
+  ck  "綴りの違う席の宣言でも、同じ inode の別の名前（A.md）を選ばずに付け替える（exit 0）" "0:gen13" "$RC:$(lname "$LG")"
+  ck  "席の宣言は元の綴りのまま新しい置き場へ移る" "yes:no" "$(yn "$G13/START-HERE-cockpit-succession.md"):$(yn "$G13/A.md")"
+else
+  echo "  (大文字と小文字を区別する作業層なので、綴りの違う席の宣言とハードリンクの組は見ない)"
+fi
 
 echo "  -- 作業層の .oe 自体が symlink でも、prepare と start は . で始まる名前の引き継ぎ文書を断る --"
 fake_proc_add 971 "$ST" claude ttys971 971; fake_pane_add %71 /dev/ttys971
@@ -1128,6 +1135,17 @@ ck  "prepare: . で始まる名前のファイルを作らない" "no" "$(yn "$S
 rc=0; o="$(as_s bash "$BIN/oe-handoff" start -w "$W28S" --handoff "$W28S/.oe/supervisors/ess/.x.md" --dry-run 2>&1)" || rc=$?
 ck  "start: . で始まる名前の文書は exit 1" "1" "$rc"
 ckc "start: . で始まる名前は使えないと出す" "$o" "が . で始まります"
+rc=0; o="$(as_s bash "$BIN/oe-handoff" prepare -w "$W28S" --out "$W28S/.oe/supervisors/other/handoff.md" 2>&1)" || rc=$?
+ck  "退任の申告: ほかの統括のフォルダの文書では退任を申告しない（exit 1）" "1:" "$rc:$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .retire_declaration.handoff // ""' "$OE_LEASE_DIR/$(lease_of sid-ess).json")"
+ckc "退任の申告: 文書のフォルダの統括の名前が lease の名前と違うと出す" "$o" "統括「other」のフォルダにありますが、lease の統括の名前は「ess」です"
+LS="$(lease_of sid-ess)"
+lib_sd() { ( set +e
+  # shellcheck source=../lib/supervisor-dir.sh
+  . "$PROJECT_DIR/lib/supervisor-dir.sh"; "$@" ); }
+lib_sd oe_supervisor_closed_write "$W28S/.oe" "$(jq -cn --arg l "$LS" '{new_name:"ess", lease_id:$l, closed:["handoff.md"]}')"
+rc=0; o="$(as_s bash "$BIN/oe-handoff" prepare -w "$W28S" --out "$W28S/.oe/handoff.md" 2>&1)" || rc=$?
+ck  "閉じた置き場: 閉じた名前の文書には書かない（exit 1）" "1:no" "$rc:$(yn "$S28/handoff.md")"
+ckc "閉じた置き場: 渡されたパスから作業層を決めて、新しいパスを出す" "$o" "新しいパスは $(cd -P "$W28S" && pwd -P)/.oe/supervisors/ess/handoff.md です。"
 
 echo ""
 echo "=== Results: PASS=${PASS} FAIL=${FAIL} ==="

@@ -279,20 +279,25 @@ oe_supervisor_place_of() {
     # 作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形（実装SO の1回目の指摘）。実体のパスからたどると見えない
     # ので、渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、書き込む先の実体がその候補の実体の中にあるときだけ、
     # その作業層とする。`.` と `..` は畳まずにたどる（畳むと、symlink の先で `..` が指す場所と文字の上の場所が食い違い、
-    # 通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。
+    # 通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。見つからなければ、畳んだパスでもたどる
+    # （まだ無いフォルダの `..` は OS がたどれないので、畳まないと .oe に届かない・実装SO の3回目の指摘）。どちらの候補も、
+    # 書く先の実体が候補の実体の中にあるときだけ当たりにする。
     case "$g" in /*) x="$g" ;; *) x="$PWD/$g" ;; esac
     case "$x" in *$'\n'*) return 2 ;; esac
-    x="${x%/*}"; [ -n "$x" ] || x=/
-    while [ "$x" != / ] && [ -n "$x" ]; do
-      d="${x%/*}"; [ -n "$d" ] || d=/
-      case "${x##*/}" in ''|.|..) x="$d"; continue ;; esac
-      if [ -d "${d%/}/.oe" ] && [ -d "$x" ] && [ "$x" -ef "${d%/}/.oe" ]; then
-        r2="$(cd -P "${d%/}/.oe" 2>/dev/null && pwd -P)" || r2=""
-        if [ -n "$r2" ]; then
-          case "$t" in "$r2"|"$r2"/*) oe="$r2"; ws="$(cd -P "$d" 2>/dev/null && pwd -P)" || ws="$d"; break ;; esac
+    for g in "$x" "$(_oe_supervisor_lexnorm "$x")"; do
+      x="${g%/*}"; [ -n "$x" ] || x=/
+      while [ "$x" != / ] && [ -n "$x" ]; do
+        d="${x%/*}"; [ -n "$d" ] || d=/
+        case "${x##*/}" in ''|.|..) x="$d"; continue ;; esac
+        if [ -d "${d%/}/.oe" ] && [ -d "$x" ] && [ "$x" -ef "${d%/}/.oe" ]; then
+          r2="$(cd -P "${d%/}/.oe" 2>/dev/null && pwd -P)" || r2=""
+          if [ -n "$r2" ]; then
+            case "$t" in "$r2"|"$r2"/*) oe="$r2"; ws="$(cd -P "$d" 2>/dev/null && pwd -P)" || ws="$d"; break ;; esac
+          fi
         fi
-      fi
-      x="$d"
+        x="$d"
+      done
+      [ -z "$oe" ] || break
     done
   fi
   [ -n "$oe" ] || return 1

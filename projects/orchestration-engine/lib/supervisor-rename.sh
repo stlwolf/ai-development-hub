@@ -191,7 +191,7 @@ _sr_other_unnamed() {
 
 # --- 断る条件（DJ-4・何も書かない）---
 _sr_checks() {
-  local ds msg rc f others o bdir e
+  local ds msg rc f others o bdir e fb alt
   ds="$(oe_lease_declaration_state "$SR_CUR")" || true
   if [ "$ds" = valid ]; then
     _sr_err "いまの generation に有効な退任の申告があります（交代の途中）。交代を終えるか、申告が期限を過ぎてから打ちます。何も書いていません"
@@ -207,10 +207,17 @@ _sr_checks() {
   # 綴りで選ぶので、渡された綴りのままだと席の宣言が一覧から外れる）。渡された綴りがフォルダの一覧にそのままあれば、それを
   # 使う（同じ inode のハードリンクの別の名前を選ばない・実装SO の2回目の指摘）。
   if [ -n "$bdir" ] && ! _sr_listed "$bdir" "$SR_BOARD_BASE"; then
+    # 同じファイルを指す名前のうち、綴りをそろえて渡された名前と同じものを先に選び、無いときだけほかの名前を使う（ハードリンクの
+    # 別の名前を選ばない・実装SO の3回目の指摘）。
+    fb="$(_oe_sd_fold "$SR_BOARD_BASE")"; alt=""
     for e in "$bdir"/* "$bdir"/.*; do
       case "${e##*/}" in .|..) continue ;; esac
-      if [ -f "$e" ] && [ ! -L "$e" ] && [ "$e" -ef "$SR_BOARD" ]; then SR_BOARD_BASE="${e##*/}"; break; fi
+      if [ -f "$e" ] && [ ! -L "$e" ] && [ "$e" -ef "$SR_BOARD" ]; then
+        if [ "$(_oe_sd_fold "${e##*/}")" = "$fb" ]; then alt=""; SR_BOARD_BASE="${e##*/}"; break; fi
+        [ -n "$alt" ] || alt="${e##*/}"
+      fi
     done
+    [ -z "$alt" ] || SR_BOARD_BASE="$alt"
   fi
   SR_BOARD_ABS="${bdir}/${SR_BOARD_BASE}"
   if [ -z "$bdir" ] || ! _sr_same_dir "$bdir" "$SR_OLD_DIR"; then
@@ -379,7 +386,8 @@ _sr_run() {
   rc=0; oe_rename_jlock_hold "$SR_WSR" "$SR_LID" 2 || rc=$?
   case "$rc" in
     0) ;;
-    75) _sr_err "この lease の付け替えがほかで走っています（記録の横のロックが取れない）。何も書いていません"; return 1 ;;
+    # 記録はまだ無いので、付け替えが走っていると言い切らず、ほかの処理がロックを持っていると出す（実装SO の3回目の指摘）
+    75) _sr_err "$(oe_rename_state_text "$(oe_rename_state "$SR_WSR" "$SR_LID" busy)")"; _sr_err "何も書いていません"; return 1 ;;
     *) _sr_err "付け替えの記録の横のロックを取れません（rc=${rc}）。何も書いていません"; return 1 ;;
   esac
   rc=0; oe_board_lock_hold "$SR_WSR" 30 || rc=$?
