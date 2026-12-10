@@ -160,6 +160,13 @@ _oe_lease_write() {
   tmp="${file}.tmp.$$"
   ( umask 077; printf '%s\n' "$json" > "$tmp" ) || { rm -f "$tmp" 2>/dev/null; return 2; }
   jq -e . "$tmp" >/dev/null 2>&1 || { rm -f "$tmp" 2>/dev/null; return 2; }
+  if oe_rename_pause_on lease-mv; then
+    # 試験用の差し替え（#727）: mv を、止める点で待つ子のプロセスの中で起こす。本体のシェルを SIGKILL しても、子が書き終える
+    # までロック（子が受け継いだ fd）が残る形と、残った mv があとで動く形を作る。置き場が既定のときは効かない。
+    sh -c 'f="$1"; : > "$f.at.lease-mv"; i=0; while [ ! -e "$f" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done; exec mv -f "$2" "$3"' \
+      sh "$OE_SUPERVISOR_RENAME_PAUSE_FILE" "$tmp" "$file" || { rm -f "$tmp" 2>/dev/null; return 2; }
+    return 0
+  fi
   mv -f "$tmp" "$file" || { rm -f "$tmp" 2>/dev/null; return 2; }
 }
 
@@ -798,8 +805,9 @@ _oe_lease_realdir() { (cd "${1:-}" 2>/dev/null && pwd -P) || printf '%s' "${1%/}
 oe_lease_names_lock()   { _oe_lease_ready || return 2; _oe_lease_lock "${OE_LEASE_DIR}/.names.lock"; }
 oe_lease_names_unlock() { [ -n "$OE_LEASE_DIR" ] || return 0; _oe_lease_unlock "${OE_LEASE_DIR}/.names.lock"; }
 
-# oe_lease_name_check <workspace> <supervisor_name>
-#   その名前で新しく統括の lease を作ってよいかを見る（読むだけ・ロックは呼ぶ側が持つ）。
+# oe_lease_name_check <workspace> <supervisor_name> [<自分の lease_id>]
+#   その名前で新しく統括の lease を作ってよいかを見る（読むだけ・ロックは呼ぶ側が持つ）。<自分の lease_id> を渡すと、その
+#   lease の付け替えの記録は見ない（付け替えが名前のロックの中で名前を確かめ直すとき、自分の記録で止まらないため・#727）。
 #   rc: 0 使える / 11 使えない（理由を stderr に1行）/ 2 呼び方の誤り・名前の形が違う
 #   - 同じワークスペース（実のパスで比べる）の開いた統括の lease が同じ名前を持てば 11。
 #   - 付け替えの記録がその名前を指していれば 11（付け替えの途中・#727）。
@@ -807,7 +815,7 @@ oe_lease_names_unlock() { [ -n "$OE_LEASE_DIR" ] || return 0; _oe_lease_unlock "
 #     名前を使い直すと保存先の古い答えが新しい問いに付きうる。フォルダを名前の予約として扱う）。フォルダに閉じた印があれば、
 #     付け替えた統括の古い名前であることを出し、フォルダを片づける案内は出さない（#727・DJ-5）。
 oe_lease_name_check() {
-  local ws="${1:-}" n="${2:-}" wsr f row lid lws jf j dir to
+  local ws="${1:-}" n="${2:-}" self="${3:-}" wsr f row lid lws jf j dir to
   [ -n "$ws" ] && [ -n "$n" ] || return 2
   oe_supervisor_name_valid "$n" || return 2
   wsr="$(_oe_lease_realdir "$ws")"
@@ -826,6 +834,7 @@ oe_lease_name_check() {
   # 付け替えの記録がこの名前を指していれば、付け替えの途中（#727・DJ-5）。名前のフォルダはまだ無いか、現れたばかりである。
   while IFS="$_OE_TPI_TAB" read -r lid jf; do
     [ -n "$lid" ] || continue
+    [ "$lid" != "$self" ] || continue
     j="$(oe_supervisor_rename_journal read "$wsr" "$lid" 2>/dev/null)" || continue
     if [ "$(printf '%s' "$j" | jq -r '.new_name // ""')" = "$n" ]; then
       echo "統括の名前「${n}」は、名前の付け替えの途中の統括（lease ${lid}）が付けようとしている名前です。付け替えが終わるか戻るまで使えません（フォルダを片づけないでください。付け替えが頼る名前の予約が外れます）" >&2

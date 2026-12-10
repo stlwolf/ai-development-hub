@@ -669,5 +669,27 @@ oe_board_lock_hold() {
   return 0
 }
 
-# oe_board_lock_release — 判断ボードの書き込みのロックを外す
-oe_board_lock_release() { exec 8<&- 2>/dev/null || true; }
+# oe_board_lock_release — 判断ボードの書き込みのロックを外す（`exec 8<&- 2>/dev/null` と書くと、2>/dev/null も exec でシェルに
+#   残り、そのあとの標準エラーがすべて消える。リダイレクトは中かっこの外に置く）
+oe_board_lock_release() { { exec 8<&-; } 2>/dev/null || true; }
+
+# --- 試験用の差し替え（#727・付け替えの試験だけが使う）---
+# OE_SUPERVISOR_RENAME_PAUSE_AT（止める点をカンマで区切る）と OE_SUPERVISOR_RENAME_PAUSE_FILE（このファイルができるまで待つ）、
+# OE_SUPERVISOR_RENAME_CRASH_AT と OE_SUPERVISOR_RENAME_FAIL_AT（点を1つ）。lease の置き場が既定（HOME の下）のときは効かない
+# （#710 の OE_LEASE_NOW_EPOCH と同じ決まり。本物の環境に残っても、付け替えを止めたり落としたりしない）。止める点に着いたら
+# <PAUSE_FILE>.at.<点> を作る（試験が着いたことを知るため）。待つのは60秒まで。
+oe_rename_hooks_on() {
+  [ -n "${OE_LEASE_DIR:-}" ] && declare -F _oe_lease_dir_is_default >/dev/null 2>&1 && ! _oe_lease_dir_is_default
+}
+oe_rename_pause_on() { # <点>
+  [ -n "${1:-}" ] || return 1
+  case ",${OE_SUPERVISOR_RENAME_PAUSE_AT:-}," in *",$1,"*) ;; *) return 1 ;; esac
+  [ -n "${OE_SUPERVISOR_RENAME_PAUSE_FILE:-}" ] && oe_rename_hooks_on
+}
+oe_rename_pause() { # <点>
+  oe_rename_pause_on "${1:-}" || return 0
+  local f="$OE_SUPERVISOR_RENAME_PAUSE_FILE" i=0
+  : > "${f}.at.$1" 2>/dev/null || true
+  while [ ! -e "$f" ] && [ "$i" -lt 1200 ]; do sleep 0.05 2>/dev/null || sleep 1; i=$((i + 1)); done
+  return 0
+}

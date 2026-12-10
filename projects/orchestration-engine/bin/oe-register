@@ -4,6 +4,7 @@
 # usage:
 #   oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
 #   oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
+#   oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE] [--dry-run]
 #
 # root: 自ペイン（$TMUX_PANE）を parent_pane="" の root entry として登記する。手動起動した
 #       統括 pane を oe-tree / cockpit に現す（spawn を経ないため今まで registry に出なかった）。
@@ -17,6 +18,7 @@
 #       統括の付け替えの途中）では作らずに、登記も書かずに exit 1 で止まり、目的ごとに打つものを出す。名前のロックが
 #       取れなかったときも、登記を書かずに exit 1 で止まる（もう一度打つ）。そのほかの理由で lease を作れなかったときは、
 #       いままでどおり登記だけで続ける。lease を作れない環境では登記だけで続け、名前が要るワークスペースでは警告する。
+# rename: 統括の名前を付ける・付け替える（#727）。手順が長いので lib/supervisor-rename.sh に置く（説明もそこにある）。
 # link: 既存の相手ペイン %N を自分（$TMUX_PANE）の下に子として登記する。手動起動 pane 間の
 #       委譲関係を登記する（spawn を経ない委譲の受け皿）。
 #
@@ -86,17 +88,33 @@ session_title_root_best_effort() {
   if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
     echo "oe-register: CLAUDE_CODE_SESSION_ID が無いので、セッション名の要求を書きません" >&2; return 0
   fi
-  local me id gen rid name
+  local me id gen rid name sname rf cur g
   me="$(oe_lease_whoami 2>/dev/null)" || { echo "oe-register: 自分の lease が無いので、セッション名の要求を書きません" >&2; return 0; }
   id="$(printf '%s' "$me" | jq -r '.lease_id // empty' 2>/dev/null)" || return 0
   # 自分の session_id が座っている generation で ID を作る（lease のいまの generation ではない）。退任した
   # generation のセッションが root を打っても、後継の要求と同じ ID を作らないため。
   gen="$(printf '%s' "$me" | jq -r '.generation // empty' 2>/dev/null)" || return 0
   [[ -n "$id" && -n "$gen" ]] || return 0
-  rid="${id}:${gen}"
-  if oe_session_title_has_request "$CLAUDE_CODE_SESSION_ID" "$rid"; then return 0; fi
-  if name="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "" "${SNAME:-}")" \
-     && oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "$rid" "$name"; then
+  # 要求の ID は、名前があれば <lease_id>:<generation>:<名前>（#727・DJ-7）。名前を付け替えると ID が変わり、hook が付け直す。
+  sname="$(printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null)" || sname=""
+  rid="$(oe_session_title_request_id "$id" "$gen" "$sname")" || return 0
+  name="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "" "$sname")" || return 0
+  if declare -F oe_rename_pause >/dev/null 2>&1; then oe_rename_pause root-request; fi
+  if [[ "${RN_CLOSED:-0}" -eq 1 ]]; then
+    # 自分の lease の付け替えの記録が段 closed のあいだは、新しい形の ID の要求があれば書かず（付け替えの打ち直しが書いた
+    # 代つきの名前を代の無い名前で上書きしない）、古い形の ID の要求なら、名前が合うかを見ずに書き直す（DJ-7）。
+    if oe_session_title_has_request "$CLAUDE_CODE_SESSION_ID" "$rid"; then return 0; fi
+  else
+    # 古い形の ID の要求は、名前がいまの名前から作る名前（代のあるものと無いもの）と全文で一致すれば「ある」と扱う（DJ-7）。
+    rf="${OE_SESSION_TITLE_DIR:-}/$(printf '%s' "$CLAUDE_CODE_SESSION_ID" | tr -c 'A-Za-z0-9' '_').json"
+    cur="$(jq -r '.name // ""' "$rf" 2>/dev/null)" || cur=""
+    case "$cur" in
+      "${name} gen"*) g="${cur#"${name} gen"}"; case "$g" in ''|*[!0-9]*) cur="" ;; esac ;;
+      *) cur="" ;;
+    esac
+    if oe_session_title_has_request "$CLAUDE_CODE_SESSION_ID" "$rid" "$name" ${cur:+"$cur"}; then return 0; fi
+  fi
+  if oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "$rid" "$name"; then
     echo "oe-register: セッション名の要求を書きました（${name}。次のプロンプトで付きます）" >&2
   else
     echo "oe-register: セッション名の要求を書けませんでした" >&2
@@ -130,6 +148,7 @@ root_rename_gate() {
   case "${st%%$'\037'*}" in
     none) return 0 ;;
     closed)
+      RN_CLOSED=1
       while IFS= read -r line; do [[ -n "$line" ]] && echo "oe-register: ${line}" >&2; done <<< "$(oe_rename_state_text "$st")"
       return 0 ;;
   esac
@@ -150,6 +169,7 @@ supervisor_name_prepare() {
   local me hname id rc why ef
   if me="$(oe_lease_whoami 2>/dev/null)"; then
     hname="$(printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null)" || hname=""
+    if declare -F oe_rename_pause >/dev/null 2>&1; then oe_rename_pause root-name; fi
     if [[ -z "$SNAME" ]]; then SNAME="$hname"; return 0; fi
     if [[ "$SNAME" != "$hname" ]]; then
       echo "oe-register: 自分の lease の統括の名前は「${hname:-なし}」で、渡された名前「${SNAME}」と違います（名前の付け替えはしません。付け替えるには oe register rename --name ${SNAME} --board <席の宣言> を打ちます）" >&2
@@ -299,9 +319,11 @@ usage() {
 usage:
   oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
   oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
+  oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE] [--dry-run]
 
   root                自ペイン（$TMUX_PANE）を root として登記（parent_pane="" で record）
   link <%N>           相手ペイン %N を自分の下に子として登記（parent_pane=$TMUX_PANE で record）
+  rename              統括の名前を付ける・付け替える（統括本人が打つ。詳しくは oe-register rename --help）
   --label <#N|name>   registry 登録ラベル（省略可。表示は pane-issue > registry.label > pane_title）
   --name <name>       root: 統括の名前（同じリポジトリに統括が複数いるとき。英小文字で始まり英小文字・数字・- の24文字まで）
   -w, --workspace DIR entry の workspace（root 既定=カレント / link 既定=対象 pane の cwd）
@@ -313,13 +335,25 @@ usage:
 EOF
 }
 
+# --- rename（#727）---
+# 統括の名前の付け替えは、手順が長く、途中で止まったときの扱いがあるので lib/supervisor-rename.sh に置く。set -e に正しさを
+# 依存させない書き方なので、オプションを外してから呼ぶ。
+if [[ "${1:-}" == rename ]]; then
+  shift
+  set +e +u +o pipefail
+  # shellcheck source=../lib/supervisor-rename.sh
+  source "${BIN_DIR}/../lib/supervisor-rename.sh" || { echo "oe-register: lib/supervisor-rename.sh を読めません" >&2; exit 1; }
+  oe_register_rename "$@"
+  exit $?
+fi
+
 # --- subcommand ---
 MODE="${1:-}"
 case "$MODE" in
   root|link) shift ;;
   -h|--help) usage; exit 0 ;;
-  "")  echo "oe-register: subcommand required (root|link)" >&2; usage; exit 2 ;;
-  *)   echo "oe-register: unknown subcommand: ${MODE} (expected root|link)" >&2; usage; exit 2 ;;
+  "")  echo "oe-register: subcommand required (root|link|rename)" >&2; usage; exit 2 ;;
+  *)   echo "oe-register: unknown subcommand: ${MODE} (expected root|link|rename)" >&2; usage; exit 2 ;;
 esac
 
 # --- フラグ + 位置引数 ---

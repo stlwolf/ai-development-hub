@@ -264,6 +264,8 @@ ck "待てば、python3 が外したあとに取れる" "0" "$rc"
 oe_board_lock_release; wait "$PYH" 2>/dev/null || true
 rc=0; oe_board_lock_hold "$TD/nows" 0 2>/dev/null || rc=$?
 ck "作業層が無ければ rc 2" "2" "$rc"
+# 外したあとも、呼んだシェルの標準エラーが残る（#727 I1-4 で見つけた: exec に 2>/dev/null を付けるとシェルに残る）
+ck "外したあとも標準エラーに書ける" "after-release" "$(bash -c '. "$1/lib/supervisor-dir.sh"; oe_board_lock_hold "$2" 0 || exit 9; oe_board_lock_release; echo after-release >&2' _ "$PROJECT_DIR" "$BW" 2>&1)"
 
 echo "=== (13) #727 I1-3: verb が見る付け替えの状態・文・置き場の確かめ ==="
 SW="$TD/sw"; mkdir -p "$SW/.oe/supervisors/beta"
