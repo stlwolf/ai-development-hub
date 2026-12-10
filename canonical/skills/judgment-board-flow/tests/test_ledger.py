@@ -5,6 +5,9 @@
 
 誤りの検査は、出た誤りが「期待した規則の番号を含む」ことと、台帳に何も書かれていないことを確かめる。
 落ちたことだけを見ると、別の理由で落ちたものを見逃すためである。
+
+#727: 作業層の台帳に書く add と collect が、判断ボードの書き込みのロックを待ち、その台帳の置き場を持つ統括の名前の
+付け替えが途中で止まっているときと、置き場が付け替えで閉じているときに、台帳を作らず書かずに止まることを GuardTest で見る。
 """
 
 import contextlib
@@ -15,7 +18,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(TESTS)
@@ -549,6 +554,202 @@ class TraceTest(Base):
         self.assertEqual(types, ["asked", "answered", "collected", "sent", "received"])
         self.assertNotIn("i900_add", out)
         self.assertNotIn("i900_pick", out)
+
+
+L1 = "01ABCDEFGHJKMNPQRSTVWXYZ01"
+HOLD_PY = """import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(float(sys.argv[3]))
+"""
+
+
+class GuardTest(unittest.TestCase):
+    """#727: 作業層の台帳に書くときの、判断ボードの書き込みのロックと付け替えの検査（DJ-9）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = os.path.join(self.tmp.name, "ws")
+        self.oe = os.path.join(self.ws, ".oe")
+        os.makedirs(os.path.join(self.oe, "supervisors", "beta"))
+        self.rws = os.path.realpath(self.ws)
+        self.root_ledger = os.path.join(self.oe, "board-ledger.jsonl")
+        self.beta_ledger = os.path.join(self.oe, "supervisors", "beta", "board-ledger.jsonl")
+        self.board_path = os.path.join(self.tmp.name, "board.json")
+        with open(self.board_path, "w", encoding="utf-8") as f:
+            json.dump(board(), f, ensure_ascii=False)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ledger.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def add_to(self, path):
+        return self.run_main("add", path, "withdrawn", "--data", json.dumps({"key": "i900_lib", "reason": "要らなくなった"}, ensure_ascii=False))
+
+    def journal(self, phase, old="", new="engine", raw=None):
+        p = os.path.join(self.oe, ".supervisor-rename-%s.json" % L1)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(raw if raw is not None else json.dumps(
+                {"lease_id": L1, "generation": 1, "nonce": "n", "pid": 1, "phase": phase, "old_name": old, "new_name": new,
+                 "board": os.path.join(self.oe, "START-HERE.md")}))
+        return p
+
+    def mark(self, d, new):
+        with open(os.path.join(d, ".renamed-to"), "w", encoding="utf-8") as f:
+            json.dump({"new_name": new, "lease_id": L1, "closed": ["board.json", "board-ledger.jsonl"]}, f)
+
+    def nlines(self, path):
+        if not os.path.exists(path):
+            return -1
+        with open(path, encoding="utf-8") as f:
+            return len([l for l in f.read().splitlines() if l.strip()])
+
+    def hold(self, secs):
+        ready = os.path.join(self.tmp.name, "ready")
+        p = subprocess.Popen([sys.executable, "-c", HOLD_PY, self.oe, ready, str(secs)])
+        for _ in range(200):
+            if os.path.exists(ready):
+                break
+            time.sleep(0.05)
+        return p
+
+    def test_writes_in_work_layer(self):
+        """陽性対照: 付け替えの記録も閉じた印も無ければ、作業層の台帳にいままでどおり書く。"""
+        for path in (self.root_ledger, self.beta_ledger):
+            code, _, err = self.add_to(path)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.nlines(path), 1)
+
+    def test_stopped_rename_of_this_place_stops(self):
+        for phase in ("copying", "committed"):
+            self.journal(phase)
+            code, _, err = self.add_to(self.root_ledger)
+            self.assertEqual(code, 2, err)
+            self.assertIn("統括の名前の付け替え（名前なし から engine へ・lease %s・段 %s）が途中で止まっている" % (L1, phase), err)
+            self.assertIn("台帳（%s）に書いていない" % self.root_ledger, err)
+            self.assertEqual(self.nlines(self.root_ledger), -1, "台帳を作らない")
+        # 新しい置き場（まだ無い統括のフォルダ）の台帳も、同じ付け替えの置き場なので止まる
+        new_ledger = os.path.join(self.oe, "supervisors", "engine", "board-ledger.jsonl")
+        code, _, err = self.add_to(new_ledger)
+        self.assertEqual(code, 2, err)
+        self.assertIn("名前なし から engine へ", err)
+
+    def test_other_supervisors_rename_does_not_stop(self):
+        self.journal("copying")
+        code, _, err = self.add_to(self.beta_ledger)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.nlines(self.beta_ledger), 1)
+
+    def test_unreadable_journal_stops(self):
+        p = self.journal("", raw="not json")
+        code, _, err = self.add_to(self.beta_ledger)
+        self.assertEqual(code, 2, err)
+        self.assertIn("jq . %s" % os.path.realpath(p), err)
+        # 段が無い記録と、知らない段の記録も、読めない記録と同じく止まる（Copilot の指摘）
+        for raw in (json.dumps({"lease_id": L1, "new_name": "engine"}), json.dumps({"lease_id": L1, "phase": "bogus"})):
+            p = self.journal("", raw=raw)
+            code, _, err = self.add_to(self.beta_ledger)
+            self.assertEqual(code, 2, err)
+            self.assertIn("jq . %s" % os.path.realpath(p), err)
+
+    def test_closed_journal_does_not_stop(self):
+        self.journal("closed")
+        code, _, err = self.add_to(self.root_ledger)
+        self.assertEqual(code, 0, err)
+
+    def test_closed_place_stops_and_does_not_create(self):
+        self.mark(self.oe, "engine")
+        code, _, err = self.add_to(self.root_ledger)
+        self.assertEqual(code, 2, err)
+        self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場の台帳には書かない", err)
+        self.assertIn("新しいパスは %s" % os.path.join(self.rws, ".oe", "supervisors", "engine", "board-ledger.jsonl"), err)
+        self.assertEqual(self.nlines(self.root_ledger), -1)
+
+    def test_collect_is_guarded_too(self):
+        self.journal("copying")
+        code, _, err = self.run_main("collect", self.root_ledger, "--board", self.board_path, "--key", "i900_lib",
+                                     "--choice", "a", "--via", "conversation", "--round", "x")
+        self.assertEqual(code, 2, err)
+        self.assertIn("名前なし から engine へ", err)
+        self.assertEqual(self.nlines(self.root_ledger), -1)
+
+    def test_case_variant_spelling_is_guarded(self):
+        """大文字と小文字の違う綴りでも、置き場はフォルダで決まるので止まる（区別する作業層でも同じ置き場の別のファイル）。"""
+        self.journal("copying")
+        path = os.path.join(self.oe, "BOARD-LEDGER.JSONL")
+        code, _, err = self.add_to(path)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.nlines(path), -1)
+
+    def test_symlink_alias_is_guarded(self):
+        code, _, err = self.add_to(self.root_ledger)
+        self.assertEqual(code, 0, err)
+        alias = os.path.join(self.tmp.name, "alias.jsonl")
+        os.symlink(self.root_ledger, alias)
+        self.journal("copying")
+        code, _, err = self.add_to(alias)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.nlines(self.root_ledger), 1, "symlink の別名で渡しても、実体の置き場で止まる")
+
+    def test_oe_symlink_to_outside_is_guarded(self):
+        """作業層の .oe 自体が symlink で、実体が .oe という名前の外にあっても、付け替えの途中なら止まる（実装SO の1回目の指摘）。"""
+        real = os.path.join(self.tmp.name, "oe-real")
+        os.makedirs(real)
+        ws2 = os.path.join(self.tmp.name, "ws2")
+        os.makedirs(ws2)
+        os.symlink(real, os.path.join(ws2, ".oe"))
+        with open(os.path.join(real, ".supervisor-rename-%s.json" % L1), "w", encoding="utf-8") as f:
+            json.dump({"lease_id": L1, "generation": 1, "nonce": "n", "pid": 1, "phase": "copying", "old_name": "",
+                       "new_name": "engine", "board": os.path.join(ws2, ".oe", "START-HERE.md")}, f)
+        path = os.path.join(ws2, ".oe", "board-ledger.jsonl")
+        code, _, err = self.add_to(path)
+        self.assertEqual(code, 2, err)
+        self.assertIn("名前なし から engine へ", err)
+        self.assertEqual(self.nlines(path), -1)
+
+    def test_waits_for_board_lock_then_writes(self):
+        p = self.hold(1.0)
+        try:
+            t0 = time.monotonic()
+            code, _, err = self.add_to(self.beta_ledger)
+            waited = time.monotonic() - t0
+        finally:
+            p.wait()
+        self.assertEqual(code, 0, err)
+        self.assertGreaterEqual(waited, 0.5)
+
+    def test_busy_board_lock_stops(self):
+        p = self.hold(5.0)
+        try:
+            with mock.patch.object(ledger.boardlock, "LOCK_WAIT_SEC", 0.3):
+                code, _, err = self.add_to(self.beta_ledger)
+                self.assertEqual(code, 2, err)
+                self.assertIn("もう一度打つ", err)
+                # まだ無い統括のフォルダの台帳も、在る祖先から置き場を決めて同じロックを待つ
+                code, _, err = self.add_to(os.path.join(self.oe, "supervisors", "gamma", "board-ledger.jsonl"))
+                self.assertEqual(code, 2, err)
+                self.assertIn("もう一度打つ", err)
+        finally:
+            p.terminate()
+            p.wait()
+        self.assertEqual(self.nlines(self.beta_ledger), -1)
+
+    def test_outside_work_layer_does_not_take_the_lock(self):
+        """作業層の外の台帳は、いまと同じにロックも検査もしない。"""
+        p = self.hold(5.0)
+        try:
+            with mock.patch.object(ledger.boardlock, "LOCK_WAIT_SEC", 0.3):
+                code, _, err = self.add_to(os.path.join(self.tmp.name, "board-ledger.jsonl"))
+        finally:
+            p.terminate()
+            p.wait()
+        self.assertEqual(code, 0, err)
 
 
 class CommandLineTest(Base):

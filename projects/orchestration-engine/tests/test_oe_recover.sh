@@ -454,6 +454,105 @@ OBEFORE="$(cat "$OB")"
 run as_sup "$VERB" -w "$WS" --board "$OB"
 ck "別のワークスペースの同じ名前の席の宣言は書き換えない" "$OBEFORE" "$(cat "$OB")"
 
+echo "=== T-15 #727: 名前が要るワークスペースの名前の無い統括の復帰は止まらず、名前を付ける案内を診断として出す ==="
+setup quiet; kill_pid 101
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ckc "T-15: 前置き: 名前が要らないワークスペースの復帰が動いた" "$OUT" "--- いまの状況 ---"
+nck "T-15: 名前が要らないワークスペースでは診断を出さない" "$OUT" "統括に名前が要ります"
+setup needname
+kill_pid 101; sed -i.bak '/^%1 /d' "$PANES"; rm -f "$PANES.bak"
+GM="$( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_create supervisor cockpit "$WS" "" 1 "" gamma )"
+ck "T-15: 前置き: 同じワークスペースに名前のある統括の lease がある" "gamma" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$GM.json")"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-15: 終了コードは変わらない（0）" "0" "$RC"
+ck "T-15: binding は自分に張り替える" "201" "$(lease_pid "$SUP")"
+ckc "T-15: 名前を付ける案内を診断として出す" "$OUT" "診断: このワークスペースでは統括に名前が要ります（同じワークスペースに名前のある統括「gamma」がいます）"
+ckc "T-15: 診断は oe register rename を案内する" "$OUT" "oe register rename --name"
+ck "T-15: 診断はいまの状況の節に出す（書いたもの・書かなかったものの節より前）" "1" "$(a="$(printf '%s\n' "$OUT" | grep -n '診断: このワークスペースでは' | head -1 | cut -d: -f1)"; b="$(printf '%s\n' "$OUT" | grep -n -- '--- 書いたもの・書かなかったもの ---' | head -1 | cut -d: -f1)"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo 1 || echo 0)"
+ck "T-15: 名前のある統括の lease は書き換えない" "1" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$GM.json")"
+
+echo "=== T-16 #727 I1-3: 付け替えの途中と、付け替えで閉じた置き場に気付く ==="
+# 付け替えの記録と閉じた印は lib の関数で直に置く（書き込む verb は I1-4 で入る）。
+jset() { # <段> — SUP の付け替えの記録を置く。前の記録は消してから置く。
+  rm -f "$WS/.oe/.supervisor-rename-$SUP.json"
+  ( . "$PROJECT_DIR/lib/supervisor-dir.sh"
+    oe_supervisor_rename_journal create "$WS" "$SUP" "$(jq -cn --arg l "$SUP" --arg p "$1" --arg b "$BOARD" \
+      '{lease_id:$l, generation:1, nonce:"n16", pid:999999, started:"2026-11-08T10:00:00Z", old_name:"", new_name:"engine", board:$b, files:["START-HERE.md"], phase:$p}')" >/dev/null )
+}
+has_reg() { [ -f "$OE_DELEGATE_STATE_DIR/900__${1#%}.json" ] && echo yes || echo no; }
+hold_bg() { # <ready のファイル> — SUP の記録の横のロックを別のプロセスで持つ（30秒）
+  bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$WS" "$SUP" "$1" &
+  HOLDER=$!
+  for _ in $(seq 1 50); do [ -e "$1" ] && break; sleep 0.1; done
+}
+setup rn-stop; kill_pid 101
+jset copying
+BEFORE="$(cat "$BOARD")"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 stopped: exit 1" "1" "$RC"
+ck "T-16 stopped: binding は自分に張り替える（同じ会話で付け替えを打ち直せる）" "201" "$(lease_pid "$SUP")"
+ck "T-16 stopped: 席の宣言は書き換えない" "$BEFORE" "$(cat "$BOARD")"
+ck "T-16 stopped: 登記は書かない" "no" "$(has_reg %2)"
+ckc "T-16 stopped: 途中で止まった付け替えを出す" "$OUT" "統括の名前の付け替え（名前なし から engine へ）が途中で止まっています（lease ${SUP}・段 copying）"
+ckc "T-16 stopped: 戻すか終えるコマンドを出す" "$OUT" "oe register rename --name engine --board ${BOARD} を打つと"
+ckc "T-16 stopped: そのあと出たパスの席の宣言で打ち直すよう出す" "$OUT" "出たパスの席の宣言を --board に渡して oe-recover をもう一度打ちます"
+ckc "T-16 stopped: 済んでいない工程に rename を入れる" "$OUT" "board と registry（統括の名前の付け替えが途中なので書かない）"
+three_sections "T-16 stopped"
+jset committed
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 committed も止まる（exit 1・席の宣言は書き換えない）" "1:same" "$RC:$([ "$BEFORE" = "$(cat "$BOARD")" ] && echo same || echo changed)"
+ck "T-16: 記録は消さない（付け替えの verb が戻すか終える）" "yes" "$([ -f "$WS/.oe/.supervisor-rename-$SUP.json" ] && echo yes || echo no)"
+
+setup rn-run; kill_pid 101
+jset copying
+hold_bg "$_TMP_DIR/rn-run.ready"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 running: exit 1" "1" "$RC"
+ck "T-16 running: binding を張り替えない" "101" "$(lease_pid "$SUP")"
+ck "T-16 running: 登記は書かない" "no" "$(has_reg %2)"
+ckc "T-16 running: 走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${SUP}"
+ckc "T-16 running: 何も書いていないと出す" "$OUT" "何も書いていません（binding も張り替えていません）"
+ckc "T-16 running: 記録の pid が死んでいれば、ロックを持つプロセスを探すコマンドを出す" "$OUT" "lsof $WS/.oe/.supervisor-rename-$SUP.lock"
+rm -f "$WS/.oe/.supervisor-rename-$SUP.json"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 running: 記録がまだ無くても、ロックをほかが持っていれば止まる" "1:101" "$RC:$(lease_pid "$SUP")"
+kill "$HOLDER" 2>/dev/null || true; wait "$HOLDER" 2>/dev/null || true
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 running: ロックが外れて記録も無ければ、いつもの復帰に戻る" "0:201" "$RC:$(lease_pid "$SUP")"
+
+setup rn-unk; kill_pid 101
+printf 'not json' > "$WS/.oe/.supervisor-rename-$SUP.json"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 unknown: 読めない記録では exit 1 で binding を張り替えない" "1:101" "$RC:$(lease_pid "$SUP")"
+ckc "T-16 unknown: 記録を確かめるコマンドを出す" "$OUT" "jq . $WS/.oe/.supervisor-rename-$SUP.json"
+
+setup rn-closed; kill_pid 101
+jset closed
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 closed: 止まらない（exit 0）" "0" "$RC"
+ckc "T-16 closed: 表示の反映が済んでいないと診断を出す" "$OUT" "診断: 統括の名前の付け替え（名前なし から engine へ）のあと、表示の反映（セッション名と登記の label）が済んでいません"
+ckc "T-16 closed: 席の宣言は張り替える" "$(cat "$BOARD")" "現統括: \`%2\`"
+
+setup rn-moved; kill_pid 101
+jq '.supervisor_name = "engine"' "$OE_LEASE_DIR/$SUP.json" > "$OE_LEASE_DIR/$SUP.json.tmp" && mv "$OE_LEASE_DIR/$SUP.json.tmp" "$OE_LEASE_DIR/$SUP.json"
+( . "$PROJECT_DIR/lib/supervisor-dir.sh"
+  oe_supervisor_closed_write "$WS/.oe" "$(jq -cn --arg l "$SUP" '{new_name:"engine", lease_id:$l, closed:["START-HERE.md"]}')" )
+WSP="$(cd -P "$WS" && pwd -P)"; NB="$WSP/.oe/supervisors/engine/START-HERE.md"
+BEFORE="$(cat "$BOARD")"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-16 moved: 閉じた置き場の席の宣言は書き換えない" "$BEFORE" "$(cat "$BOARD")"
+ckc "T-16 moved: 新しい席の宣言のパスを出す" "$OUT" "board（${BOARD}）は、統括の名前の付け替えで移りました。新しい席の宣言は ${NB} です。"
+ckc "T-16 moved: 新しいパスで打ち直すよう出す" "$OUT" "oe-recover --board ${NB} をもう一度打ちます"
+ck "T-16 moved: exit 1（済んでいない工程が残る）" "1" "$RC"
+rm -f "$BOARD"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ckc "T-16 moved: 古いパスが無くても、新しいパスを出す" "$OUT" "新しい席の宣言は ${NB} です。"
+ck "T-16 moved: 古いパスに席の宣言を作り直さない" "no" "$([ -e "$BOARD" ] && echo yes || echo no)"
+mkdir -p "$(dirname "$NB")"; printf '%s\n' "# board" "- 現統括: \`%1\`（統括23代目・鮮度: 2026-11-07）" "本文" > "$NB"
+run as_sup "$VERB" -w "$WS" --board "$NB"
+ck "T-16 moved: 新しい席の宣言を渡せば通る" "0" "$RC"
+ckc "T-16 moved: 新しい席の宣言を張り替える" "$(cat "$NB")" "現統括: \`%2\`"
+
 echo "=== 本物に届く経路が無い ==="
 ck "偽の ps と tmux が呼ばれた" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
 if [ -n "$REAL_HOME" ]; then

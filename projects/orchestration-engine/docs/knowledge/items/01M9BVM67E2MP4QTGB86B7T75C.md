@@ -8,7 +8,11 @@ prediction: "パスの文字を正規化して比べると、正規化が扱っ�
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-12-09-episode-710-take-retire-declaration.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-11
+    ref: "#727"
+    state: externally_verified
+    note: "予測どおり、渡されたパスの綴りを1つ扱うたびに、レビューが次の綴りを見つけた（設計SO の5回目で大文字と小文字、実装SO の2回目で .oe を symlink にした作業層の生のパス、3回目でまだ無いフォルダの ..、4回目で無いフォルダの .. と symlink の先の .. を重ねたパス）。3回目に、在る前の照合だけで止まると見て指摘を採らずに閉じかけ、4回目に、親を作ったあとの実のパスでもう一度照らす直し（教訓の在ったあとの照合）を入れた"
 exclusions:
   - "パスの文字列そのものを鍵にしたい比較（ファイルの同一性ではなく、利用者が書いた名前を比べる場合）"
   - "比べた結果で安全が変わらない、表示のためだけの比較"

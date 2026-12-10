@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない（#727 で名前のある lease を作る前置きを足した）
 set -euo pipefail
 
 # test_lease_writers.sh — #577 PR-2（書く側を両方書きにする）の検証
@@ -9,6 +10,7 @@ set -euo pipefail
 #   (3) oe-delegate: 子を起こしたあと、フォアグラウンドのプロセスが claude なら binding を書き、lease_bound を残す
 #   (4) oe-register root は自分の lease を作り、link は相手の lease の親を自分の lease にする
 #   (5) oe-lease adopt: registry の記録から lease を作り、親を書き、2回走らせても増えない・claude でないものは外す
+#   (5b) #727: 名前が要るワークスペースの root の行は、--dry-run でも skipped にして続ける・統括の行は名前のロックを取る
 #   (6) 本物の ~/.claude/state/ と本物の tmux・ps・ペインに届く経路が無い
 #
 # tmux・ps・kill は偽物（OE_TPI_* と PATH の先頭の両方）。HOME と state の置き場は一時ディレクトリ。
@@ -214,6 +216,35 @@ CLAUDE_PID=909 CLAUDE_CODE_SESSION_ID=sid-chi TMUX_PANE=%9 bash "$BIN/oe-lease" 
 ck "oe-lease bind は lease_bound（rebind）を残す" "rebind" "$(jq -r --arg l "$chi" 'select(.type=="lease_bound" and .lease_id==$l) | .bind_reason' "$EVENTS" | tail -1)"
 ck "bind は本人の session_id を登録する" "sid-chi" "$(jq -r '.generations[0].session_ids[0] // ""' "$OE_LEASE_DIR/$chi.json")"
 for f in "$OE_LEASE_DIR"/*.json; do ck "取り込んだ記録が検査を通る（$(basename "$f" .json | cut -c1-8)）" "0" "$(rc_of bash "$PROJECT_DIR/scripts/validate-lease.sh" "$f")"; done
+
+echo "=== (5b) #727: oe-lease adopt と名前が要るワークスペース ==="
+rm -rf "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR"; mkdir -p "$OE_DELEGATE_STATE_DIR"
+S31='Thu Dec 10 08:00:00 2026'
+printf '%s\n' "3101|$S31|claude|ttys031|3101" "3201|$S31|claude|ttys032|3201" "3301|$S31|claude|ttys033|3301" "3401|$S31|claude|ttys034|3401" >> "$PS_TABLE"
+printf '%s\n' "%31 /dev/ttys031" "%32 /dev/ttys032" "%33 /dev/ttys033" "%34 /dev/ttys034" >> "$PANES"
+WQ="$_TMP_DIR/ws-q"; WP="$_TMP_DIR/ws-p"; mkdir -p "$WQ/.oe" "$WP/.oe"
+QN="$( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_create supervisor cockpit "$WQ" "" 1 "" qn )"
+ck "前置き: 名前のある統括の lease がある" "qn" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$QN.json")"
+printf '{"pane":"%%31","label":"cockpit","workspace":"%s","parent_pane":"","role":"child"}\n' "$WQ" > "$OE_DELEGATE_STATE_DIR/4242__31.json"
+printf '{"pane":"%%33","label":"#33","workspace":"%s","parent_pane":"%%31","role":"child"}\n' "$WQ" > "$OE_DELEGATE_STATE_DIR/4242__33.json"
+printf '{"pane":"%%32","label":"cockpit","workspace":"%s","parent_pane":"","role":"child"}\n' "$WP" > "$OE_DELEGATE_STATE_DIR/4242__32.json"
+dry="$(bash "$BIN/oe-lease" adopt --dry-run 2>&1)"
+ck "dry-run: 名前が要るワークスペースの root の行は skipped" "1" "$(printf '%s\n' "$dry" | grep -c '^skipped %31 cockpit（同じワークスペースに名前のある統括「qn」がいます')"
+ck "dry-run: その行を would-adopt と出さない" "0" "$(printf '%s\n' "$dry" | grep -c '^would-adopt %31' || true)"
+ck "dry-run: 名前が要らないワークスペースの root の行と子の行は would-adopt" "2" "$(printf '%s\n' "$dry" | grep -c '^would-adopt %3[23]')"
+out="$(bash "$BIN/oe-lease" adopt 2>&1)"
+ck "adopt: 名前が要るワークスペースの root の行は skipped" "1" "$(printf '%s\n' "$out" | grep -c '^skipped %31 ')"
+ck "adopt: 名前が要らないワークスペースの root の行は取り込む" "1" "$(printf '%s\n' "$out" | grep -c '^adopted %32 .* supervisor ')"
+ck "adopt: 子の行は取り込む（親の行を外しても止まらない）" "1" "$(printf '%s\n' "$out" | grep -c '^adopted %33 .* delegation ')"
+ck "adopt: 名前が要るワークスペースに名前の無い統括の lease を作らない" "0" "$(for f in "$OE_LEASE_DIR"/*.json; do jq -r --arg w "$WQ" 'select(.kind=="supervisor" and (.supervisor_name // "")=="" and .workspace==$w) | .lease_id' "$f"; done | grep -c . || true)"
+printf '{"pane":"%%34","label":"cockpit","workspace":"%s","parent_pane":"","role":"child"}\n' "$WP" > "$OE_DELEGATE_STATE_DIR/4242__34.json"
+mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
+out="$(OE_LEASE_LOCK_RETRY=2 bash "$BIN/oe-lease" adopt 2>&1)"
+ck "adopt: 統括の行は名前のロックを取る（取れなければ failed で続ける）" "1" "$(printf '%s\n' "$out" | grep -c '^failed %34 cockpit（統括の名前のロックを取れない）')"
+rm -rf "$OE_LEASE_DIR/.names.lock"
+out="$(bash "$BIN/oe-lease" adopt 2>&1)"
+ck "adopt: ロックが空けば取り込む" "1" "$(printf '%s\n' "$out" | grep -c '^adopted %34 ')"
+ck "adopt: 名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
 
 echo "=== (6) 本物に届く経路が無い ==="
 ck "偽の道具だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
