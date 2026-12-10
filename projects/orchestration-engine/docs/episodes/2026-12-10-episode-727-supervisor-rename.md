@@ -156,3 +156,37 @@ owner は7版目（commit `e093b45`）を条件つきで承認した。8件と�
 - Claude の案のうち、`/dev/fd/<N>` に `-ef` を当てる形はこの環境で偽になった。同じ fd で `lockf` を打ち直すと成功する形を確かめてから採った。
 
 昇格の印: 新しい排他を足すときは、同じプロセスがすでに持っているロックと、同じ部品の上で逆向きに起きる形（自分が加害側でなく被害側になる形）を並べて見る
+
+## GATE I1-0: 隔離の包みと、変更の前の試験（2026-12-10）
+
+試験を回す包みを作り、変更の前のコード（8版目の commit `c8a2e71` を、作業中の worktree とは別の場所に取り出したもの）で、bash 5 と bash 3.2 の両方の基準の回を取った。包みのスクリプトは作業用のファイルで commit しないので、決まりをここに書く。
+
+- 包みは、試験ごとに `env -i` で環境を空にし、HOME・TMPDIR・PATH・LANG と `OE_LAUNCHCTL`（engine の試験用の偽物）だけを渡す。HOME と TMPDIR は試験ごとの一時ディレクトリである。`OE_LEASE_ID` などの席の変数は親から受け継がない。
+- 状態の置き場（lease・登記・セッション名の要求・イベント・拍動・pane の記録・cockpit の表示の状態）は、HOME から決まる既定に任せる。走らせる前に、lib を読み込んだときに決まる置き場がすべて一時ディレクトリの中にあることを確かめ、外れていれば走らせない。
+- 1回目の基準の回では置き場を明示して渡し、4本（HOME の無い形を確かめる試験・lease の書き手の試験・統括が2人の試験・席の受け渡しの試験）が落ちた。これらは既定の決まり方そのものを確かめるか、自分で置き場を決める試験で、明示して渡すと前提が変わる。既定に任せて事前に確かめる形に直し、4本が通ることを確かめた。
+- 試験は `sandbox-exec` の中で回し、本物の `~/.claude/state`・`~/Library/LaunchAgents`・本体のリポジトリの `.oe/` への書き込みを拒む。拒めることは、同じ形の規則を一時ディレクトリに当て、書き込みが `Operation not permitted` で断られることで毎回確かめる。本物の置き場で確かめないのは、無いフォルダへの書き込みが sandbox より先に「無い」で失敗し、確かめにならないためである。
+- PATH の先頭に、その回の bash・engine の偽の launchctl・偽の tmux（呼ばれた引数を記録して 1 を返す）を置く。回す試験は `projects/orchestration-engine/tests/` 直下の `test_*.sh` の61本と、判断ボードのスキルの試験の2本である。`tests/e2e_real_agent/` は回さない。
+- 本物の状態の写しは、`~/.claude/state` の lease・登記・セッション名の要求と、見張りの launchd の job の定義と、本体のリポジトリの `.oe/` 直下と `.oe/supervisors/` の下のファイルの中身のハッシュである。常駐が書くもの（拍動・hook が書く `session-branch` と pane の記録・イベントのファイル・cockpit の表示の状態・見張りの記録）と `.oe/tmp` は外した。
+
+基準の回の結果は、bash 5 が63本のうち60本、bash 3.2 が63本のうち59本が通った。落ちたものは次のとおりで、試験の件数の比べ方はこの失敗を変更の後でも同じに残すことにする。
+
+- `test_launchd_job.sh` の10件（両方）: sandbox の中では setuid のプログラムを起こせず、試験が直に呼ぶ `/bin/ps` が `Operation not permitted` で断られる。包みが原因である。
+- `test_handoff_take.sh` の1件「launchctl を呼ばない」（両方）: 引き継ぎの状態を出す処理（`lib/handoff-state.sh` の見張りの一覧）が PATH の `launchctl list` を呼ぶ。普段は本物の `/bin/launchctl` の読むだけの呼び出しになるが、包みは PATH に記録する偽物を置くので、試験が空のはずと見る記録に `list` が残る。包みが原因である。`test_oe_entry_identity.sh` の1件は、この試験を入口越しに回したものなので、原因が同じである。
+- `test_oe_recover.sh` の1件（bash 3.2 だけ・3回回して3回とも同じ）: codex の子の resume の1行を `printf %q` で作っている。bash 3.2 の `printf %q` は ASCII でない文字を含む文字列をいつも `$'…'` の形で囲むので、行が `-c $'developer_instructions=` になり、試験が探す `-c developer_instructions=` が無い。包みとは関係なく、いまの master の bash 3.2 で起きる。#727 の範囲の外なので直さず、報告で別の作業の候補として出す。確かめた形は次のとおりである。
+
+```bash
+/bin/bash -c 'printf "%q\n" "developer_instructions=\"日本 語\""'            # bash 3.2: $'developer_instructions="…"'
+/opt/homebrew/bin/bash -c 'printf "%q\n" "developer_instructions=\"日本 語\""' # bash 5:   developer_instructions=\"日本\ 語\"
+```
+
+本物の状態の写しは、基準の回の前（11:41Z）と後（12:19Z）で変わっていた。変わったファイルの更新時刻と中身を、本物の統括が動いた時刻と照らした。11:41Z から 11:55Z の変化は、engine の統括が判断ボードと GATE 3 の判定の記録を書いたもので、基準の回（11:59Z から 12:16Z）より前である。回のあいだの変化は、もう1人の統括（`artifact-viewer`）が次の代に交代したもので、lease の generation が 7 に進んだ時刻（12:06:42Z）の直後に、登記の行・席の宣言・引き継ぎ文書の控えが書かれている。試験は sandbox の中でこれらの置き場に書けないので、写しの変化は試験によるものではない。
+
+既存の試験の一覧（knowledge item `01M6XKTEME9VEC44CMD0NP9N7D` の教訓。grep は変更の前のコードで行った）:
+
+- 名前のある統括と名前の無い統括を同じワークスペースに作る箇所: `test_lease.sh:501`〜`:505`（名前のある lease のあとに名前の無い lease を作る。plan の見込みのとおり I1-2 で期待を直す）、`test_lease_handoff.sh:347`（名前のある lease を作る。あとで `:406`〜`:408` の関数が同じワークスペースに名前の無い lease を作るが、lease の置き場を消してから作るので、名前のある lease は残っていない）、`test_multi_supervisor.sh:117`〜`:119`（名前の無い統括を先に作る）と `:318`〜`:328`（名前のある lease だけ）、`test_handoff_prepare.sh:576`（別のワークスペースで名前のある lease を作り、`:586` で閉じる）、`test_handoff_take_declaration.sh:146`・`test_oe_vitals.sh:311`・`test_oe_tree.sh:748`（名前の無い lease を先に作る）、`test_lease.sh:533`〜`:553`（`create --root --name` で名前のある lease だけ）。期待を直すかは、I1-2 で判定を入れたあとに試験を回して1つずつ決める。
+- セッション名の要求の ID を確かめる箇所: `test_handoff_take.sh:157`・`test_lease_writers.sh:149`・`:157`・`:160`・`test_oe_recover.sh:366`・`test_session_name.sh:206`〜`:216`。名前の無い統括の ID は変えないので、どれも期待は変わらない見込みである。
+- 名前のある統括を作る試験のファイル: `test_handoff_prepare`・`test_handoff_retire`・`test_handoff_take_declaration`・`test_handoff_take`・`test_launchd_job`・`test_lease_handoff`・`test_lease_writers`・`test_lease`・`test_multi_supervisor`・`test_oe_recover`・`test_oe_register`・`test_oe_tree`・`test_oe_vitals`・`test_session_name`・`test_supervisor_dir`。
+
+順序の開示: 基準の回を回しているあいだに I1-1 のコードを書き始めた。基準の回は別の場所に取り出した変更の前のコードで回したので、書いている途中のコードは基準の回に入っていない。この節を、I1-1 の commit より先に commit する。I1-1 で足した試験のうち、名前の無い lease を名前のある lease より後に作っていた2か所は、I1-2 の判定のあとも同じ形を作れるように、名前の無い lease を先に作る順に直した。
+
+昇格の印: 隔離の包みは、試験が本物に任せている部分（setuid の `ps`・PATH の読むだけの `launchctl`）まで変える。包みの中の基準の回で落ちたものは、包みが原因のものと元からあるものに分けて記録してから、変更の後と比べる
