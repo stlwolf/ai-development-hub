@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2031  # lib を読む subshell は OE_LEASE_DIR などの export 済みの値を変えない（#727 で名前のある lease を作る前置きを足した）
 set -euo pipefail
 
 # test_lease_writers.sh — #577 PR-2（書く側を両方書きにする）の検証
