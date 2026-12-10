@@ -103,6 +103,38 @@ class TestPlace(Base):
                 got = None if r.returncode == 1 else tuple(r.stdout.rstrip("\n").split("\t"))
                 self.assertEqual(got, want, "engine: " + p)
 
+    def test_dotdot_after_symlinked_oe(self):
+        """.oe 自体が symlink で、その先で `..` を通るパス。`..` を文字の上で畳むと通った .oe を見失う（実装SO の2回目の指摘）。"""
+        data = os.path.join(self.td, "data")
+        store = os.path.join(data, "store")
+        os.makedirs(store)
+        os.symlink(store, os.path.join(data, "again"))
+        ws3 = os.path.join(self.td, "ws3")
+        os.makedirs(ws3)
+        os.symlink(store, os.path.join(ws3, ".oe"))
+        p = os.path.join(ws3, ".oe", "..", "again", "board-ledger.jsonl")
+        want = (os.path.join(self.rtd, "ws3"), "root", "")
+        self.assertEqual(os.path.realpath(p), os.path.join(self.rtd, "data", "store", "board-ledger.jsonl"))
+        self.assertEqual(boardlock.place_of_target(p), want)
+        sd = os.path.realpath(ENGINE_SD)
+        if os.path.isfile(sd) and shutil.which("bash"):
+            r = subprocess.run(["bash", "-c", '. "$1"; oe_supervisor_place_of "$2" "$3"', "_", sd, os.path.realpath(p), p],
+                               capture_output=True, text=True)
+            self.assertEqual(tuple(r.stdout.rstrip("\n").split("\t")), want, "engine")
+
+    def test_file_symlink_from_inside_to_outside(self):
+        """作業層の中から外を指すファイルの symlink は、外と読む（書く先の実体で決める・実装SO の2回目の指摘）。"""
+        outside = os.path.join(self.td, "outside-ledger.jsonl")
+        open(outside, "w").close()
+        link = os.path.join(self.ws, ".oe", "board-ledger-link.jsonl")
+        os.symlink(outside, link)
+        self.assertIsNone(boardlock.place_of_target(link))
+        inside = os.path.join(self.ws, ".oe", "board-ledger.jsonl")
+        open(inside, "w").close()
+        alias = os.path.join(self.td, "alias-ledger.jsonl")
+        os.symlink(inside, alias)
+        self.assertEqual(boardlock.place_of_target(alias), (self.rws, "root", ""))
+
     def test_new_supervisor_dir(self):
         oe = os.path.join(self.rws, ".oe")
         self.assertEqual(boardlock.new_supervisor_dir(self.rws, os.path.join(oe, "supervisors", "beta", "x", "b.json")), "beta")

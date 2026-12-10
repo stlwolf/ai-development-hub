@@ -50,11 +50,12 @@ def _abs(path):
     return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
 
 
-def place_of(path):
+def place_of(path, given=None):
     """パス（無くてよい）のファイルを置く場所を (ワークスペースの実のパス, 種類, 統括の名前) で返す。作業層の外なら None。
 
     種類: root（<ws>/.oe の直下）/ sup（<ws>/.oe/supervisors/<名前>/ の直下。名前は一覧から samefile で見つけた綴り）
     / sup-new（<ws>/.oe/supervisors/<名前>/ がまだ無い。名前は渡された綴り）/ oe-other（.oe の中のほかの場所）。
+    given は、正規化する前の、受け取ったままのパス（省くと path）。作業層の .oe 自体が symlink の形を探す手掛かりに使う。
     """
     p = _abs(path)
     if "\n" in p:
@@ -90,7 +91,7 @@ def place_of(path):
             break
         x = parent
     if oe is None:
-        oe, ws = _oe_by_link(p, t)
+        oe, ws = _oe_by_link(p if given is None else given, t)
         if oe is None:
             return None
     else:
@@ -112,12 +113,10 @@ def place_of(path):
 
 
 def place_of_target(path):
-    """書き込む先のパスの置き場（ledger.py と merge.py --out が使う）。まず実体のパスで決め（ファイルの symlink の別名も
-    たどる）、作業層の外と出たら、渡されたパスで決め直す（作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形）。"""
-    pl = place_of(os.path.realpath(path))
-    if pl is None:
-        pl = place_of(path)
-    return pl
+    """書き込む先のパスの置き場（ledger.py と merge.py --out が使う）。実体のパス（ファイルの symlink の別名もたどる）で決める。
+    作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形は、渡されたパスを手掛かりに .oe の候補を探し、実体がその
+    候補の実体の中にあるときだけ作業層の中とする（作業層の中から外を指すファイルの symlink は、外と読む・実装SO の2回目の指摘）。"""
+    return place_of(os.path.realpath(path), given=path)
 
 
 def _oe_by_link(p, t):
@@ -125,11 +124,18 @@ def _oe_by_link(p, t):
 
     実体のパスから祖先をたどる探し方では、この形の作業層が見えない。渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、
     書き込む先の実体（t）がその候補の実体の中にあるときだけ、その作業層とする。(.oe の実のパス, ワークスペースの実のパス) を
-    返し、見つからなければ (None, None)。
+    返し、見つからなければ (None, None)。`.` と `..` は畳まずにたどる（畳むと、symlink の先で `..` が指す場所と文字の上の
+    場所が食い違い、通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。
     """
-    x = os.path.dirname(os.path.normpath(p)) or "/"
-    while x != "/":
+    x = p if p.startswith("/") else os.path.join(os.getcwd(), p)
+    x = os.path.dirname(x) or "/"
+    while x != "/" and x:
         parent = os.path.dirname(x) or "/"
+        if parent == x:
+            break
+        if os.path.basename(x) in ("", ".", ".."):
+            x = parent
+            continue
         cand = os.path.join(parent, ".oe")
         if os.path.isdir(cand) and os.path.isdir(x) and _samefile(x, cand):
             r = os.path.realpath(cand)

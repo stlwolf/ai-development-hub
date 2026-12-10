@@ -24,6 +24,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -636,6 +637,27 @@ class TestRenameGuard(unittest.TestCase):
         self.assertEqual(rc, 1, err)
         self.assertIn("統括のフォルダ（newname）を新しく作ることになる", err)
         self.assertFalse(os.path.exists(os.path.join(self.oe, "supervisors", "newname")))
+
+    def test_out_through_symlinked_oe_stops(self):
+        """作業層の .oe 自体が symlink の形でも、--out の検査が効く（実装SO の2回目の指摘）。"""
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent)
+        store = os.path.join(parent, "store")
+        os.rename(self.oe, store)
+        os.symlink(store, self.oe)
+        self.w.put("", example())
+        out = os.path.join(self.oe, "supervisors", "newname", "sub", "board-merged.json")
+        rc, _, err = run("merge", self.w.ws, "--out", out, "--no-check")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("統括のフォルダ（newname）を新しく作ることになる", err)
+        self.assertFalse(os.path.exists(os.path.join(store, "supervisors", "newname")))
+        os.remove(os.path.join(store, "board.json"))
+        self.w.put("engine", example())
+        self.mark(self.oe, "engine")
+        rc, _, err = run("merge", self.w.ws, "--header", "engine", "--out", os.path.join(self.oe, "board-merged.json"), "--no-check")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場には書かない", err)
+        self.assertFalse(os.path.exists(os.path.join(store, "board-merged.json")))
 
     def test_out_in_closed_place_stops(self):
         self.w.put("engine", example())
