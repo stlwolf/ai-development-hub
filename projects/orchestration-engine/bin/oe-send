@@ -118,6 +118,13 @@ if [[ "$TO_PARENT" -eq 1 && -n "${CODEX_THREAD_ID:-}" ]]; then
     echo "oe-send: この会話（Codex の thread ${CODEX_THREAD_ID}・記録の source: ${caller_src}）は委譲の書面を受け取った主の会話ではないので、親へ送りません。親への報告は、主の会話からだけ送ります" >&2
     exit 6
   fi
+  if [[ -n "${OE_LEASE_ID:-}" ]] && caller_lease="$(oe_lease_get "$OE_LEASE_ID" 2>/dev/null)"; then
+    if [[ "$(printf '%s' "$caller_lease" | jq -r '.agent // ""')" == "codex" ]] &&
+        ! oe_lease_codex_session_matches "$caller_lease" "$CODEX_THREAD_ID"; then
+      echo "oe-send: Codex の会話 ${CODEX_THREAD_ID} は lease ${OE_LEASE_ID} の現在の generation に登録された会話と違います" >&2
+      exit 6
+    fi
+  fi
 fi
 
 # target 解決（%N は素通し、lease_id とラベルは lease の記録から引いて本人を確かめる・#577 PR-3）

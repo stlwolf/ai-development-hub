@@ -520,6 +520,9 @@ fi
 SEND_ARGS=()
 if [[ -n "$BRIEF_ABS" ]]; then SEND_ARGS+=(--brief "$BRIEF_ABS"); fi
 SEND_ARGS+=(-- "$CHILD_PANE")
+if [[ "$AGENT" = "codex" && -n "$LEASE_ID" ]]; then
+  TASK="作業を始める前に oe lease bind ${LEASE_ID} を単独で実行してください。失敗したら親にエラーを報告してください。${TASK:+ ${TASK}}"
+fi
 if [[ -n "$TASK" ]]; then SEND_ARGS+=("$TASK"); fi
 "${BIN_DIR}/oe-send" "${SEND_ARGS[@]}"
 

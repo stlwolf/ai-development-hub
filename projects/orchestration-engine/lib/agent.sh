@@ -56,25 +56,43 @@ oe_agent_codex_trusted() {
     END { exit (found ? 0 : 1) }' "$conf"
 }
 
-# oe_agent_codex_caller_source — Codex のコマンドの中で呼ばれたとき、打った会話（CODEX_THREAD_ID）の記録の先頭の
-#   session_meta.source を出す（#562・owner の答え Q120）。記録は ${CODEX_HOME:-~/.codex}/sessions の下の
-#   rollout-*-<thread の ID>.jsonl。先頭の1行は 1 MiB までしか読まない。
-#   置き場や記録が symlink でもたどる（記録を別のディスクへ移した構成）。最初に見つかった1件で探すのをやめる。
-#   rc: 0 出した（source が文字列でなければ "subagent"）/ 1 Codex の中でない（CODEX_THREAD_ID が無い）/
-#       3 記録が見つからない・ID の形が違う（記憶の整理のように記録を持たない内部の会話はここに当たる）/
-#       4 記録はあるが先頭の session_meta を読めない（書きかけなど）
+# oe_agent_codex_caller_source — 現在の thread の session_meta.source を返す。
+# 通常形と巻き戻し形を読む。同じ thread の記録が複数あるときは、ID と source が一致する場合だけ採る。
+# rc: 1 ID が無い / 3 記録が無い・ID が不正 / 4 記録を読めない・メタデータが一致しない。
 oe_agent_codex_caller_source() {
-  local id="${CODEX_THREAD_ID:-}" home f src
+  local id="${CODEX_THREAD_ID:-}" home f candidate src=""
   [ -n "$id" ] || return 1
   case "$id" in *[!A-Za-z0-9-]*) return 3 ;; esac
   home="${CODEX_HOME:-${HOME:-}/.codex}"
   [ -d "${home}/sessions" ] || return 3
-  f="$(find -L "${home}/sessions" -type f -name "rollout-*-${id}.jsonl" -print -quit 2>/dev/null)" || f=""
-  [ -n "$f" ] || return 3
-  [ -r "$f" ] || return 4
-  # head -n 1 が読み終えると前の head -c が SIGPIPE で止まるので、head -c の失敗は飲む（pipefail の下で値を落とさない）。
-  src="$( (head -c 1048576 "$f" 2>/dev/null || true) | head -n 1 | jq -r 'select(.type=="session_meta") | (.payload.source // "") | if type=="string" then . else "subagent" end' 2>/dev/null)" || src=""
-  [ -n "$src" ] || return 4
+  while IFS= read -r -d '' f; do
+    case "$f" in
+      *.zst)
+        # 同じ記録の平文があればそちらを読む。圧縮されているときだけ zstd が要る。
+        [ ! -f "${f%.zst}" ] || continue
+        command -v zstd >/dev/null 2>&1 || return 4
+        ;;
+    esac
+    [ -r "$f" ] || return 4
+    # 展開・読み込みは 1 MiB まで。head が上限で閉じたときの SIGPIPE は許す。
+    candidate="$(
+      (
+        if [[ "$f" == *.zst ]]; then
+          (zstd -dc -- "$f" 2>/dev/null || true) | head -c 1048576
+        else
+          head -c 1048576 "$f"
+        fi
+      ) | sed -n '1p' |
+        jq -r --arg id "$id" 'select(.type == "session_meta" and .payload.id == $id)
+          | .payload.source | if type == "object" then "subagent" elif type == "string" then . else empty end' 2>/dev/null
+    )" || return 4
+    [ -n "$candidate" ] || return 4
+    [ -z "$src" ] || [ "$src" = "$candidate" ] || return 4
+    src="$candidate"
+  done < <(find -L "${home}/sessions" -type f \
+    \( -name "rollout-*-${id}.jsonl" -o -name "rollout-*-${id}_*.jsonl" \
+       -o -name "rollout-*-${id}.jsonl.zst" -o -name "rollout-*-${id}_*.jsonl.zst" \) -print0 2>/dev/null)
+  [ -n "$src" ] || return 3
   printf '%s' "$src"
 }
 

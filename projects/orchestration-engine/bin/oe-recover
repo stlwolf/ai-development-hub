@@ -102,6 +102,14 @@ cmd_hint() {
           ($c.binding.started // ""), (($c.session_ids // []) | last // ""), .workspace, (.parent_lease_id // ""), (.agent // "") ] | join("\u001f")' "$f" 2>/dev/null)
 "
   done
+  _hint_without_id() {
+    local lid="$1" agent="$2"
+    if [ "$agent" = "codex" ]; then
+      printf '  次にやること: codex resume の一覧で workspace と会話を確かめて選び、再開した会話で oe recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
+    else
+      printf '  次にやること: claude --resume の一覧から会話を選び、resume したあと oe-recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
+    fi
+  }
   _hint_one() { # <lid> <kind> <label> <gen> <bpid> <bst> <sid> <lws> [<agent>]
     local lid="$1" kind="$2" label="$3" gen="$4" bpid="$5" bst="$6" sid="$7" lws="$8" agent="${9:-}" st
     # agent（#562）が無い記録は claude。復帰の1行はエージェントで出し分ける（lib/agent.sh の oe_agent_resume_hint）。
@@ -110,7 +118,11 @@ cmd_hint() {
     printf '\n[%s] %s（%s・lease %s・generation %s）\n' "$n" "$label" "$kind" "$lid" "$gen"
     if [ -z "$bpid" ]; then
       printf '  状況: binding が記録に無いので、生きているか分かりません。\n'
-      printf '  次にやること: claude --resume の一覧から会話を選び、resume したあと oe-recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
+      if [ "$agent" = "codex" ] && [ -n "$sid" ]; then
+        printf '  コマンド（前のプロセスが止まったことを確かめてから実行）:\n    %s\n' "$(oe_agent_resume_hint "$agent" "$lws" "$lid" "$gen" "$sid")"
+      else
+        _hint_without_id "$lid" "$agent"
+      fi
       return 0
     fi
     st="$(oe_tpi_proc_state "$bpid" "$bst")"
@@ -130,7 +142,8 @@ cmd_hint() {
             printf '  名前で入るなら（上の1行の環境変数は付かないが、session_id の照合で lease は決まる）: cd %q && claude -r %s\n' "$lws" "$tq"
           fi
         else
-          printf '  次にやること: session_id が記録に無いので、claude --resume の一覧から会話を選びます。resume したあと oe-recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
+          printf '  session_id が記録に無いので、一覧から会話を選びます。\n'
+          _hint_without_id "$lid" "$agent"
         fi ;;
       *)
         printf '  状況: binding のプロセス（pid %s）が生きているかを確かめられませんでした（ps の問い合わせが失敗したか、開始時刻が無い）。\n' "$bpid"
@@ -221,6 +234,12 @@ case "$vrc" in
      next_ "統括が tmux list-panes -a -F '#{pane_id} #{pane_tty}' と ps -p ${ME_PID} -o pid,lstart,command を打って、どちらも答えるかを確かめます。答えるようになったら oe-recover をもう一度打ちます。"
      finish 1 ;;
 esac
+
+if [ "$OE_AGENT_SELF" = "codex" ] && [ "$(oe_agent_codex_caller_source)" != "cli" ]; then
+  sit "Codex の会話 ${ME_SID} が対話 CLI の主の会話だと確かめられません。"
+  notw "何も書いていません。"
+  finish 2
+fi
 
 # --- 2 自分の lease を決める（S-6: generation は session_id のある generation で決める）---
 LID=""; GEN=""; SRC=""
@@ -317,13 +336,23 @@ CUR="$(oe_lease_get "$LID")"
 EPOCH="$(printf '%s' "$CUR" | jq -r '.epoch')"
 BPID="$(printf '%s' "$CUR" | jq -r --argjson g "$GEN" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
 BST="$(printf '%s' "$CUR" | jq -r --argjson g "$GEN" '.generations[] | select(.generation==$g) | (.binding.started // "")')"
+if [ "$OE_AGENT_SELF" = "codex" ] && ! oe_lease_codex_session_matches "$CUR" "$ME_SID"; then
+  sit "Codex の会話 ${ME_SID} は lease ${LID} の現在の generation に登録された会話と違います。"
+  notw "何も書いていません。"
+  finish 2
+fi
 NEED_CLAIM=1
 if [ -n "$BPID" ] && [ "$BPID" = "$ME_PID" ] && [ "$(_oe_tpi_norm "$BST")" = "$ME_ST" ]; then
   NEED_CLAIM=0
   sit "いまの binding はもう自分です（張り替えは要りません）。"
   if ! printf '%s' "$CUR" | jq -e --argjson g "$GEN" --arg s "$ME_SID" '.generations[] | select(.generation==$g) | (.session_ids // []) | index($s)' >/dev/null 2>&1; then
     # 取り込み（oe-lease adopt）で作られた lease は binding だけを持ち、session_id を持たない（実装SO の指摘）。
-    src2=0; oe_lease_register_session "$LID" "$ME_SID" "$ME_PID" "$ME_ST" || src2=$?
+    src2=0
+    if [ "$OE_AGENT_SELF" = "codex" ]; then
+      oe_lease_claim "$LID" "$EPOCH" "$ME_PID" "$ME_ST" "$ME_COMM" "$ME_SID" || src2=$?
+    else
+      oe_lease_register_session "$LID" "$ME_SID" "$ME_PID" "$ME_ST" || src2=$?
+    fi
     if [ "$src2" -eq 0 ]; then wrote "自分の session_id（${ME_SID}）を lease ${LID} の generation ${GEN} に登録した。"
     else notw "自分の session_id の登録（rc=${src2}）。"; undone "register-session"
          next_ "統括が oe-lease whoami を打ち、session_id がほかの lease に登録されていないかを確かめます。"; fi
@@ -496,9 +525,14 @@ else
       undone "registry-self"
     fi
   fi
+  if [ "$OE_AGENT_SELF" = "codex" ]; then
+    # hook がまだ書いていなくても、今のペインを lease から引けるようにする。
+    still_mine || lost_binding
+    oe_hb_write_floor "$LID" "$SELF" "$LID" "$GEN" codex || true
+  fi
   if [ "$self_ok" -eq 1 ]; then
     still_mine || lost_binding
-    if oe_reg_record "$SELF" "$REGLABEL" "$LWS" "$self_parent" >/dev/null 2>&1; then
+    if oe_reg_record "$SELF" "$REGLABEL" "$LWS" "$self_parent" "$OE_AGENT_SELF" >/dev/null 2>&1; then
       wrote "registry に自分（${SELF}・${REGLABEL}）の行を書いた（親 ${self_parent:-なし}）。"
     else
       notw "registry の自分の行（書けない）。"; undone "registry-self"
@@ -508,7 +542,7 @@ else
   # 子の行
   for f in "$OE_LEASE_DIR"/*.json; do
     [ -f "$f" ] || continue
-    if ! row="$(jq -r --arg p "$LID" 'select(.state=="open" and .parent_lease_id==$p) | [.lease_id, (.label | gsub("[[:cntrl:]]"; " ")), .workspace] | join("\u001f")' "$f" 2>/dev/null)"; then
+    if ! row="$(jq -r --arg p "$LID" 'select(.state=="open" and .parent_lease_id==$p) | [.lease_id, (.label | gsub("[[:cntrl:]]"; " ")), .workspace, (.agent // "claude")] | join("\u001f")' "$f" 2>/dev/null)"; then
       # 読めなかった記録を「自分の子ではない」に畳まない（実装SO の指摘）。
       sit "lease の記録 ${f} を読めませんでした。自分の子かどうかが分からないので、registry を直したとは言えません。"
       notw "registry の子の行（読めない記録がある）。"; undone "registry-child"
@@ -516,10 +550,10 @@ else
       continue
     fi
     [ -n "$row" ] || continue
-    IFS=$'\037' read -r clid clabel cws <<< "$row"
+    IFS=$'\037' read -r clid clabel cws cagent <<< "$row"
     if cpane="$(OE_LEASE_SERVER_PID="$SPID" oe_lease_resolve_pane "$clid" 2>/dev/null)"; then
       still_mine || lost_binding
-      if oe_reg_record "$cpane" "$clabel" "$cws" "$SELF" >/dev/null 2>&1; then
+      if oe_reg_record "$cpane" "$clabel" "$cws" "$SELF" "$cagent" >/dev/null 2>&1; then
         wrote "registry に子 ${clabel}（${cpane}・lease ${clid}）の行を、親を自分にして書いた。"
       else
         notw "registry の子 ${clabel} の行（書けない）。"; undone "registry-child"
