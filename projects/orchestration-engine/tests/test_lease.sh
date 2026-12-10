@@ -16,6 +16,7 @@ set -euo pipefail
 #   (9) 検査のスクリプトが正しい記録を通し、壊れた記録を落とす
 #   (9d) #727: 統括の名前の書き換え（境の確かめ・落ちた書き手の一時ファイル）・付け替えが走っているあいだの lease の書き込み・
 #        名前が要るかの判定・名前の確かめの文・退任の申告の引き継ぎ文書の置き場
+#   (9e) #727: 名前が要るワークスペースでは、名前の無い統括の lease を作らない（lib と oe-lease create）・作成のロック
 #   (10) 本物の ~/.claude/state/ と本物の tmux・ps に届く経路が無い
 #
 # ps と tmux は偽物に差し替える（OE_TPI_PS・OE_TPI_TMUX と PATH の先頭の両方）。HOME も一時ディレクトリにする。
@@ -500,11 +501,12 @@ S5='Fri Dec  4 05:00:00 2026'
 printf '%s\n' "501|$S5|claude|ttys011|501" "502|$S5|claude|ttys012|502" "503|$S5|claude|ttys013|503" \
   "504|$S5|claude|ttys014|504" "505|$S5|claude|ttys015|505" >> "$PS_TABLE"
 WSA="$_TMP_DIR/ws-a"; WSB="$_TMP_DIR/ws-b"; mkdir -p "$WSA" "$WSB"
+# 名前の無い統括を先に作る（#727 から、名前のある統括がいるワークスペースには名前の無い統括の lease を作れない）
+LN0="$(oe_lease_create supervisor cockpit "$WSA" "" 1)"
 LN1="$(oe_lease_create supervisor cockpit "$WSA" "" 1 "" alpha)"
 ck "create に名前を渡すと記録に入る" "alpha" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LN1.json")"
 ck "名前のある lease の label は cockpit のまま" "cockpit" "$(jq -r '.label' "$OE_LEASE_DIR/$LN1.json")"
 ck "名前のある lease の記録は検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$LN1.json")"
-LN0="$(oe_lease_create supervisor cockpit "$WSA" "" 1)"
 ck "名前を渡さなければ項目ごと無い（名前の無い統括）" "null" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LN0.json")"
 ck "create は名前の形を検査する（大文字）" "2" "$(rc_of oe_lease_create supervisor cockpit "$WSA" "" 1 "" Alpha)"
 ck "create は委譲の lease に名前を付けない" "2" "$(rc_of oe_lease_create delegation '#9' "$WSA" "" 1 "" alpha)"
@@ -713,6 +715,61 @@ ck "読めない記録があれば 14（確かめられない）" "14" "$(decl_r
 rm -f "$JXF"
 ck "記録を消せば通る" "0" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
 for l in "$PA" "$PU" "$PZ"; do oe_lease_close "$l" >/dev/null 2>&1 || true; done
+
+echo "=== (9e) #727: 名前が要るワークスペースでは名前の無い統括の lease を作らない ==="
+S7='Thu Dec 10 07:00:00 2026'
+printf '%s\n' "701|$S7|claude|ttys031|701" "702|$S7|claude|ttys032|702" "703|$S7|claude|ttys033|703" "704|$S7|bash|ttys034|704" >> "$PS_TABLE"
+nfiles() { find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c . || true; }
+# 開いた名前の無い統括の lease の数（ワークスペースは実のパスどうしで比べる。lease には渡された表記のまま入るため）
+nopen_unnamed() { local f n=0 w lw; w="$(cd -P "$1" && pwd -P)"; for f in "$OE_LEASE_DIR"/*.json; do
+  lw="$(jq -r 'select(.state=="open" and .kind=="supervisor" and (.supervisor_name // "")=="") | .workspace' "$f" 2>/dev/null)" || continue
+  [ -n "$lw" ] && [ "$(cd -P "$lw" 2>/dev/null && pwd -P)" = "$w" ] && n=$((n+1)); done; printf '%s' "$n"; }
+WE="$_TMP_DIR/ws-e"; mkdir -p "$WE/.oe"; WE="$(cd -P "$WE" && pwd -P)"
+EN="$(oe_lease_create supervisor cockpit "$WE" "" 1 "" ena)"
+ck "前置き: 名前のある統括の lease を作った" "ena" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$EN.json")"
+n0="$(nfiles)"
+out="$(oe_lease_create supervisor cockpit "$WE" "" 1 2>&1)" && r=0 || r=$?
+ck "lib: 名前のある統括がいるワークスペースでは名前の無い統括の lease を作らない（rc 11）" "11" "$r"
+ck "lib: 断ったときは lease を作らない" "$n0" "$(nfiles)"
+ck "lib: 理由に名前のある統括の名前を出す" "1" "$(printf '%s' "$out" | grep -c '名前のある統括「ena」' || true)"
+ck "lib: 交代の後継には take を先に案内する" "1" "$(printf '%s' "$out" | grep -c 'oe handoff take' || true)"
+ck "lib: 名前を付けるには oe register rename を案内する" "1" "$(printf '%s' "$out" | grep -c 'oe register rename --name' || true)"
+ck "lib: 委譲の lease は作れる" "0" "$(rc_of oe_lease_create delegation '#9' "$WE" "" 1)"
+ck "lib: 名前のある統括の lease は作れる" "0" "$(rc_of oe_lease_create supervisor cockpit "$WE" "" 1 "" enb)"
+WN2="$_TMP_DIR/ws-n2"; mkdir -p "$WN2/.oe"
+ck "lib: 名前が要らないワークスペースでは、いままでどおり作れる" "0" "$(rc_of oe_lease_create supervisor cockpit "$WN2" "" 1)"
+WC2="$_TMP_DIR/ws-c2"; mkdir -p "$WC2/.oe"; printf '{"new_name":"x"}\n' > "$WC2/.oe/.renamed-to"
+ck "lib: 名前の無い置き場を付け替えで閉じたワークスペースでも作らない" "11" "$(rc_of oe_lease_create supervisor cockpit "$WC2" "" 1)"
+WG2="$_TMP_DIR/ws-g2"; mkdir -p "$WG2/.oe"
+printf '{"nonce":"g","phase":"copying","old_name":"","new_name":"x"}\n' > "$WG2/.oe/.supervisor-rename-01M9XXXXXXXXXXXXXXXXXXXXXX.json"
+ck "lib: 名前の無い統括の付け替えの途中のワークスペースでも作らない" "11" "$(rc_of oe_lease_create supervisor cockpit "$WG2" "" 1)"
+echo "  -- oe-lease create --"
+n0="$(nfiles)"
+out="$(CLAUDE_PID=701 CLAUDE_CODE_SESSION_ID=sid-e1 "$OE_LEASE_BIN" create --root --label cockpit -w "$WE" 2>&1)" && r=0 || r=$?
+ck "create --root: 名前が無ければ exit 11" "11" "$r"
+ck "create --root: 断ったときは lease を作らない" "$n0" "$(nfiles)"
+ck "create --root: 目的ごとに打つものを出す" "3" "$(printf '%s' "$out" | grep -c '^  - ' || true)"
+out="$("$OE_LEASE_BIN" create --kind supervisor --label cockpit -w "$WE" 2>&1)" && r=0 || r=$?
+ck "create --kind supervisor: 名前が要るワークスペースでは exit 11" "11" "$r"
+ck "create --kind supervisor: --root --name を案内する" "1" "$(printf '%s' "$out" | grep -c 'oe-lease create --root --label cockpit --name' || true)"
+ck "create --kind delegation は変わらない" "0" "$(rc_of "$OE_LEASE_BIN" create --label '#10' -w "$WE")"
+ck "create --root --name は作れる" "enc" "$(oe_lease_get "$(CLAUDE_PID=702 CLAUDE_CODE_SESSION_ID=sid-e2 "$OE_LEASE_BIN" create --root --label cockpit -w "$WE" --name enc)" | jq -r '.supervisor_name')"
+WN3="$_TMP_DIR/ws-n3"; mkdir -p "$WN3/.oe"
+mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
+out="$(OE_LEASE_LOCK_RETRY=2 CLAUDE_PID=703 CLAUDE_CODE_SESSION_ID=sid-e3 "$OE_LEASE_BIN" create --root --label cockpit -w "$WN3" 2>&1)" && r=0 || r=$?
+ck "create --root: 名前の無い統括でも、名前のロックが取れなければ exit 4" "4" "$r"
+ck "create --root: ロックが取れなければ、もう一度打つように出す" "1" "$(printf '%s' "$out" | grep -c 'もう一度打って' || true)"
+ck "create --root: ロックが取れなければ lease を作らない" "0" "$(nopen_unnamed "$WN3")"
+ck "create --kind supervisor も名前のロックを取る（取れなければ exit 4）" "4" "$(OE_LEASE_LOCK_RETRY=2 rc_of "$OE_LEASE_BIN" create --kind supervisor --label cockpit -w "$WN3")"
+ck "委譲の lease の作成は名前のロックを取らない" "0" "$(OE_LEASE_LOCK_RETRY=2 rc_of "$OE_LEASE_BIN" create --label '#11' -w "$WN3")"
+rm -rf "$OE_LEASE_DIR/.names.lock"
+ck "create --root: 名前が要らないワークスペースではいままでどおり作れる" "1" "$(CLAUDE_PID=703 CLAUDE_CODE_SESSION_ID=sid-e3 "$OE_LEASE_BIN" create --root --label cockpit -w "$WN3" >/dev/null 2>&1; nopen_unnamed "$WN3")"
+WN4="$_TMP_DIR/ws-n4"; mkdir -p "$WN4/.oe"
+ck "前置き: 数え方の陽性対照（名前の無い lease を1本作ると1）" "1" "$(L4="$(oe_lease_create supervisor cockpit "$WN4" "" 1)"; n="$(nopen_unnamed "$WN4")"; oe_lease_close "$L4"; printf '%s' "$n")"
+ck "create --root: 自分を binding に書けなければ失敗する（claude でない）" "6" "$(CLAUDE_PID=704 CLAUDE_CODE_SESSION_ID=sid-e4 rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WN4")"
+ck "create --root: 書けなかった名前の無い lease も、開いたまま残さない" "0" "$(nopen_unnamed "$WN4")"
+ck "create --root: 作ってから閉じた（陽性対照の1本と合わせて閉じた lease が2本）" "2" "$(w="$(cd -P "$WN4" && pwd -P)"; for f in "$OE_LEASE_DIR"/*.json; do lw="$(jq -r 'select(.state=="closed" and .kind=="supervisor") | .workspace' "$f")"; [ -n "$lw" ] && [ "$(cd -P "$lw" && pwd -P)" = "$w" ] && echo x; done | grep -c . || true)"
+ck "名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
 
 echo "=== (10) 本物に届く経路が無い ==="
 ck "ps と tmux は偽物だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"

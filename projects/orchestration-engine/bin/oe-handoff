@@ -798,6 +798,19 @@ cmd_take() {
       note_undone "見張りの job（oe-vitals）を登録し直せていない（rc=${vrc}・${line:-出力なし}）。席は取った。直したら oe vitals --install を打つ"
     fi
   }
+  # 名前が要るワークスペース（#727・DJ-1）で、名前の無い統括が席を取ったら、名前を付ける案内を診断として出す。席の取り方も
+  # 終了コードも変えない（済んでいないことに入れない）。自分の lease は session_id か環境変数で引く（早く終了する経路にも効く）。
+  take_name_diag() {
+    declare -F oe_lease_name_required >/dev/null 2>&1 || return 0
+    local me mlid mcur why
+    me="$(oe_lease_whoami 2>/dev/null)" || return 0
+    mlid="$(printf '%s' "$me" | jq -r '.lease_id // ""' 2>/dev/null)" || return 0
+    mcur="$(oe_lease_get "$mlid" 2>/dev/null)" || return 0
+    [ "$(printf '%s' "$mcur" | jq -r '[.kind, (.supervisor_name // "")] | join("/")' 2>/dev/null)" = "supervisor/" ] || return 0
+    why="$(oe_lease_name_required "$(printf '%s' "$mcur" | jq -r '.workspace // ""')" 2>/dev/null)" || return 0
+    printf '%s\n' '--- 診断 ---'
+    printf '  - %s\n' "$(oe_lease_name_required_hint "" "$why")"
+  }
   report_and_exit() { # <rc>
     if [ "${1:-0}" -eq 0 ]; then place_vitals_job; fi
     # format が '-' で始まると bash の printf が option と解釈して落ちる（実機で確認）。
@@ -806,6 +819,7 @@ cmd_take() {
     if [ "${#done_items[@]}" -eq 0 ]; then printf '  （なし）\n'; else printf '  - %s\n' "${done_items[@]}"; fi
     printf '%s\n' '--- 済んでいないこと ---'
     if [ "${#undone_items[@]}" -eq 0 ]; then printf '  （なし）\n'; else printf '  - %s\n' "${undone_items[@]}"; fi
+    if [ "${1:-0}" -eq 0 ]; then take_name_diag || true; fi
     if [ "${1:-0}" -ne 0 ]; then
       printf '\n直したうえで oe-handoff take をもう一度走らせてください（済んだところは飛ばします）。\n'
     fi

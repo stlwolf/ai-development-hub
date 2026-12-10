@@ -338,6 +338,44 @@ ck  "(12) A の後継の take は 0 で終わる" "0" "$rc"
 ckc "(12) A の退任の申告を確かめた" "$out12" "前任（lease ${LA} の generation ${la_gen}）の退任の申告を確かめた"
 ck  "(12) A の lease を進めた" "$((la_gen + 1))" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
 
+echo "=== (13) #727: 名前が要るワークスペースの、名前の無い統括 ==="
+# この時点で WS には名前のある開いた統括の lease（eta・theta）があるので、名前が要る。
+ckc "(13) (12) の A の後継の take は、名前を付ける案内を診断として出す" "$out12" "--- 診断 ---"
+ckc "(13) 診断は oe register rename を案内する" "$out12" "oe register rename --name"
+for p in 950 951 952; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+fake_pane_add %50 /dev/ttys950; fake_pane_add %51 /dev/ttys951; fake_pane_add %52 /dev/ttys952
+reg_has() { [ -f "$OE_DELEGATE_STATE_DIR/4242__${1#%}.json" ] && echo yes || echo no; }
+n0="$(n_leases)"
+rc=0; out13="$(CLAUDE_PID=950 CLAUDE_CODE_SESSION_ID=sid-n1 TMUX_PANE=%50 bash "$BIN/oe-register" root --label cockpit -w "$WS" 2>&1)" || rc=$?
+ck  "(13) 新しく席を取る名前の無い root は exit 1" "1" "$rc"
+ck  "(13) 断った root は登記を書かない" "no" "$(reg_has %50)"
+ck  "(13) 断った root は lease を作らない" "$n0" "$(n_leases)"
+ckc "(13) 交代の後継には take を先に案内する" "$out13" "oe handoff take"
+ckc "(13) 新しく立てるなら --name を案内する" "$out13" "oe register root --name"
+ckc "(13) 登記もしていないと出す" "$out13" "登記もしていません"
+rc=0; out13b="$(env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID TMUX_PANE=%51 bash "$BIN/oe-register" root --label cockpit -w "$WS" 2>&1)" || rc=$?
+ck  "(13) lease を作れない環境では、いままでどおり登記だけで続ける" "0" "$rc"
+ck  "(13) lease を作れない環境の root は登記を書く" "yes" "$(reg_has %51)"
+ckc "(13) lease を作れない環境でも、名前が要るワークスペースでは警告する" "$out13b" "警告"
+ck  "(13) lease を作れない環境の root は lease を作らない" "$n0" "$(n_leases)"
+rc=0; out13e="$(CLAUDE_PID=940 CLAUDE_CODE_SESSION_ID=sid-a2 TMUX_PANE=%40 bash "$BIN/oe-register" root --label cockpit -w "$WS" --force 2>&1)" || rc=$?
+ck  "(13) lease のある名前の無い統括が root を打ち直しても止まらない" "0" "$rc"
+ckc "(13) 打ち直しには名前を付ける案内を診断として出す" "$out13e" "診断: このワークスペースでは統括に名前が要ります"
+nck "(13) 名前が要るワークスペースでは、前の「2人目は --name」の警告を出さない" "$out13e" "2人目は --name を付けて"
+WS13="$_TMP_DIR/ws13"; mkdir -p "$WS13/.oe"
+mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
+rc=0; out13c="$(OE_LEASE_LOCK_RETRY=2 CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
+ck  "(13) 名前のロックが取れなければ、名前が要らないワークスペースでも exit 1" "1" "$rc"
+ck  "(13) ロックが取れなかった root は登記を書かない" "no" "$(reg_has %52)"
+ckc "(13) ロックが取れなければ、もう一度打つように出す" "$out13c" "もう一度打って"
+rm -rf "$OE_LEASE_DIR/.names.lock"
+rc=0; out13d="$(CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
+ck  "(13) 名前が要らないワークスペースでは、名前の無い root が通る" "0" "$rc"
+ck  "(13) 名前の無い root も登記を書く" "yes" "$(reg_has %52)"
+ckc "(13) 名前の無い root は登記の前に lease を作る" "$out13d" "を自分の lease にしました（root）"
+ck  "(13) 作った lease はこのワークスペースの名前の無い統括の lease" "supervisor/" "$(CLAUDE_CODE_SESSION_ID=sid-n3 bash "$BIN/oe-lease" whoami 2>/dev/null | jq -r '[.kind, (.supervisor_name // "")] | join("/")')"
+ck  "(13) lease を作ったのは登記より前（登記の出力より前に lease の行がある）" "lease-first" "$(printf '%s\n' "$out13d" | awk '/を自分の lease にしました/ && !r {print "lease-first"; exit} /registered .* as root/ {r=1}')"
+
 echo "=== 本物に届く経路が無い ==="
 if [ -n "$REAL_HOME" ]; then
   ck "本物の lease の置き場は、この試験で書き換わっていない" "0" "$(find "$REAL_HOME/.claude/state/oe-lease" -newer "$START_MARK" 2>/dev/null | grep -c . || true)"

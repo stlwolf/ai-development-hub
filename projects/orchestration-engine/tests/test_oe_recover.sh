@@ -454,6 +454,23 @@ OBEFORE="$(cat "$OB")"
 run as_sup "$VERB" -w "$WS" --board "$OB"
 ck "別のワークスペースの同じ名前の席の宣言は書き換えない" "$OBEFORE" "$(cat "$OB")"
 
+echo "=== T-15 #727: 名前が要るワークスペースの名前の無い統括の復帰は止まらず、名前を付ける案内を診断として出す ==="
+setup quiet; kill_pid 101
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ckc "T-15: 前置き: 名前が要らないワークスペースの復帰が動いた" "$OUT" "--- いまの状況 ---"
+nck "T-15: 名前が要らないワークスペースでは診断を出さない" "$OUT" "統括に名前が要ります"
+setup needname
+kill_pid 101; sed -i.bak '/^%1 /d' "$PANES"; rm -f "$PANES.bak"
+GM="$( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_create supervisor cockpit "$WS" "" 1 "" gamma )"
+ck "T-15: 前置き: 同じワークスペースに名前のある統括の lease がある" "gamma" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$GM.json")"
+run as_sup "$VERB" -w "$WS" --board "$BOARD"
+ck "T-15: 終了コードは変わらない（0）" "0" "$RC"
+ck "T-15: binding は自分に張り替える" "201" "$(lease_pid "$SUP")"
+ckc "T-15: 名前を付ける案内を診断として出す" "$OUT" "診断: このワークスペースでは統括に名前が要ります（同じワークスペースに名前のある統括「gamma」がいます）"
+ckc "T-15: 診断は oe register rename を案内する" "$OUT" "oe register rename --name"
+ck "T-15: 診断はいまの状況の節に出す（書いたもの・書かなかったものの節より前）" "1" "$(a="$(printf '%s\n' "$OUT" | grep -n '診断: このワークスペースでは' | head -1 | cut -d: -f1)"; b="$(printf '%s\n' "$OUT" | grep -n -- '--- 書いたもの・書かなかったもの ---' | head -1 | cut -d: -f1)"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo 1 || echo 0)"
+ck "T-15: 名前のある統括の lease は書き換えない" "1" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$GM.json")"
+
 echo "=== 本物に届く経路が無い ==="
 ck "偽の ps と tmux が呼ばれた" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
 if [ -n "$REAL_HOME" ]; then

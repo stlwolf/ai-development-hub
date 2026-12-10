@@ -298,6 +298,12 @@ if [ "$SRC" != "session_id の照合" ]; then
   fi
 fi
 sit "自分の lease は ${LID}（${KIND}・${LABEL}・generation ${GEN}）です（${SRC}で決めました）。"
+# 名前が要るワークスペース（#727・DJ-1）の名前の無い統括には、名前を付ける案内を診断として出す。済んでいない工程には入れない
+# （入れると exit 1 になる）。復帰は止めない。
+if [ "$KIND" = "supervisor" ] && [ -z "$SNAME" ] && declare -F oe_lease_name_required >/dev/null 2>&1 \
+   && NREQ="$(oe_lease_name_required "$LWS" 2>/dev/null)"; then
+  sit "診断: $(oe_lease_name_required_hint "$LWS" "$NREQ")。"
+fi
 
 # --- 3 復帰のロック（同じ lease の復帰を同時に2つ走らせない・S-3）---
 # 取り方と、置き去りのロックの引き取り方は lib/lease.sh の _oe_lease_lock と同じにする（持ち主が死んだロックと、

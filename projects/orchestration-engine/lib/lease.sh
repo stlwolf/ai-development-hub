@@ -183,6 +183,10 @@ _oe_lease_rename_guard() {
 #   agent（#562）は claude か codex。無ければ項目ごと書かない（読む側は無い記録を claude と読む）。
 #   supervisor_name（#671）は統括の lease にだけ付けられる。無ければ項目ごと書かない（名前の無い統括）。
 #   名前が重ならないかはこの関数では見ない（oe_lease_name_check と oe_lease_names_lock を呼ぶ側が使う）。
+#   名前の無い統括の lease は、名前が要るワークスペース（oe_lease_name_required）では作らずに rc 11 を返し、理由と目的ごとに
+#   打つものを stderr に出す（#727・DJ-1）。判定から作成までを名前のロックの中で行うため、統括の lease を作る呼び手は、名前の
+#   有無によらず oe_lease_names_lock を取ってから呼ぶ（bin/oe-lease の create と adopt）。
+#   rc: 0 作った / 2 呼び方の誤り・前提の不足 / 11 名前が要るワークスペースで名前が無い
 oe_lease_create() {
   local kind="${1:-}" label="${2:-}" ws="${3:-}" parent="${4:-}" gen="${5:-1}" agent="${6:-}" sname="${7:-}" id file now
   case "$kind" in supervisor|delegation) ;; *) echo "oe_lease_create: kind must be supervisor|delegation" >&2; return 2 ;; esac
@@ -194,6 +198,13 @@ oe_lease_create() {
     oe_supervisor_name_valid "$sname" || return 2
   fi
   _oe_lease_ready || return 2
+  if [ "$kind" = "supervisor" ] && [ -z "$sname" ]; then
+    local why
+    if why="$(oe_lease_name_required "$ws")"; then
+      oe_lease_name_required_text "$ws" "$why" >&2
+      return 11
+    fi
+  fi
   id="$(oe_generate_session_id)"
   file="$(_oe_lease_file "$id")"
   [ ! -e "$file" ] || return 2
@@ -822,6 +833,35 @@ EOF
     return 11
   fi
   return 0
+}
+
+# oe_lease_name_required_reason <oe_lease_name_required の出力>（#727・DJ-1）
+#   名前が要る理由を、人が読む1句で出す。
+oe_lease_name_required_reason() {
+  case "${1:-}" in
+    closed)       printf '名前の無い統括の置き場を、名前の付け替えで閉じたワークスペースです' ;;
+    named\ *)     local r="${1#named }"; printf '同じワークスペースに名前のある統括「%s」がいます' "${r%% *}" ;;
+    renaming\ *)  printf '名前の無い統括の名前の付け替えが途中です' ;;
+    *)            printf '名前が要るワークスペースです' ;;
+  esac
+}
+
+# oe_lease_name_required_text <workspace> <oe_lease_name_required の出力>（#727・DJ-1・DJ-11）
+#   名前が要るワークスペースで、名前の無い統括の lease を作らないときに出す文（複数行）。目的ごとに打つものを出す。
+#   交代の後継が take の前に oe register root を打つことがあるので、take を先に挙げる。
+oe_lease_name_required_text() {
+  local ws="${1:-}" why="${2:-}"
+  printf 'このワークスペース（%s）では、統括に名前が要ります（%s）。名前の無い統括の lease は作りません。\n' "$ws" "$(oe_lease_name_required_reason "$why")"
+  printf '  - 交代の後継なら、先に oe handoff take を打ちます（前任の lease を引き継ぐので、新しく作りません）。\n'
+  printf '  - 新しく統括を立てるなら、名前を付けて席を取ります（oe register root --name <名前>。lease だけを作るなら oe-lease create --root --label cockpit --name <名前>）。\n'
+  printf '  - いまいる名前の無い統括に名前を付けるなら、その統括が oe register rename --name <名前> --board <席の宣言> を打ちます。\n'
+}
+
+# oe_lease_name_required_hint <workspace> <oe_lease_name_required の出力>（#727・DJ-1・DJ-11）
+#   名前が要るワークスペースで、名前の無い統括が oe register root・take・recover を打ったときの診断の文（1行）。止めない。
+oe_lease_name_required_hint() {
+  printf 'このワークスペースでは統括に名前が要ります（%s）が、この統括には名前がありません。名前を付けるには oe register rename --name <名前> --board <席の宣言> を打ちます' \
+    "$(oe_lease_name_required_reason "${2:-}")"
 }
 
 # oe_lease_name_required <workspace>（#727・DJ-1）

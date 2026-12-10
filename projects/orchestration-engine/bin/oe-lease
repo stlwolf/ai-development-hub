@@ -19,6 +19,10 @@
 #   create --root  手で立てた統括が、自分の Bash から打つ。lease を作り、自分（CLAUDE_PID）を binding に書き、
 #                  自分の CLAUDE_CODE_SESSION_ID を登録する（DJ-18）。--name は統括の名前（#671）で、同じワークスペースの
 #                  開いた統括の lease と重なるか、.oe/supervisors/<名前>/ がもうあれば、作らずに exit 11 で止まる。
+#                  --name が無いとき、名前が要るワークスペース（名前のある統括がいる・名前の無い置き場を付け替えで閉じた・
+#                  名前の無い統括の付け替えの途中）では、名前の無い統括の lease を作らずに exit 11 で止まる（#727）。
+#                  統括の lease は、名前の有無によらず、名前の確かめから自分を binding に書くまでを名前のロックの中で作る。
+#                  ロックが取れなければ exit 4（もう一度打つ）。
 #   bind           本人が自分の Bash から打つ。いまの generation の binding を自分に張り替え（前の binding が
 #                  生きていないと確かめられたときか、もう自分のときだけ）、自分の session_id を登録する。
 #                  張り替えと登録は1回の書き込みで、session_id がほかにあれば binding も変えない。
@@ -32,12 +36,13 @@
 #                  フォアグラウンドのプロセスをキーにして lease を作り binding を書き、registry の親子から親を書く。
 #                  同じ binding の lease がもうあれば作らないので、2回走らせても増えない。session_id は登録しない
 #                  （登録は本人の verb だけ・DJ-18）。統括の generation は 1 から始まる（交代の番号は引き継がない）。
+#                  名前が要るワークスペースの root の行は、--dry-run でも skipped にして続ける（#727）。
 #
 # exit: lib/lease.sh の戻り値の決まりをそのまま返す。
 #   0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない
 #   5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している
 #   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ）
-#   11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う）
+#   11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い）
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -103,7 +108,7 @@ case "$cmd" in
         # 名前は書き換えない（付け替えは #671 の範囲の外）。渡された名前が違えば止まる。
         hname="$(oe_lease_get "$have" | jq -r '.supervisor_name // ""')"
         if [ -n "$sname" ] && [ "$sname" != "$hname" ]; then
-          err "自分の lease ${have} の統括の名前は「${hname:-なし}」で、渡された名前「${sname}」と違います（名前の付け替えはできません）"; exit 11
+          err "自分の lease ${have} の統括の名前は「${hname:-なし}」で、渡された名前「${sname}」と違います（ここでは名前を付け替えません。付け替えるには oe register rename --name ${sname} --board <席の宣言> を打ちます）"; exit 11
         fi
         rc=0; oe_lease_claim "$have" "$(oe_lease_epoch "$have")" "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$CLAUDE_CODE_SESSION_ID" || rc=$?
         [ "$rc" -eq 0 ] || { err "lease ${have} に自分の session_id を登録できませんでした（rc=${rc}）"; exit "$rc"; }
@@ -111,20 +116,24 @@ case "$cmd" in
         exit 0
       fi
     fi
-    # 名前のある統括は、名前の確かめから lease を作って自分を binding に書くまでを、全 lease に共通のロックで囲む（#671 DJ-3）。
+    # 統括の lease は、名前の確かめ（名前が無ければ名前が要るかの判定・oe_lease_create の中）から lease を作って自分を
+    # binding に書くまでを、全 lease に共通のロックで囲む（#671 DJ-3・#727 DJ-1。名前の無い統括の作成も同じロックを取る）。
     locked=0
-    if [ -n "$sname" ]; then
+    if [ "$kind" = "supervisor" ]; then
       rc=0; oe_lease_names_lock || rc=$?
-      [ "$rc" -eq 0 ] || { err "統括の名前のロックを取れません（rc=${rc}）"; exit 4; }
+      [ "$rc" -eq 0 ] || { err "統括の名前のロックを取れません（rc=${rc}）。少し待ってもう一度打ってください"; exit 4; }
       locked=1
-      rc=0; oe_lease_name_check "$ws" "$sname" || rc=$?
-      if [ "$rc" -ne 0 ]; then oe_lease_names_unlock; exit "$rc"; fi
+      if [ -n "$sname" ]; then
+        rc=0; oe_lease_name_check "$ws" "$sname" || rc=$?
+        if [ "$rc" -ne 0 ]; then oe_lease_names_unlock; exit "$rc"; fi
+      fi
     fi
     rc=0; id="$(oe_lease_create "$kind" "$label" "$ws" "$parent" "$gen" "" "$sname")" || rc=$?
     if [ "$rc" -ne 0 ]; then [ "$locked" -eq 0 ] || oe_lease_names_unlock; exit "$rc"; fi
     if [ "$root" -eq 1 ]; then
       rc=0; oe_lease_claim "$id" 0 "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$CLAUDE_CODE_SESSION_ID" || rc=$?
-      # 名前のある lease は、自分を binding に書けなければ閉じてから止まる（作りかけの lease が名前を塞がないように・実装SO の指摘）。
+      # ロックの中で作った統括の lease は、自分を binding に書けなければ閉じてから止まる（作りかけの lease が名前を塞がない
+      # ように・実装SO の指摘。#727 から名前の無い統括も同じ。打ち直しで binding の無い lease が増えないように）。
       if [ "$rc" -ne 0 ] && [ "$locked" -eq 1 ]; then oe_lease_close "$id" >/dev/null 2>&1 || true; fi
       [ "$locked" -eq 0 ] || oe_lease_names_unlock
       [ "$rc" -eq 0 ] || { err "作った lease ${id} に自分を binding できませんでした（rc=${rc}）"; exit "$rc"; }
@@ -261,9 +270,26 @@ case "$cmd" in
         continue
       fi
       kind="delegation"; [ -n "$parent" ] || kind="supervisor"
+      # 名前が要るワークスペースの root の行は取り込まない（#727・DJ-1）。--dry-run でも would-adopt と出さない。
+      if [ "$kind" = "supervisor" ] && why="$(oe_lease_name_required "$ws" 2>/dev/null)"; then
+        printf 'skipped %s %s（%s。統括に名前が要るので名前の無い lease を作らない）\n' "$pane" "$label" "$(oe_lease_name_required_reason "$why")"
+        continue
+      fi
       if [ -n "$dry" ]; then printf 'would-adopt %s %s %s\n' "$pane" "$kind" "$label"; continue; fi
-      id="$(oe_lease_create "$kind" "$label" "$ws" "" 1)" || { printf 'failed %s %s（lease を作れない）\n' "$pane" "$label"; continue; }
+      locked=0
+      if [ "$kind" = "supervisor" ]; then
+        oe_lease_names_lock 2>/dev/null || { printf 'failed %s %s（統括の名前のロックを取れない）\n' "$pane" "$label"; continue; }
+        locked=1
+      fi
+      rc=0; id="$(oe_lease_create "$kind" "$label" "$ws" "" 1 2>/dev/null)" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        [ "$locked" -eq 0 ] || oe_lease_names_unlock
+        if [ "$rc" -eq 11 ]; then printf 'skipped %s %s（統括に名前が要るので名前の無い lease を作らない）\n' "$pane" "$label"
+        else printf 'failed %s %s（lease を作れない）\n' "$pane" "$label"; fi
+        continue
+      fi
       rc=0; oe_lease_bind "$id" 0 "$fpid" "$fst" "$comm" || rc=$?
+      [ "$locked" -eq 0 ] || oe_lease_names_unlock
       if [ "$rc" -ne 0 ]; then printf 'failed %s %s（binding を書けない・rc=%s）\n' "$pane" "$id" "$rc"; continue; fi
       map="${map}${pane} ${id}
 "

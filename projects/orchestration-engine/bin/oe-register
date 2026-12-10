@@ -12,6 +12,11 @@
 #       作り（名前が重なる・予約されていれば登記も lease も書かずに exit 1）、登記の label を `cockpit <名前>`、
 #       セッション名を `cockpit <リポジトリ名> <名前>` にする。lease の label は cockpit のまま。--name を
 #       省いた再登記は、自分の lease の名前を引き継ぐ（名前を消さない）。名前の付け替えはしない。
+#       名前の無い root も、lease を作れる環境（CLAUDE_PID と CLAUDE_CODE_SESSION_ID がある）では、登記を書く前に lease を
+#       作る（#727・DJ-1）。名前が要るワークスペース（名前のある統括がいる・名前の無い置き場を付け替えで閉じた・名前の無い
+#       統括の付け替えの途中）では作らずに、登記も書かずに exit 1 で止まり、目的ごとに打つものを出す。名前のロックが
+#       取れなかったときも、登記を書かずに exit 1 で止まる（もう一度打つ）。そのほかの理由で lease を作れなかったときは、
+#       いままでどおり登記だけで続ける。lease を作れない環境では登記だけで続け、名前が要るワークスペースでは警告する。
 # link: 既存の相手ペイン %N を自分（$TMUX_PANE）の下に子として登記する。手動起動 pane 間の
 #       委譲関係を登記する（spawn を経ない委譲の受け皿）。
 #
@@ -52,21 +57,14 @@ source "${BIN_DIR}/../lib/session-title.sh" || true
 # shellcheck source=../lib/launchd-job.sh
 source "${BIN_DIR}/../lib/launchd-job.sh" || true
 
-# root: 自分の lease がまだ無ければ、oe-lease create --root で作る（自分の CLAUDE_PID と session_id を使う・DJ-18）。
-# lease があってもなくても、そのあとで、このペインの子のうち lease の親が空のものに自分の lease を書く
-# （#577 PR-4。統括の lease ができる前に起こした子は、親が空のまま残るため）。
+# root: 登記を書いたあとで、このペインの子のうち lease の親が空のものに自分の lease を書く（#577 PR-4。統括の lease が
+# できる前に起こした子は、親が空のまま残るため）。自分の lease は登記の前に supervisor_name_prepare が決める（#727）。
 lease_root_best_effort() {
   declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
   [[ -n "${OE_LEASE_DIR:-}" && -n "${CLAUDE_PID:-}" && -n "${CLAUDE_CODE_SESSION_ID:-}" ]] || return 0
   local id me spid line
-  if me="$(oe_lease_whoami 2>/dev/null)"; then
-    id="$(printf '%s' "$me" | jq -r '.lease_id' 2>/dev/null)" || return 0
-  elif id="$("${BIN_DIR}/oe-lease" create --root --label "${LEASE_LABEL:-cockpit}" -w "${WORKSPACE:-$(pwd)}" 2>/dev/null)"; then
-    echo "oe-register: lease ${id} を自分の lease にしました（root）" >&2
-  else
-    echo "oe-register: lease を作れませんでした（registry だけで続けます）" >&2
-    return 0
-  fi
+  me="$(oe_lease_whoami 2>/dev/null)" || return 0
+  id="$(printf '%s' "$me" | jq -r '.lease_id' 2>/dev/null)" || return 0
   [[ -n "$id" ]] || return 0
   spid="${TMUX:-}"; spid="${spid#*,}"; spid="${spid%%,*}"
   [[ -n "$spid" ]] || return 0
@@ -109,24 +107,48 @@ session_title_root_best_effort() {
 # 自分の lease がもうあれば、その名前が同じであることだけを確かめる（付け替えない）。無ければ oe-lease create --root --name で
 # 作る。名前の重なりと予約は oe-lease が共通のロックの中で確かめる。確保できなければ exit 1 で、登記も lease も書かない。
 # 名前を省いた再登記では、自分の lease の名前を SNAME に引き継ぐ（名前を消さない）。
+# 名前の無い root も、lease を作れる環境では登記の前に lease を作る（#727・DJ-1。名前のある root と同じ順序）。
 supervisor_name_prepare() {
   declare -F oe_lease_whoami >/dev/null 2>&1 || {
     [[ -z "$SNAME" ]] || { echo "oe-register: lease の lib を読めないので、名前のある登記はできません" >&2; exit 1; }
     return 0; }
-  local me hname id rc
+  local me hname id rc why ef
   if me="$(oe_lease_whoami 2>/dev/null)"; then
     hname="$(printf '%s' "$me" | jq -r '.supervisor_name // ""' 2>/dev/null)" || hname=""
     if [[ -z "$SNAME" ]]; then SNAME="$hname"; return 0; fi
     if [[ "$SNAME" != "$hname" ]]; then
-      echo "oe-register: 自分の lease の統括の名前は「${hname:-なし}」で、渡された名前「${SNAME}」と違います（名前の付け替えはしません）" >&2
+      echo "oe-register: 自分の lease の統括の名前は「${hname:-なし}」で、渡された名前「${SNAME}」と違います（名前の付け替えはしません。付け替えるには oe register rename --name ${SNAME} --board <席の宣言> を打ちます）" >&2
       exit 1
     fi
     return 0
   fi
-  [[ -n "$SNAME" ]] || return 0
   if [[ -z "${OE_LEASE_DIR:-}" || -z "${CLAUDE_PID:-}" || -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
-    echo "oe-register: 名前のある登記には自分の lease が要ります（claude の Bash から打ってください。CLAUDE_PID と CLAUDE_CODE_SESSION_ID が要る）" >&2
-    exit 1
+    if [[ -n "$SNAME" ]]; then
+      echo "oe-register: 名前のある登記には自分の lease が要ります（claude の Bash から打ってください。CLAUDE_PID と CLAUDE_CODE_SESSION_ID が要る）" >&2
+      exit 1
+    fi
+    # lease を作れない環境（Codex で統括を動かす場合など）は、いままでどおり登記だけで続ける。名前が要るワークスペースでは警告する。
+    if declare -F oe_lease_name_required >/dev/null 2>&1 && why="$(oe_lease_name_required "${WORKSPACE:-$(pwd)}" 2>/dev/null)"; then
+      echo "oe-register: 警告: lease を作れない環境なので登記だけで続けます。$(oe_lease_name_required_hint "${WORKSPACE:-$(pwd)}" "$why")" >&2
+    fi
+    return 0
+  fi
+  if [[ -z "$SNAME" ]]; then
+    ef="$(mktemp "${TMPDIR:-/tmp}/oe-register.XXXXXX")" || ef=/dev/null
+    rc=0; id="$("${BIN_DIR}/oe-lease" create --root --label "${LEASE_LABEL:-cockpit}" -w "${WORKSPACE:-$(pwd)}" 2>"$ef")" || rc=$?
+    case "$rc" in
+      0)  echo "oe-register: lease ${id} を自分の lease にしました（root）" >&2 ;;
+      11) sed 's/^/oe-register: /' "$ef" >&2
+          echo "oe-register: 登記もしていません" >&2
+          [[ "$ef" == /dev/null ]] || rm -f "$ef"
+          exit 1 ;;
+      4)  echo "oe-register: 統括の名前のロックか lease のロックを取れず、lease を作れませんでした。登記もしていません。少し待ってもう一度打ってください" >&2
+          [[ "$ef" == /dev/null ]] || rm -f "$ef"
+          exit 1 ;;
+      *)  echo "oe-register: lease を作れませんでした（rc=${rc}・registry だけで続けます）" >&2 ;;
+    esac
+    [[ "$ef" == /dev/null ]] || rm -f "$ef"
+    return 0
   fi
   rc=0; id="$("${BIN_DIR}/oe-lease" create --root --label cockpit -w "${WORKSPACE:-$(pwd)}" --name "$SNAME")" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
@@ -138,13 +160,18 @@ supervisor_name_prepare() {
 
 # root で名前の無い統括が、同じワークスペースのほかの名前の無い開いた統括の lease と並んだら、警告だけ出す（#671 DJ-4）。
 # 止めないのは、手動の並列の交代で前任と後継の名前の無い lease が一時的に2本になる経路があるため。
+# 名前が要るワークスペース（#727・DJ-1）では、この警告の代わりに、名前を付ける案内を診断として出す（止めない）。
 warn_unnamed_peer() {
   [[ -z "$SNAME" ]] || return 0
   declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
   [[ -n "${OE_LEASE_DIR:-}" && -d "${OE_LEASE_DIR:-/nonexistent}" ]] || return 0
-  local me mine wsr f row lid lws
+  local me mine wsr f row lid lws why
   me="$(oe_lease_whoami 2>/dev/null)" || return 0
   mine="$(printf '%s' "$me" | jq -r '.lease_id // ""' 2>/dev/null)" || return 0
+  if declare -F oe_lease_name_required >/dev/null 2>&1 && why="$(oe_lease_name_required "${WORKSPACE:-$(pwd)}" 2>/dev/null)"; then
+    echo "oe-register: 診断: $(oe_lease_name_required_hint "${WORKSPACE:-$(pwd)}" "$why")" >&2
+    return 0
+  fi
   wsr="$(_oe_lease_realdir "${WORKSPACE:-$(pwd)}")"
   for f in "$OE_LEASE_DIR"/*.json; do
     [[ -f "$f" ]] || continue
