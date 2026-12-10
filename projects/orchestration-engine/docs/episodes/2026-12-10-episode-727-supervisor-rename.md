@@ -201,3 +201,12 @@ owner は7版目（commit `e093b45`）を条件つきで承認した。8件と�
 - 1回目の通しの回では、bash 3.2 の側だけ3本が落ちた（`test_lease.sh`・`test_supervisor_dir.sh`・`test_boardlock.py`）。どれも、ロックを持たせる子を `bash -c '…; sleep 30'` の形で起こし、その pid を殺したあとにロックが外れることを見る項目だった。bash 5 は `-c` の最後のコマンドを exec するので、殺した pid が `sleep` そのものになる。bash 3.2 は exec しないので、殺したのは bash だけで、fd を受け継いだ `sleep` がロックを持ち続けた。lib ではなく試験の子の起こし方の問題なので、最後を `exec sleep` にして I1-1 の commit に入れ直し、3本が両方の bash で通ることを確かめた。commit の前に両方の bash で回したときに気付かなかったのは、包みの外で回したためである。包みの外では、試験を `/bin/bash` で回しても、中の `bash -c` は PATH の bash 5 になる（`/bin/bash -c 'command -v bash'` が `/opt/homebrew/bin/bash` を返す）。
 
 昇格の印: bash 3.2 は `bash -c` の最後のコマンドを exec しない。子のプロセスを殺して fd やロックが外れることを見る試験は、最後のコマンドを明示して exec する。bash 3.2 で回すときは、試験の中で起こす bash も PATH で 3.2 にそろえる。
+
+## I1-2: 名前を求める判定と、呼ぶ側のロック（2026-12-10）
+
+- 入れたもの: `oe_lease_create` は、統括の lease を名前なしで作るとき、名前が要るワークスペースなら作らずに rc 11 で止まり、目的ごとに打つものを出す（交代の後継なら take、新しく立てるなら `--name`、いまいる統括に名前を付けるなら `oe register rename`）。`oe-lease create` は、統括の lease なら名前の有無によらず名前のロックを取る。`oe-lease adopt` は、名前が要るワークスペースの root の行を `--dry-run` でも `skipped` にして続け、統括の行の作成と binding を名前のロックの中で行う。`oe register root` は、名前の無い統括でも、lease を作れる環境では登記の前に lease を作り、断られたら登記をせずに exit 1 で止まる。lease を作れない環境では登記だけで続けて警告する。take と recover と、lease のある名前の無い統括の `oe register root` の打ち直しは止まらず、名前を付ける案内を診断として出す（recover の終了コードは変わらない）。名前が違うときの文に `oe register rename` を足した（DJ-11）。
+- 試験の期待を直したのは、GATE I1-0 で一覧にした箇所のうち `test_lease.sh:501`〜`:505` の1か所だけである（名前の無い lease を先に作る順にした）。ほかの箇所は、判定を入れたあとも期待どおりに通った。
+- 足した項目: `test_lease.sh` の (9e) に29件（`oe_lease_create` の判定・`oe-lease create` の3つの形・名前のロック・binding を書けなかった lease を閉じること）、`test_multi_supervisor.sh` の (13) に23件（`oe register root` の止まる形・lease を作れない環境・ロックが取れない形・lease を登記より先に作る順・take の診断）、`test_lease_writers.sh` の (5b) に11件（adopt）、`test_oe_recover.sh` の T-15 に9件（recover の診断と終了コード）。
+- grep: 統括の lease を作るのは `oe-lease create` と `oe-lease adopt` の2か所で、どちらも名前のロックを取る。`oe register root` は `oe-lease create` を通して作る。`oe-delegate` は委譲の lease だけを作る。
+- 記録と補正は plan の「ゲート3 のあとの変更」節に書いた（名前の無い lease も binding を書けなければ閉じること・take と recover の診断の出し方・`oe register root` が exit 4 で止まること）。
+- 通しの回（包みの中・bash 5 と bash 3.2）: I1-1 の回と比べて、落ちる試験のファイルと落ちる項目は同じだった（bash 3.2 の recover の1件は、出力の中の lease ID だけが違う）。I1-1 の1回目の回で bash 3.2 だけ落ちた3本は、直しを入れた I1-1 の commit の上で通った。
