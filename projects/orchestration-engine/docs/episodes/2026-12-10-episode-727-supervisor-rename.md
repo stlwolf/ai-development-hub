@@ -245,3 +245,39 @@ owner は7版目（commit `e093b45`）を条件つきで承認した。8件と�
 - 記録は plan に書いた（(b) の登記だけの子は `PARENT_TMUX_PANE` で親が決まること・(a)〜(f) を確かめる順）。
 - shellcheck: I1-1 から I1-5 で触ったシェルのファイルを、変更の前の写しと比べた。新しく出たのは `test_lease_writers.sh` の注意（SC2031・I1-2 で足した前置きから）だけで、ほかの試験と同じくファイルの先頭の disable の行で外した。
 - 試験: M9 は bash 5 と bash 3.2 の両方で198件が通った。`test_merge.py` は53件が通った。
+
+## I1-6: 配る文書と注記（2026-12-10）
+
+- 書いたもの: `bin/README.md`（oe-register の `rename` と名前が要るワークスペースの `root`・oe-handoff の古いパスと付け替えの途中で止まる形・oe-lease の exit 11 と 13・oe-recover の付け替えの状態）、`judgment-board-flow` の12節（付け替えのあとの最初の公開は URL を渡すこと）と13節（名前の付け替えの段落・移るファイル・key と番号とタブ・止まる形）、`doc-flow-guardrail` の③の手順4（2人目は名前を付けて席を取ること・いまいる統括は `oe register rename` で名前を付けること）と復帰の手順1、`delegate-task` の手で起こした統括の登記（名前が要るリポジトリでは `--name` を付ける）、`canonical/hooks/README.md` のセッション名の要求（付け替えの verb も要求を書くこと）、`bin/oe-handoff`・`bin/oe-recover`・`lib/delegate-registry.sh` の冒頭の注記。
+- README の take の案内の文は、verb が出す文（`lib/supervisor-dir.sh` の付け替えの途中の文）と同じ言い方にそろえた。注記だけを触ったシェルのファイルは、GATE I1 の通しの回をやり直して確かめる。
+
+## I2-1: decision と decision-671 の追補（2026-12-10）
+
+- `docs/decisions/2026-12-10-decision-727-supervisor-rename.md` を足した。ゲート3 の答え（8件とも推奨のとおり）と Q234 の再承認、名前を求める範囲への owner の補足を、決定・根拠・棄却した案・帰結・決めていないことに分けて書いた。hub の名前の無い統括に名前を付ける実物の1回は、マージと sync のあとに統括が打つことを帰結に書いた。
+- decision-671 の3つの決定（名前を付け替えないこと・名前の無い統括どうしは警告だけにすること・統括が1人なら名前を付けなくてよいこと）の下に、追補の行を1行ずつ足した。decision-671 の本文は書き換えていない。
+
+## GATE I2: 受入の照合（2026-12-11）
+
+受入の A1〜A14 を、試験の項目と照らし合わせた。項目の無かった5つ（A1 の `--dry-run` のロック・A4 の同時の付け替えと打ち直し・A7 の verb を通した古い名前・A8 の verb を通した古いパス・A10 の `gen2` の形）は `tests/test_supervisor_rename.sh` に足した。A8 の試験を足したときに、名前を続けて付け替えたあとの古いパスが閉じた途中の置き場を指す不具合が見つかり、直した（plan の「ゲート3 のあとの変更」節の補正）。
+
+| 受入 | 見ている試験 | 結果 |
+|---|---|---|
+| A1 付け替えが動かすもの・残すもの・`--dry-run` | `test_supervisor_rename.sh` の (2)・(4)・(5)・(10)（`--dry-run` がロックを待たない） | 通った |
+| A2 断る条件 | `test_supervisor_rename.sh` の (3)・(9) | 通った |
+| A3 境の前の戻し方・落ちた形・境のあと | `test_supervisor_rename.sh` の (6)・(7)・(8)・(11)・(13)・(17)・(18)・(21)・(22) | 通った |
+| A4 同時に走る付け替え | `test_lease.sh`（同じ名前の同時の作成・名前の無い統括の付け替えの途中）・`test_supervisor_rename.sh` の (10)・(24) | 通った |
+| A5 名前が要るワークスペースで断る経路 | `test_lease.sh`（3つの経路）・`test_lease_writers.sh`（adopt）・`test_multi_supervisor.sh` の (13)（`oe register root`・lease を作れない環境・交代の案内）・`test_oe_recover.sh` の T-15（復帰の案内） | 通った |
+| A6 名前を付けたあとの M9 | `test_multi_supervisor.sh` の (15) の (a)〜(f) | 通った |
+| A7 古い名前と付け替えの途中の名前 | `test_lease.sh`（lib）・`test_supervisor_rename.sh` の (24)（`oe register root --name`） | 通った |
+| A8 古いパス | `test_supervisor_dir.sh`（lib・続けて付け替えた形）・`test_oe_recover.sh` の T-16・`test_supervisor_rename.sh` の (25)（prepare・start・take・retire、古いパスが無い形と作り直した形） | 通った |
+| A9 付け替えの途中のほかの verb | `test_supervisor_rename.sh` の (7)・(8)・(10)・`test_oe_recover.sh` の T-16・`test_lease.sh`（close） | 通った |
+| A10 セッション名の要求の ID | `test_session_name.sh`・`test_supervisor_rename.sh` の (5)・(10)・(23) | 通った |
+| A11 判断ボード | `test_merge.py`・`test_ledger.py`・`test_boardlock.py`・`test_supervisor_rename.sh` の (12)・(19)・(20)・(22) | 通った |
+| A12 engine の試験すべてと shellcheck と判断ボードの試験 | 通しの回（下） | 下 |
+| A13 配る文書と decision | `bin/README.md`・`judgment-board-flow` の12節と13節・`doc-flow-guardrail` の③の手順4 と復帰の手順1・`delegate-task`・`canonical/hooks/README.md`・新しい decision・decision-671 の3つの追補の行（grep で確かめた） | ある |
+| A14 独自の和語 | 下 | 下 |
+
+- A14: `git diff origin/master...HEAD` の足した行（6600行）で、避けると決めていた語（置き直し・受け持つ・守り・〜の確かめ・穴・口・根）と、似た形（〜の直し・〜の戻し・枝・版・打つ）を数えた。「〜の確かめ」12か所と「〜の直し」6か所を書き直した。残った「入口」「根拠」は、ふつうの語である。「N版目」は文書の改訂、判断ボードの「版」は master のスキルにある語である。「打ち直す」は、コマンドを打ち直すという master にもある言い方で、残した。「戻し方」「直し方」は複合語で、動詞を1語だけ名詞にして「の」で受ける形に当たらない。
+- A12（通しの回・包みの中・bash 5 と bash 3.2・commit `fa3e165` の写し）: I1-4 の回と比べて、落ちる試験のファイルと落ちる項目は両方のレーンで同じだった（lease ID を伏せて比べた）。件数が変わったのは、`test_multi_supervisor.sh`（168件から198件・I1-5 の M9）、`test_supervisor_dir.sh`（195件から199件）、`test_supervisor_rename.sh`（398件から450件）だけである。判断ボードの試験は、`test_merge.py` の53件を含めてすべて通った。この回は、I1-6 で注記だけを触ったシェルのファイルの確かめも兼ねる（GATE I1 のやり直し）。そのあとの commit `f06466b` は、A14 の書き直しで注記と試験の見出しの文だけを変えた。
+- 本物の状態: 回す前と後に写しを取って比べた（GATE I1 の回の写しと比べた）。変わったのは本体のリポジトリの `.oe/` 直下の判断ボードのファイル・問い・報告・引き継ぎ文書で、どれも本体の統括とほかの子の作業による。lease・登記・セッション名の要求・見張りの job の定義は変わっていない。
+- shellcheck: 触ったシェルのファイルを master と比べ、新しい警告は無かった（`bin/oe-lease` の SC2153 の注意は master にもある）。
