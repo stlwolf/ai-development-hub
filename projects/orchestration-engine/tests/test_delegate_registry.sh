@@ -241,5 +241,36 @@ MOCK_LIVE_PANES="%9"; gc_seed
 ck "型C: 自 server(11111) の live entry は残る" "yes" "$(gc_has '11111__9.json')"
 ck "型C: 別 server(99999) の entry は消える（受容した既知の穴）" "no" "$(gc_has "${key5}.json")"
 
+echo "[17] oe_reg_set_label: label だけを書き換える（#727）"
+# oe_reg_record は中で掃除（gc）を走らせるので、使うペインを生きているペインに入れる（TMUX は上の既定のまま）
+unset MOCK_TMUX_FAIL MOCK_SERVER_PID; MOCK_LIVE_PANES="%21 %22 %23"
+oe_reg_record "%21" "cockpit" "/ws-l" ""
+k21="$(_oe_reg_key '%21')"; f21="${OE_DELEGATE_STATE_DIR}/${k21}.json"
+before="$(jq -c 'del(.label)' "$f21")"
+oe_reg_set_label "%21" "alpha" "/ws-other"; r=$?
+ck "行があれば書ける" "0" "$r"
+ck "label が新しくなる" "alpha" "$(jq -r .label "$f21")"
+ck "ほかの項目は変えない（workspace も渡したものにしない）" "$before" "$(jq -c 'del(.label)' "$f21")"
+ck "一時ファイルを残さない" "0" "$(find "$OE_DELEGATE_STATE_DIR" -name "${k21}.json.tmp.*" | wc -l | tr -d ' ')"
+k22="$(_oe_reg_key '%22')"; f22="${OE_DELEGATE_STATE_DIR}/${k22}.json"
+oe_reg_set_label "%22" "beta" "/ws-l"; r=$?
+ck "行が無ければ root の行を作る" "0" "$r"
+ck "作った行は root（親なし）で、label と workspace は渡したもの" "beta|/ws-l||child" "$(jq -r '[.label,.workspace,.parent_pane,.role]|join("|")' "$f22")"
+k23="$(_oe_reg_key '%23')"
+oe_reg_set_label "%23" "gamma" "" 2>/dev/null; r=$?
+ck "行が無く workspace も無ければ rc 2" "2" "$r"
+ck "rc 2 のときは書かない" "no" "$([[ -e "${OE_DELEGATE_STATE_DIR}/${k23}.json" ]] && echo yes || echo no)"
+printf 'not json' > "$f22"
+oe_reg_set_label "%22" "beta2" "/ws-l" 2>/dev/null; r=$?
+ck "読めない行は rc 3" "3" "$r"
+ck "rc 3 のときは書かない" "not json" "$(cat "$f22")"
+printf '[1]' > "$f22"
+oe_reg_set_label "%22" "beta2" "/ws-l" 2>/dev/null; r=$?
+ck "オブジェクトでない行も rc 3" "3" "$r"
+oe_reg_set_label "bad" "x" "/ws" 2>/dev/null; r=$?
+ck "pane の形が違えば rc 2" "2" "$r"
+oe_reg_set_label "%21" "" "/ws" 2>/dev/null; r=$?
+ck "label が空なら rc 2" "2" "$r"
+
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
 [[ "$fail" -eq 0 ]]

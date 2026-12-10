@@ -14,6 +14,8 @@ set -euo pipefail
 #   (7) whoami（環境変数・session_id・退任）と resolve（送る前の確かめ）
 #   (8) gc は閉じた古い lease と古い sidecar だけを消し、.hb.* と参照されている sidecar を残す
 #   (9) 検査のスクリプトが正しい記録を通し、壊れた記録を落とす
+#   (9d) #727: 統括の名前の書き換え（境の確かめ・落ちた書き手の一時ファイル）・付け替えが走っているあいだの lease の書き込み・
+#        名前が要るかの判定・名前の確かめの文・退任の申告の引き継ぎ文書の置き場
 #   (10) 本物の ~/.claude/state/ と本物の tmux・ps に届く経路が無い
 #
 # ps と tmux は偽物に差し替える（OE_TPI_PS・OE_TPI_TMUX と PATH の先頭の両方）。HOME も一時ディレクトリにする。
@@ -555,6 +557,162 @@ wait
 ck "同時に同じ名前を作っても、開いた lease は1本" "1" "$(nlease gamma)"
 ck "同時の2つのうち、成功は1つ" "1" "$(cat "$_TMP_DIR/g1.rc" "$_TMP_DIR/g2.rc" | grep -c '^0$' | tr -d ' ')"
 ck "名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
+
+echo "=== (9d) #727: 統括の名前の付け替えの部品 ==="
+S6='Thu Dec 10 06:00:00 2026'
+printf '%s\n' "601|$S6|claude|ttys021|601" "602|$S6|claude|ttys022|602" "603|$S6|claude|ttys023|603" "604|$S6|claude|ttys024|604" >> "$PS_TABLE"
+WSR="$_TMP_DIR/ws-r"; mkdir -p "$WSR/.oe"
+RU="$(oe_lease_create supervisor cockpit "$WSR" "" 3)"; oe_lease_bind "$RU" 0 601 "$S6" claude
+# 同じワークスペースの2本目の名前の無い統括は、RU に名前を付ける前に作る（I1-2 で、名前のある統括がいるワークスペースには
+# 名前の無い統括の lease を作れなくなるため）
+OX="$(oe_lease_create supervisor cockpit "$WSR" "" 1)"; oe_lease_bind "$OX" 0 603 "$S6" claude
+RUF="$OE_LEASE_DIR/$RU.json"
+E="$(oe_lease_epoch "$RU")"
+cp "$RUF" "$_TMP_DIR/ru.before"
+ck "書き換え: epoch が覚えたものと違えば 3" "3" "$(rc_of oe_lease_set_supervisor_name "$RU" $((E + 5)) 3 "" alpha 601 "$S6")"
+ck "書き換え: generation が覚えたものと違えば 3" "3" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 2 "" alpha 601 "$S6")"
+ck "書き換え: 名前が元の名前のままでなければ 3" "3" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 beta alpha 601 "$S6")"
+ck "書き換え: binding 本人でなければ 5" "5" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 "" alpha 602 "$S6")"
+ck "書き換え: 新しい名前の形が違えば 2" "2" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 "" Alpha 601 "$S6")"
+ck "書き換え: 予約された名前は 2" "2" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 "" cockpit 601 "$S6")"
+RD="$(oe_lease_create delegation '#727' "$WSR" "")"; oe_lease_bind "$RD" 0 601 "$S6" claude
+ck "書き換え: 委譲の lease は 2" "2" "$(rc_of oe_lease_set_supervisor_name "$RD" 1 1 "" alpha 601 "$S6")"
+oe_lease_close "$RD"
+RHO="$WSR/.oe/handoff.md"; : > "$RHO"
+oe_lease_declare_retire "$RU" 601 "$S6" "$RHO"
+cp "$RUF" "$_TMP_DIR/ru.decl"
+ck "書き換え: 有効な退任の申告があれば 12（交代の途中）" "12" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 "" alpha 601 "$S6")"
+ck "断ったときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ru.decl" "$RUF")"
+oe_lease_clear_retire "$RU" 601 "$S6"
+ck "申告を消したあとも epoch は同じ" "$E" "$(oe_lease_epoch "$RU")"
+# ほかの書き手が mv を起こした直後に落ち、一時ファイルが残っている形（設計SO の6回目の指摘）
+jq -c '.supervisor_name = "stale"' "$RUF" > "$RUF.tmp.99999"
+ck "書き換えられる" "0" "$(rc_of oe_lease_set_supervisor_name "$RU" "$E" 3 "" alpha 601 "$S6")"
+ck "名前が新しくなる" "alpha" "$(jq -r '.supervisor_name' "$RUF")"
+ck "epoch が1つ増える" "$((E + 1))" "$(oe_lease_epoch "$RU")"
+ck "ロックを取ったあと、読む前に、残った一時ファイルを消す" "no" "$([ -e "$RUF.tmp.99999" ] && echo yes || echo no)"
+ck "消したあとで残った mv が動いても失敗し、名前を元に戻さない" "1:alpha" "$(r=0; mv "$RUF.tmp.99999" "$RUF" 2>/dev/null || r=1; printf '%s:%s' "$r" "$(jq -r '.supervisor_name' "$RUF")")"
+ck "名前を書き換えた記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$RUF")"
+ck "名前のある統括から別の名前へも書き換えられる" "0" "$(rc_of oe_lease_set_supervisor_name "$RU" "$((E + 1))" 3 alpha alpha2 601 "$S6")"
+ck "元と新しい名前が同じなら 2" "2" "$(rc_of oe_lease_set_supervisor_name "$RU" "$((E + 2))" 3 alpha2 alpha2 601 "$S6")"
+
+echo "  -- 付け替えが走っているあいだの lease の書き込み（記録の横のロック） --"
+JL="$(oe_supervisor_rename_journal path "$WSR" "$RU")"
+# 持ち主は最後に exec sleep で自分を sleep に替える。bash 3.2 は -c の最後のコマンドを exec しないので、exec が無いと
+# 持ち主の bash を殺しても子の sleep が fd を持ったまま残り、ロックが外れない（bash 5 は exec するので気付かない）。
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$WSR" "$RU" "$_TMP_DIR/hold.ready" &
+HOLD=$!
+for _ in $(seq 1 50); do [ -e "$_TMP_DIR/hold.ready" ] && break; sleep 0.1; done
+ck "記録が無ければ、記録の横のロックを持つプロセスがいても書ける" "0" "$(rc_of oe_lease_register_session "$RU" sid-r1 601 "$S6")"
+printf '{"nonce":"x","phase":"copying","old_name":"alpha2","new_name":"alpha3"}\n' > "$JL"
+cp "$RUF" "$_TMP_DIR/ru.run"
+ER="$(oe_lease_epoch "$RU")"
+ck "付け替えが走っていれば bind は 13" "13" "$(rc_of oe_lease_bind "$RU" "$ER" 602 "$S6" claude)"
+ck "付け替えが走っていれば session の登録は 13" "13" "$(rc_of oe_lease_register_session "$RU" sid-r2 601 "$S6")"
+ck "付け替えが走っていれば claim は 13" "13" "$(rc_of oe_lease_claim "$RU" "$ER" 601 "$S6" claude sid-r3)"
+ck "付け替えが走っていれば advance（recover）は 13" "13" "$(rc_of oe_lease_advance "$RU" "$ER" recover 602 "$S6" claude)"
+ck "付け替えが走っていれば退任の申告は 13" "13" "$(rc_of oe_lease_declare_retire "$RU" 601 "$S6" "$RHO")"
+ck "付け替えが走っていれば申告を消すのも 13" "13" "$(rc_of oe_lease_clear_retire "$RU" 601 "$S6")"
+ck "付け替えが走っていれば親の書き換えは 13" "13" "$(rc_of oe_lease_set_parent "$RU" "$ER" "")"
+ck "付け替えが走っていれば閉じるのも 13" "13" "$(rc_of oe_lease_close "$RU")"
+ck "13 のときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ru.run" "$RUF")"
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
+ck "付け替えのプロセスが死んでいれば、記録があっても lib は書く（打ち直しは verb が扱う）" "0" "$(rc_of oe_lease_register_session "$RU" sid-r4 601 "$S6")"
+oe_rename_jlock_hold "$WSR" "$RU" 0
+bash -c '. "$1/lib/supervisor-dir.sh"; sleep 0' _ "$PROJECT_DIR"
+ck "このシェルが記録の横のロックを持っていれば、自分に阻まれない" "0" "$(rc_of oe_lease_set_parent "$RU" "$(oe_lease_epoch "$RU")" "")"
+oe_rename_jlock_release
+printf '{"nonce":"y","phase":"copying"}\n' > "$(oe_supervisor_rename_journal path "$WSR" "$OX")"
+bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$WSR" "$OX" "$_TMP_DIR/hold2.ready" &
+HOLD2=$!
+for _ in $(seq 1 50); do [ -e "$_TMP_DIR/hold2.ready" ] && break; sleep 0.1; done
+oe_rename_jlock_hold "$WSR" "$RU" 0
+ck "自分の lease の印を持っていても、別の lease の記録の横のロックはふつうに試す（13）" "13" "$(rc_of oe_lease_close "$OX")"
+oe_rename_jlock_release
+kill "$HOLD2" 2>/dev/null || true; wait "$HOLD2" 2>/dev/null || true
+rm -f "$JL" "$(oe_supervisor_rename_journal path "$WSR" "$OX")"; oe_lease_close "$OX"
+
+echo "  -- 名前が要るかの判定（DJ-1） --"
+WQ="$_TMP_DIR/ws-q"; mkdir -p "$WQ/.oe"
+nreq() { local r=0 o; o="$(oe_lease_name_required "$1")" || r=$?; printf '%s:%s' "$r" "$o"; }
+ck "誰もいなければ名前は要らない" "1:" "$(nreq "$WQ")"
+mkdir -p "$WQ/.oe/supervisors/old"
+ck ".oe/supervisors/ が残っているだけでは名前は要らない" "1:" "$(nreq "$WQ")"
+QN="$(oe_lease_create supervisor cockpit "$WQ" "" 1 "" qname)"
+ck "名前のある開いた統括の lease があれば要る" "0:named qname $QN" "$(nreq "$WQ")"
+ck "symlink の別表記のワークスペースでも同じ" "0" "$(ln -s "$WQ" "$_TMP_DIR/ws-q-link"; rc_of oe_lease_name_required "$_TMP_DIR/ws-q-link")"
+mkdir -p "$_TMP_DIR/ws-q2"
+ck "別のワークスペースには効かない" "1:" "$(nreq "$_TMP_DIR/ws-q2")"
+oe_lease_close "$QN"
+ck "名前のある lease を閉じれば要らない" "1:" "$(nreq "$WQ")"
+QJ="01M9ZZZZZZZZZZZZZZZZZZZZZZ"; QJF="$WQ/.oe/.supervisor-rename-$QJ.json"
+printf '{"nonce":"q","phase":"copying","old_name":"","new_name":"q2"}\n' > "$QJF"
+ck "名前の無い統括の付け替えの途中（copying）なら要る" "0:renaming $QJ" "$(nreq "$WQ")"
+printf '{"nonce":"q","phase":"committed","old_name":"","new_name":"q2"}\n' > "$QJF"
+ck "名前の無い統括の付け替えの途中（committed）なら要る" "0:renaming $QJ" "$(nreq "$WQ")"
+printf '{"nonce":"q","phase":"closed","old_name":"","new_name":"q2"}\n' > "$QJF"
+ck "段が closed の記録では要らない（閉じた印で決まる）" "1:" "$(nreq "$WQ")"
+printf '{"nonce":"q","phase":"copying","old_name":"zz","new_name":"q2"}\n' > "$QJF"
+ck "名前のある統括の付け替えの記録では要らない" "1:" "$(nreq "$WQ")"
+printf 'broken' > "$QJF"
+ck "読めない記録は途中と読む" "0:renaming $QJ" "$(nreq "$WQ")"
+rm -f "$QJF"; printf '{"new_name":"q2"}\n' > "$WQ/.oe/.renamed-to"
+ck "名前の無い置き場を付け替えで閉じたあとは要る" "0:closed" "$(nreq "$WQ")"
+rm -f "$WQ/.oe/.renamed-to"
+
+echo "  -- 名前の確かめの文（DJ-5） --"
+WN="$_TMP_DIR/ws-n"; mkdir -p "$WN/.oe/supervisors"
+printf '{"nonce":"n","phase":"copying","old_name":"","new_name":"nu"}\n' > "$WN/.oe/.supervisor-rename-$QJ.json"
+out="$(oe_lease_name_check "$WN" nu 2>&1)" && r=0 || r=$?
+ck "付け替えの記録が指す名前は 11" "11" "$r"
+ck "付け替えの途中と出し、フォルダを片づける案内を出さない" "1:0" "$(printf '%s' "$out" | grep -c '付け替えの途中'):$(printf '%s' "$out" | grep -c '片づけてから' || true)"
+rm -f "$WN/.oe/.supervisor-rename-$QJ.json"
+mkdir -p "$WN/.oe/supervisors/old1"; printf '{"new_name":"newer"}\n' > "$WN/.oe/supervisors/old1/.renamed-to"
+out="$(oe_lease_name_check "$WN" old1 2>&1)" && r=0 || r=$?
+ck "付け替えた統括の古い名前は 11" "11" "$r"
+ck "古い名前であることと付け替えた先を出し、片づける案内を出さない" "1:1:0" "$(printf '%s' "$out" | grep -c '古い名前'):$(printf '%s' "$out" | grep -c 'newer'):$(printf '%s' "$out" | grep -c '片づけてから' || true)"
+mkdir -p "$WN/.oe/supervisors/plain"
+ck "閉じた印の無いフォルダは前の文のまま（片づける案内）" "1" "$(oe_lease_name_check "$WN" plain 2>&1 | grep -c '片づけてから' || true)"
+
+echo "  -- 退任の申告の引き継ぎ文書の置き場（DJ-10） --"
+WP="$_TMP_DIR/ws-p"; mkdir -p "$WP/.oe/supervisors/pa" "$WP/.oe/supervisors/pb"
+# 名前の無い統括を先に作る（I1-2 の判定のあとも同じ形を作れるように）
+PU="$(oe_lease_create supervisor cockpit "$WP" "" 1)"; oe_lease_bind "$PU" 0 603 "$S6" claude
+PA="$(oe_lease_create supervisor cockpit "$WP" "" 1 "" pa)"; oe_lease_bind "$PA" 0 602 "$S6" claude
+PZ="$(oe_lease_create supervisor cockpit "$WP" "" 1 "" pz)"; oe_lease_bind "$PZ" 0 604 "$S6" claude
+decl_rc() { rc_of oe_lease_declare_retire "$1" "$2" "$S6" "$3"; }
+ck "自分のフォルダの文書は書ける" "0" "$(decl_rc "$PA" 602 "$WP/.oe/supervisors/pa/handoff.md")"
+cp "$OE_LEASE_DIR/$PA.json" "$_TMP_DIR/pa.before"
+ck "ほかの統括のフォルダの文書は 14" "14" "$(decl_rc "$PA" 602 "$WP/.oe/supervisors/pb/handoff.md")"
+ck "14 のときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/pa.before" "$OE_LEASE_DIR/$PA.json")"
+ck "14 のときは理由を出す" "1" "$(oe_lease_declare_retire "$PA" 602 "$S6" "$WP/.oe/supervisors/pb/handoff.md" 2>&1 | grep -c 'フォルダにありますが' || true)"
+ck "まだ無いほかの統括のフォルダも 14" "14" "$(decl_rc "$PA" 602 "$WP/.oe/supervisors/pc/handoff.md")"
+ck "名前の無い統括が統括のフォルダの文書を指すと 14" "14" "$(decl_rc "$PU" 603 "$WP/.oe/supervisors/pa/handoff.md")"
+ck "作業層の外の文書はいまと同じく問わない" "0" "$(decl_rc "$PU" 603 "$WP/notes/h.md")"
+ck "名前のある統括の .oe 直下のほかの名前の文書もいまと同じく通る" "0" "$(decl_rc "$PA" 602 "$WP/.oe/ws48.md")"
+printf '{"new_name":"pnew","closed":["START-HERE-u.md"]}\n' > "$WP/.oe/.renamed-to"
+ck "閉じた置き場の閉じた名前（集合の名前）は 14" "14" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
+ck "閉じた置き場の閉じた名前（一覧の名前）は 14" "14" "$(decl_rc "$PU" 603 "$WP/.oe/START-HERE-u.md")"
+ck "閉じた置き場でも、閉じた名前でなければ通る（.oe/ws48.md）" "0" "$(decl_rc "$PU" 603 "$WP/.oe/ws48.md")"
+ck "閉じた置き場のときは、新しい置き場を使うように出す" "1" "$(oe_lease_declare_retire "$PU" 603 "$S6" "$WP/.oe/handoff.md" 2>&1 | grep -c '閉じた置き場' || true)"
+rm -f "$WP/.oe/.renamed-to"
+JX="01M9YYYYYYYYYYYYYYYYYYYYYY"; JXF="$WP/.oe/.supervisor-rename-$JX.json"
+printf '{"nonce":"j","phase":"copying","old_name":"","new_name":"pz","files":["notes-u.md"],"board":"/x/START-HERE-u.md"}\n' > "$JXF"
+ck "付け替えの途中の元の置き場の、集合の名前は 14" "14" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
+ck "付け替えの途中の元の置き場の、記録の一覧の名前は 14（記録を置いたあとに作られた文書も含む）" "14" "$(decl_rc "$PU" 603 "$WP/.oe/notes-u.md")"
+ck "付け替えの途中の元の置き場の、席の宣言の名前は 14" "14" "$(decl_rc "$PU" 603 "$WP/.oe/START-HERE-u.md")"
+ck "別の綴りでも同じ文書と読む" "14" "$(decl_rc "$PU" 603 "$WP/.oe/HANDOFF.MD")"
+ck "付け替えの途中でも、集合と一覧に当たらない名前は通る" "0" "$(decl_rc "$PU" 603 "$WP/.oe/ws48.md")"
+ck "付け替えの途中の新しい置き場（まだ無い）の文書も 14" "14" "$(decl_rc "$PZ" 604 "$WP/.oe/supervisors/pz/handoff.md")"
+ck "記録は、申告する lease のワークスペースでなく、文書のパスから決めた作業層で探す" "14" "$(decl_rc "$RU" 601 "$WP/.oe/handoff.md")"
+ck "付け替えの途中のときは理由を出す" "1" "$(oe_lease_declare_retire "$PU" 603 "$S6" "$WP/.oe/handoff.md" 2>&1 | grep -c '付け替え（名前なし→pz）の途中' || true)"
+printf '{"nonce":"j","phase":"closed","old_name":"","new_name":"pz","files":["notes-u.md"]}\n' > "$JXF"
+ck "段が closed の記録では止めない" "0" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
+printf 'broken' > "$JXF"
+ck "読めない記録があれば 14（確かめられない）" "14" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
+rm -f "$JXF"
+ck "記録を消せば通る" "0" "$(decl_rc "$PU" 603 "$WP/.oe/handoff.md")"
+for l in "$PA" "$PU" "$PZ"; do oe_lease_close "$l" >/dev/null 2>&1 || true; done
 
 echo "=== (10) 本物に届く経路が無い ==="
 ck "ps と tmux は偽物だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"

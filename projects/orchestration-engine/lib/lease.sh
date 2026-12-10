@@ -50,6 +50,16 @@
 #   6 コマンドが許す名前（claude・codex）でない / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
 #   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
 #   12 有効な退任の申告が無い・退任の申告の引き継ぎ文書が渡されたパスと違う（oe_lease_advance の planned・#710）
+#      oe_lease_set_supervisor_name では、有効な退任の申告がある（交代の途中・#727）
+#   13 その lease の統括の名前の付け替えが走っている（付け替えの記録の横のロックをほかのプロセスが持っている・#727）
+#   14 引き継ぎ文書の置き場が使えない（ほかの統括のフォルダ・閉じた置き場の閉じた名前・付け替えの途中の置き場の
+#      移すファイル。oe_lease_declare_retire・#727）
+#
+# 付け替えの記録（#727・lib/supervisor-dir.sh の oe_supervisor_rename_journal）:
+#   在る lease を書き換える関数（oe_lease_create を除く _oe_lease_write の呼び手すべて）は、lease のロックの中で、その lease の
+#   付け替えの記録があれば記録の横のロックを待たずに試し、取れなければ書かずに 13 を返す（_oe_lease_rename_guard）。
+#   付け替えが lease を書く mv を起こした直後に付け替えの bash だけが落ちると、lease のロック（mkdir と pid）は引き取られうるが、
+#   mv は記録の横のロックの fd を受け継いでいるので、mv が終わるまで試しは失敗する。記録が無ければ何も変わらない。
 
 _OE_LEASE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=supervisor-dir.sh
@@ -153,6 +163,20 @@ _oe_lease_write() {
   mv -f "$tmp" "$file" || { rm -f "$tmp" 2>/dev/null; return 2; }
 }
 
+# _oe_lease_rename_guard <lease_id> <読んだ記録> — lease のロックの中で呼ぶ（#727）。
+#   その lease の付け替えの記録があり、付け替えが走っていれば（記録の横のロックが取れない）13、確かめられなければ 2、
+#   それ以外は 0。記録が無ければファイルが在るかを1回見るだけで、新しい道具を使わない。
+#   この関数を呼ぶ verb が記録の横のロックを持っていれば（持っている印がこの lease）、その fd で試し直すので自分に阻まれない。
+_oe_lease_rename_guard() {
+  local id="$1" ws jf rc=0
+  ws="$(printf '%s' "${2:-}" | jq -r '.workspace // ""' 2>/dev/null)" || ws=""
+  [ -n "$ws" ] || return 0
+  jf="$(oe_supervisor_rename_journal path "$ws" "$id" 2>/dev/null)" || return 0
+  if [ ! -e "$jf" ] && [ ! -L "$jf" ]; then return 0; fi
+  oe_rename_jlock_free "$ws" "$id" || rc=$?
+  case "$rc" in 0) return 0 ;; 75) return 13 ;; *) return 2 ;; esac
+}
+
 # --- 作る ---
 # oe_lease_create <kind> <label> <workspace> <parent_lease_id> [<generation>] [<agent>] [<supervisor_name>]
 #   新しい lease を作って lease_id を出す。generation は既定 1（統括の lease は、いまの代の番号から始めてよい）。
@@ -212,6 +236,7 @@ oe_lease_bind() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   if [ "$rc" -eq 0 ]; then
     cur_epoch="$(printf '%s' "$cur" | jq -r '.epoch')"
     if [ "$(printf '%s' "$cur" | jq -r '.state')" != "open" ]; then rc=7
@@ -261,6 +286,7 @@ oe_lease_register_session() {
   _oe_lease_lock "$glock" || return 4
   if ! _oe_lease_lock "$lock"; then _oe_lease_unlock "$glock"; return 4; fi
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   if [ "$rc" -eq 0 ]; then
     gen="$(printf '%s' "$cur" | jq -r '.current_generation')"
     bpid="$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
@@ -311,6 +337,7 @@ oe_lease_claim() {
   _oe_lease_lock "$glock" || return 4
   if ! _oe_lease_lock "$lock"; then _oe_lease_unlock "$glock"; return 4; fi
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   started="$(_oe_tpi_norm "$started")"
   if [ "$rc" -eq 0 ]; then
     gen="$(printf '%s' "$cur" | jq -r '.current_generation')"
@@ -376,6 +403,7 @@ oe_lease_advance() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   if [ "$rc" -eq 0 ]; then
     if [ "$(printf '%s' "$cur" | jq -r '.state')" != "open" ]; then rc=7
     elif [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$expect" ]; then rc=3
@@ -471,11 +499,77 @@ _oe_lease_decl_owner_rc() {
     end' 2>/dev/null || printf '2'
 }
 
+# _oe_lease_handoff_place_check <読んだ記録> <引き継ぎ文書の正規化した絶対パス>（#727・DJ-10）
+#   退任の申告に書く引き継ぎ文書の置き場を確かめる。作業層の外の文書は、いまと同じく置き場を問わない。
+#   - 統括ごとのフォルダの中なら、そのフォルダの名前が lease のいまの名前と同じであること（take の確かめと同じ規則）。
+#   - 文書のフォルダに閉じた印があれば、文書の名前が閉じた名前でないこと。
+#   - 文書の置き場が、段 copying か committed の付け替えの記録の元の置き場か新しい置き場なら、文書の名前が記録の移すファイルの
+#     一覧の名前にも、移すファイルの集合の名前にも当たらないこと。記録は、申告する lease のワークスペースでなく、文書のパスから
+#     samefile の決まりで決めた作業層で探す（文書はほかのワークスペースの .oe/ の中にもありうる）。読めない記録は当たると読む。
+#   rc: 0 使える / 14 使えない（理由を stderr に1行）
+_oe_lease_handoff_place_check() {
+  local cur="$1" h="$2" pl pws pkind pname lname base hdir lid jf j ph jold jnew jb fb fp match x
+  pl="$(oe_supervisor_place_of "$h" 2>/dev/null)" || return 0
+  IFS="$_OE_TPI_TAB" read -r pws pkind pname <<< "$pl"
+  lname="$(printf '%s' "$cur" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
+  base="${h##*/}"; hdir="${h%/*}"
+  case "$pkind" in
+    sup|sup-new)
+      if [ -z "$lname" ] || { [ "$pname" != "$lname" ] && [ "$(_oe_sd_fold "$pname")" != "$(_oe_sd_fold "$lname")" ]; }; then
+        echo "引き継ぎ文書（${h}）は統括「${pname}」のフォルダにありますが、lease の統括の名前は「${lname:-なし}」です" >&2
+        return 14
+      fi ;;
+  esac
+  if [ -d "$hdir" ] && x="$(oe_supervisor_closed_name "$hdir" "$base" 2>/dev/null)"; then
+    echo "引き継ぎ文書（${h}）は、統括の名前の付け替え（→${x:-?}）で閉じた置き場の閉じた名前です。新しい置き場の文書を使ってください" >&2
+    return 14
+  fi
+  case "$pkind" in root|sup|sup-new) ;; *) return 0 ;; esac
+  fb="$(_oe_sd_fold "$base")"; fp=""
+  [ -z "$pname" ] || fp="$(_oe_sd_fold "$pname")"
+  while IFS="$_OE_TPI_TAB" read -r lid jf; do
+    [ -n "$lid" ] || continue
+    if ! j="$(oe_supervisor_rename_journal read "$pws" "$lid" 2>/dev/null)"; then
+      echo "付け替えの記録（${jf}）が読めないので、引き継ぎ文書（${h}）の置き場を確かめられません" >&2
+      return 14
+    fi
+    ph="$(printf '%s' "$j" | jq -r '.phase // ""')"
+    case "$ph" in copying|committed) ;; *) continue ;; esac
+    jold="$(printf '%s' "$j" | jq -r '.old_name // ""')"; jnew="$(printf '%s' "$j" | jq -r '.new_name // ""')"
+    match=0
+    if [ "$pkind" = root ] && [ -z "$jold" ]; then match=1; fi
+    if [ -n "$fp" ]; then
+      if [ -n "$jold" ] && [ "$fp" = "$(_oe_sd_fold "$jold")" ]; then match=1; fi
+      if [ "$fp" = "$(_oe_sd_fold "$jnew")" ]; then match=1; fi
+    fi
+    [ "$match" -eq 1 ] || continue
+    jb="$(printf '%s' "$j" | jq -r '(.board // "") | split("/") | last // ""')"
+    if oe_supervisor_owned_name "$fb" "$(_oe_sd_fold "$jb")"; then match=2
+    else
+      while IFS= read -r x; do
+        [ -n "$x" ] || continue
+        if [ "$(_oe_sd_fold "$x")" = "$fb" ]; then match=2; break; fi
+      done <<EOF
+$(printf '%s' "$j" | jq -r '(.files // [])[] | strings')
+EOF
+    fi
+    if [ "$match" -eq 2 ]; then
+      echo "引き継ぎ文書（${h}）は、統括の名前の付け替え（${jold:-名前なし}→${jnew}）の途中で移すファイルです。付け替えが終わるか戻るまで退任を申告できません" >&2
+      return 14
+    fi
+  done <<EOF
+$(oe_supervisor_rename_journal list "$pws")
+EOF
+  return 0
+}
+
 # oe_lease_declare_retire <lease_id> <pid> <started> <handoff>
 #   いまの generation に退任の申告を書く。<pid> と <started> がいまの binding と同じとき（本人）だけ書く。<handoff> は
 #   引き継ぎ文書を置いた場所を正規化した絶対パス。同じ generation にもう申告があれば上書きする。epoch は増やさない。
+#   ロックの中で、引き継ぎ文書の置き場も確かめる（#727・DJ-10・_oe_lease_handoff_place_check）。
 #   rc: 0 書いた / 1 lease が無い / 2 呼び方の誤り・統括の lease でない・期限の設定が正の整数でない / 4 ロック
-#       / 5 本人でない / 7 lease が閉じている・いまの generation が active でない
+#       / 5 本人でない / 7 lease が閉じている・いまの generation が active でない / 13 付け替えが走っている
+#       / 14 引き継ぎ文書の置き場が使えない（理由を stderr に1行）
 oe_lease_declare_retire() {
   local id="${1:-}" pid="${2:-}" started="${3:-}" handoff="${4:-}" ttl file lock rc=0 cur now
   _oe_lease_valid_id "$id" || return 2
@@ -490,7 +584,9 @@ oe_lease_declare_retire() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
+  [ "$rc" -ne 0 ] || _oe_lease_handoff_place_check "$cur" "$handoff" || rc=$?
   if [ "$rc" -eq 0 ]; then
     _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --argjson now "$now" --argjson ttl "$ttl" --arg h "$handoff" '
       .current_generation as $g
@@ -516,6 +612,7 @@ oe_lease_clear_retire() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
   if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$cur" | jq -r '.current_generation as $g
         | any(.generations[]; .generation == $g and has("retire_declaration"))')" = "true" ]; then
@@ -568,6 +665,7 @@ oe_lease_set_parent() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   if [ "$rc" -eq 0 ]; then
     if [ "$(printf '%s' "$cur" | jq -r '.state')" != "open" ]; then rc=7
     elif [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$expect" ]; then rc=3
@@ -588,10 +686,53 @@ oe_lease_close() {
   lock="${file}.lock"
   _oe_lease_lock "$lock" || return 4
   cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   if [ "$rc" -eq 0 ]; then
     if [ "$(printf '%s' "$cur" | jq -r '.state')" = "closed" ]; then rc=1
     else
       _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --arg now "$(_oe_lease_now_iso)" '.state = "closed" | .closed_at = $now')" || rc=2
+    fi
+  fi
+  _oe_lease_unlock "$lock"
+  return "$rc"
+}
+
+# --- 統括の名前を書き換える（#727・付け替えの手順6。ここが境） ---
+# oe_lease_set_supervisor_name <lease_id> <expect_epoch> <expect_generation> <元の名前> <新しい名前> <pid> <started>
+#   <元の名前> は名前の無い統括なら空。lease のロックを取ったあと、読む前に、その lease の一時ファイル（_oe_lease_write の作る
+#   <lease_id>.json.tmp.*）を消す。在る lease の書き込みはどれも lease のロックを持ってから一時ファイルを作り、mv で置き換えるまで
+#   持つので、ロックを取った時点で残っている一時ファイルは、ロックを引き取られた（落ちた）書き手のものである。消したあとで
+#   残った mv が動いても、元のファイルが無いので失敗し、上書きしない。消す前に mv が済んでいれば epoch が変わっているので 3 で
+#   止まる。消すのはこの関数だけで、ほかの書き手の振る舞いは変えない。
+#   ロックの中で、閉じていない・統括の lease・epoch と generation が覚えたものと同じ・いまの generation が active で binding が
+#   本人・有効な退任の申告が無い・名前が元の名前のまま、を確かめてから書き、epoch を1つ増やす。
+#   rc: 0 書いた / 1 lease が無い / 2 呼び方の誤り・統括の lease でない / 3 epoch・generation・名前が覚えたものと違う / 4 ロック
+#       / 5 本人でない / 7 閉じている・generation が active でない / 12 有効な退任の申告がある / 13 付け替えが走っている
+oe_lease_set_supervisor_name() {
+  local id="${1:-}" expect="${2:-}" egen="${3:-}" old="${4-}" new="${5:-}" pid="${6:-}" started="${7:-}" file lock rc=0 cur
+  _oe_lease_valid_id "$id" || return 2
+  case "$expect" in ''|*[!0-9]*) return 2 ;; esac
+  case "$egen" in ''|*[!0-9]*) return 2 ;; esac
+  case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+  [ -n "$started" ] || return 2
+  oe_supervisor_name_valid "$new" 2>/dev/null || return 2
+  if [ -n "$old" ]; then oe_supervisor_name_valid "$old" 2>/dev/null || return 2; fi
+  [ "$old" != "$new" ] || return 2
+  _oe_lease_ready || return 2
+  file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
+  lock="${file}.lock"
+  _oe_lease_lock "$lock" || return 4
+  rm -f "$file".tmp.* 2>/dev/null || true
+  cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
+  [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
+  if [ "$rc" -eq 0 ]; then
+    if [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$expect" ] \
+       || [ "$(printf '%s' "$cur" | jq -r '.current_generation')" != "$egen" ] \
+       || [ "$(printf '%s' "$cur" | jq -r '.supervisor_name // ""')" != "$old" ]; then rc=3
+    elif oe_lease_declaration_state "$cur" >/dev/null; then rc=12
+    else
+      _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --arg n "$new" '.epoch += 1 | .supervisor_name = $n')" || rc=2
     fi
   fi
   _oe_lease_unlock "$lock"
@@ -638,10 +779,12 @@ oe_lease_names_unlock() { [ -n "$OE_LEASE_DIR" ] || return 0; _oe_lease_unlock "
 #   その名前で新しく統括の lease を作ってよいかを見る（読むだけ・ロックは呼ぶ側が持つ）。
 #   rc: 0 使える / 11 使えない（理由を stderr に1行）/ 2 呼び方の誤り・名前の形が違う
 #   - 同じワークスペース（実のパスで比べる）の開いた統括の lease が同じ名前を持てば 11。
+#   - 付け替えの記録がその名前を指していれば 11（付け替えの途中・#727）。
 #   - <workspace>/.oe/supervisors/<名前>/ がすでにあれば 11（前にその名前を使った統括の問いの key と台帳が残っているので、
-#     名前を使い直すと保存先の古い答えが新しい問いに付きうる。フォルダを名前の予約として扱う）。
+#     名前を使い直すと保存先の古い答えが新しい問いに付きうる。フォルダを名前の予約として扱う）。フォルダに閉じた印があれば、
+#     付け替えた統括の古い名前であることを出し、フォルダを片づける案内は出さない（#727・DJ-5）。
 oe_lease_name_check() {
-  local ws="${1:-}" n="${2:-}" wsr f row lid lws
+  local ws="${1:-}" n="${2:-}" wsr f row lid lws jf j dir to
   [ -n "$ws" ] && [ -n "$n" ] || return 2
   oe_supervisor_name_valid "$n" || return 2
   wsr="$(_oe_lease_realdir "$ws")"
@@ -657,11 +800,64 @@ oe_lease_name_check() {
       return 11
     done
   fi
-  if [ -d "$(oe_supervisor_dir "$wsr" "$n")" ]; then
-    echo "統括の名前「${n}」のフォルダ（$(oe_supervisor_dir "$wsr" "$n")）がもうあります。前にこの名前を使った統括の記録が残っているので、別の名前にするか、owner がフォルダを片づけてから使ってください" >&2
+  # 付け替えの記録がこの名前を指していれば、付け替えの途中（#727・DJ-5）。名前のフォルダはまだ無いか、現れたばかりである。
+  while IFS="$_OE_TPI_TAB" read -r lid jf; do
+    [ -n "$lid" ] || continue
+    j="$(oe_supervisor_rename_journal read "$wsr" "$lid" 2>/dev/null)" || continue
+    if [ "$(printf '%s' "$j" | jq -r '.new_name // ""')" = "$n" ]; then
+      echo "統括の名前「${n}」は、名前の付け替えの途中の統括（lease ${lid}）が付けようとしている名前です。付け替えが終わるか戻るまで使えません（フォルダを片づけないでください。付け替えが頼る名前の予約が外れます）" >&2
+      return 11
+    fi
+  done <<EOF
+$(oe_supervisor_rename_journal list "$wsr")
+EOF
+  dir="$(oe_supervisor_dir "$wsr" "$n")"
+  if [ -d "$dir" ]; then
+    if [ -e "${dir}/${OE_SUPERVISOR_CLOSED_MARK}" ] || [ -L "${dir}/${OE_SUPERVISOR_CLOSED_MARK}" ]; then
+      to="$(oe_supervisor_closed_read "$dir" 2>/dev/null | jq -r '.new_name // ""' 2>/dev/null)" || to=""
+      echo "統括の名前「${n}」は、統括「${to:-?}」へ名前を付け替えた統括の古い名前です。保存先に古い名前の答えが残っているので、別の名前にしてください（古いフォルダは名前の予約として残します）" >&2
+      return 11
+    fi
+    echo "統括の名前「${n}」のフォルダ（${dir}）がもうあります。前にこの名前を使った統括の記録が残っているので、別の名前にするか、owner がフォルダを片づけてから使ってください" >&2
     return 11
   fi
   return 0
+}
+
+# oe_lease_name_required <workspace>（#727・DJ-1）
+#   そのワークスペースで統括の lease を新しく作るときに名前が要れば 0、要らなければ 1。名前が要るのは次のどれかのとき:
+#   <ws>/.oe/.renamed-to がある（名前の無い置き場を付け替えで閉じた）/ 名前のある開いた統括の lease が同じワークスペース
+#   （実のパスで比べる）にある / 名前の無い統括の付け替えの記録（段が copying か committed・読めない記録を含む）がある。
+#   `.oe/supervisors/` があるかは使わない（統括をやめたあともフォルダを残すので、一度2人目がいたリポジトリが名前の無い1人に
+#   戻れなくなるため）。読むだけで、ロックは呼ぶ側が持つ（名前のロック）。
+#   出力（rc 0 のとき）: 理由を1行（closed / named <名前> <lease_id> / renaming <lease_id>）
+oe_lease_name_required() {
+  local ws="${1:-}" wsr f row lid lws nm jf j ph
+  [ -n "$ws" ] || return 1
+  wsr="$(_oe_lease_realdir "$ws")"
+  if [ -e "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ] || [ -L "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ]; then
+    printf 'closed\n'; return 0
+  fi
+  if [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ]; then
+    for f in "$OE_LEASE_DIR"/*.json; do
+      [ -f "$f" ] || continue
+      row="$(jq -r 'select(.state=="open" and .kind=="supervisor" and (.supervisor_name // "") != "")
+        | [.lease_id, .workspace, .supervisor_name] | @tsv' "$f" 2>/dev/null)" || continue
+      [ -n "$row" ] || continue
+      IFS="$_OE_TPI_TAB" read -r lid lws nm <<< "$row"
+      [ "$(_oe_lease_realdir "$lws")" = "$wsr" ] || continue
+      printf 'named %s %s\n' "$nm" "$lid"; return 0
+    done
+  fi
+  while IFS="$_OE_TPI_TAB" read -r lid jf; do
+    [ -n "$lid" ] || continue
+    if ! j="$(oe_supervisor_rename_journal read "$wsr" "$lid" 2>/dev/null)"; then printf 'renaming %s\n' "$lid"; return 0; fi
+    ph="$(printf '%s' "$j" | jq -r '.phase // ""')"; nm="$(printf '%s' "$j" | jq -r '.old_name // ""')"
+    case "$ph" in copying|committed) if [ -z "$nm" ]; then printf 'renaming %s\n' "$lid"; return 0; fi ;; esac
+  done <<EOF
+$(oe_supervisor_rename_journal list "$wsr")
+EOF
+  return 1
 }
 
 # oe_lease_named_in_workspace <workspace> — そのワークスペースに名前のある統括がいれば 0（開いた統括の lease に

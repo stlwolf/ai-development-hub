@@ -25,6 +25,16 @@
 #                                                     （と、渡されれば workspace）が合えば 0、合わなければ 1（DJ-16）
 #   oe_handoff_path_abs <引き継ぎ文書のパス>          — 引き継ぎ文書のパスを正規化する（#710。改行があれば rc 1）
 #
+# 名前の付け替え（#727・設計の正本は projects/orchestration-engine/docs/plans/2026-12-10-plan-727-supervisor-rename.md）:
+#   oe_supervisor_owned_name <名前> [<席の宣言の名前>] — 付け替えで移すファイルの集合の名前に当たれば 0（DJ-6）
+#   oe_supervisor_owned_files <置き場> [<席の宣言>]   — 置き場の直下の、集合に当たる通常のファイルの名前を出す
+#   oe_supervisor_owned_skipped <置き場> [<席の宣言>] — 集合の名前に当たるが通常のファイルでないもの（移さない）を出す
+#   oe_supervisor_place_of <パス>                    — パスが、どの作業層のどの置き場にあるかを -ef で決める（DJ-9）
+#   oe_supervisor_rename_journal <操作> ...           — 付け替えの記録を読み書きする（DJ-3）
+#   oe_supervisor_closed_read / _write / _name        — 閉じた印（.renamed-to）を読み書きし、閉じた名前かを見る（DJ-5・DJ-10）
+#   oe_rename_jlock_hold / _release / _free           — 記録の横のロック（flock(2)・fd 7。DJ-3 の「ロックの決まり」）
+#   oe_board_lock_hold / _release                     — 判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock(2)・fd 8）
+#
 # シェルオプションに正しさを依存させない（bash 3.2 でも同じに動く書き方にする）。
 
 OE_SUPERVISOR_DIRNAME="supervisors"
@@ -162,3 +172,329 @@ oe_supervisor_board_matches() {
   fi
   return 1
 }
+
+# --- 名前の付け替え（#727） ---------------------------------------------------------------------------------
+OE_SUPERVISOR_RENAME_PREFIX=".supervisor-rename-"
+OE_SUPERVISOR_CLOSED_MARK=".renamed-to"
+# ロックの道具。差し替えは試験で「道具が無い」形を作るためだけに使う。
+OE_SUPERVISOR_LOCKF="${OE_SUPERVISOR_LOCKF:-/usr/bin/lockf}"
+
+# 記録の横のロックを持っている印（"<lease_id> <fd>"）。export しない。受け継いだ値を使わないように、
+# 読み込んだときに空にする（同じシェルで2回読み込んでも、持っているあいだの印は消さない）。
+_oe_sd_is_exported() { case "$(declare -p "$1" 2>/dev/null)" in "declare -"*x*" $1"*) return 0 ;; esac; return 1; }
+if [ -z "${_OE_SD_LOADED:-}" ] || _oe_sd_is_exported _OE_SD_LOADED || _oe_sd_is_exported _OE_RENAME_JLOCK_HELD; then
+  export -n _OE_SD_LOADED _OE_RENAME_JLOCK_HELD 2>/dev/null || true
+  _OE_RENAME_JLOCK_HELD=""
+  _OE_SD_LOADED=1
+fi
+
+# 名前を比べるための形（NFC にそろえて casefold）。python3 が無ければ英字の小文字だけにそろえる。
+_oe_sd_fold() {
+  local out
+  if command -v python3 >/dev/null 2>&1 \
+     && out="$(python3 -I -c 'import sys,unicodedata; sys.stdout.write(unicodedata.normalize("NFC", sys.argv[1]).casefold()); sys.stdout.write("x")' "${1-}" 2>/dev/null)"; then
+    printf '%s' "${out%x}"; return 0
+  fi
+  printf '%s' "${1-}" | LC_ALL=C tr '[:upper:]' '[:lower:]'
+}
+
+_oe_sd_valid_lease_id() { case "${1:-}" in *[!0-9A-HJKMNP-TV-Z]*|'') return 1 ;; esac; [ "${#1}" -eq 26 ]; }
+
+# oe_supervisor_owned_name <名前> [<席の宣言の名前>]
+#   付け替えで移すファイルの集合（DJ-6）の名前に、ファイル名の全体で当たれば 0。`.` で始まる名前・/ や制御文字を含む名前は
+#   当たらない。写し（board.json.bak-… など）は名前の全体が合わないので当たらない。
+oe_supervisor_owned_name() {
+  local n="${1-}" b="${2-}"
+  case "$n" in ''|.*|*/*|*[[:cntrl:]]*) return 1 ;; esac
+  if [ -n "$b" ] && [ "$n" = "$b" ]; then return 0; fi
+  case "$n" in
+    handoff.md|board.json|board-ledger.jsonl|board-merged.json|board.closed.json) return 0 ;;
+    question-cockpit-*.json|map-*.json|page-map-*.html|page-board*.html) return 0 ;;
+  esac
+  return 1
+}
+
+_oe_sd_owned() { # <置き場> <席の宣言> <files|skipped>
+  local dir="${1:-}" board="${2-}" mode="$3" bb="" f n kind
+  [ -d "$dir" ] || return 1
+  if [ -n "$board" ] && [ -e "$board" ] && [ "$(dirname "$board")" -ef "$dir" ]; then bb="$(basename "$board")"; fi
+  for f in "$dir"/*; do
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+    n="${f##*/}"
+    oe_supervisor_owned_name "$n" "$bb" || continue
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+      if [ "$mode" = files ]; then printf '%s\n' "$n"; fi
+    elif [ "$mode" = skipped ]; then
+      if [ -L "$f" ]; then kind=symlink; elif [ -d "$f" ]; then kind=dir; else kind=other; fi
+      printf '%s\t%s\n' "$n" "$kind"
+    fi
+  done
+  return 0
+}
+
+# oe_supervisor_owned_files <置き場> [<席の宣言>]
+#   置き場の直下の、集合に当たる通常のファイルの名前を1行1件で出す。席の宣言は、置き場の直下にあるとき（-ef で比べる）だけ、
+#   その名前を集合に足す。rc: 0 / 1 置き場が無い
+oe_supervisor_owned_files()   { _oe_sd_owned "${1:-}" "${2-}" files; }
+# oe_supervisor_owned_skipped <置き場> [<席の宣言>] — 集合の名前に当たるが通常のファイルでないものを "<名前>\t<symlink|dir|other>" で出す
+oe_supervisor_owned_skipped() { _oe_sd_owned "${1:-}" "${2-}" skipped; }
+
+# oe_supervisor_place_of <パス>
+#   パス（無くてよい）のファイルを置く場所が、どの作業層のどの置き場かを決める（DJ-9 の samefile の決まり）。
+#   出力: "<ワークスペースの実のパス>\t<種類>\t<統括の名前>"。種類は
+#     root（<ws>/.oe の直下）/ sup（<ws>/.oe/supervisors/<名前>/ の直下。名前は一覧から -ef で見つけた綴り）
+#     / sup-new（<ws>/.oe/supervisors/<名前>/ がまだ無い。名前は渡された綴り）/ oe-other（.oe の中のほかの場所）
+#   rc: 0 作業層の中 / 1 作業層の外 / 2 呼び方の誤り・改行がある・実のパスに直せない
+#   文字列でなく、在るフォルダどうしを -ef（デバイスと inode）で比べる。無い部分は、在るうちで一番近い祖先から決め、
+#   `.` と `..` を文字の上で畳み、名前は NFC と casefold でそろえて比べる（大文字と小文字を区別しない作業層で、別の綴りが
+#   同じ置き場を指すため）。
+oe_supervisor_place_of() {
+  local p="${1:-}" d rest="" a t e r="" x oe="" ws comps c1 c2 c3 name="" kind
+  [ -n "$p" ] || return 2
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  case "$p" in *$'\n'*) return 2 ;; esac
+  d="${p%/*}"; [ -n "$d" ] || d=/
+  while [ ! -d "$d" ]; do rest="${d##*/}${rest:+/$rest}"; d="${d%/*}"; [ -n "$d" ] || d=/; done
+  a="$(cd -P "$d" 2>/dev/null && pwd -P && printf x)" || return 2
+  a="${a%x}"; a="${a%$'\n'}"
+  case "$a" in *$'\n'*) return 2 ;; esac
+  t="$(_oe_supervisor_lexnorm "${a%/}/${rest}")"
+  e="$t"
+  while [ ! -d "$e" ]; do r="${e##*/}${r:+/$r}"; e="${e%/*}"; [ -n "$e" ] || e=/; done
+  x="$e"
+  while :; do
+    d="${x%/*}"; [ -n "$d" ] || d=/
+    if [ "$x" != / ] && [ -d "${d%/}/.oe" ] && [ "$x" -ef "${d%/}/.oe" ]; then oe="$x"; ws="$d"; break; fi
+    [ "$x" != / ] || break
+    x="$d"
+  done
+  [ -n "$oe" ] || return 1
+  comps="${t#"$oe"}"; comps="${comps#/}"
+  c1="${comps%%/*}"; c2=""; c3=""
+  if [ "$c1" != "$comps" ]; then c2="${comps#*/}"; c3="${c2#*/}"; [ "$c3" != "$c2" ] || c3=""; c2="${c2%%/*}"; fi
+  if [ -z "$comps" ]; then kind=root
+  elif [ -n "$c2" ] && [ -z "$c3" ] && _oe_sd_is_supervisors "$oe" "$c1"; then
+    if [ -d "$oe/$c1/$c2" ]; then
+      kind=sup
+      for x in "$oe/$OE_SUPERVISOR_DIRNAME"/* "$oe/$OE_SUPERVISOR_DIRNAME"/.*; do
+        case "${x##*/}" in .|..) continue ;; esac
+        if [ -d "$x" ] && [ "$x" -ef "$oe/$c1/$c2" ]; then name="${x##*/}"; break; fi
+      done
+      [ -n "$name" ] || name="$c2"
+    else
+      kind="sup-new"; name="$c2"
+    fi
+  else
+    kind="oe-other"
+  fi
+  printf '%s\t%s\t%s\n' "$ws" "$kind" "$name"
+}
+_oe_sd_is_supervisors() { # <oe> <綴り> — 綴りが <oe>/supervisors を指せば 0
+  if [ -d "$1/$2" ]; then [ -d "$1/$OE_SUPERVISOR_DIRNAME" ] && [ "$1/$2" -ef "$1/$OE_SUPERVISOR_DIRNAME" ]; return; fi
+  [ "$(_oe_sd_fold "$2")" = "$OE_SUPERVISOR_DIRNAME" ]
+}
+
+# oe_supervisor_rename_journal <操作> ...
+#   付け替えの記録 <ws>/.oe/.supervisor-rename-<lease_id>.json を読み書きする（DJ-3）。<ws> は lease の workspace。
+#     path <ws> <lease_id>              記録のパスを出す
+#     lockfile <ws> <lease_id>          記録の横のロックのファイルのパスを出す（消さずに残す）
+#     read <ws> <lease_id>              記録を出す（rc 1 無い / 2 読めない・JSON のオブジェクトでない）
+#     create <ws> <lease_id> <JSON>     中身を一時ファイルに全部書いてから ln で置く（rc 1 もうある / 2 書けない）
+#     update <ws> <lease_id> <JSON>     一時ファイルから rename で置き換える（rc 1 無い / 2 書けない）
+#     remove <ws> <lease_id> <nonce> [<段>]  nonce（と段）が同じときだけ消す（rc 1 無い / 2 読めない / 3 違う回か段）
+#     list <ws>                         ワークスペースの記録を "<lease_id>\t<パス>" で1行1件出す（一時ファイルは出さない）
+oe_supervisor_rename_journal() {
+  local op="${1:-}" ws="${2:-}" lid="${3:-}" p tmp cur f n
+  case "$op" in
+    list)
+      [ -n "$ws" ] || return 2
+      for f in "${ws%/}/.oe/${OE_SUPERVISOR_RENAME_PREFIX}"*.json; do
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+        n="${f##*/}"; n="${n#"$OE_SUPERVISOR_RENAME_PREFIX"}"; n="${n%.json}"
+        _oe_sd_valid_lease_id "$n" || continue
+        printf '%s\t%s\n' "$n" "$f"
+      done
+      return 0 ;;
+    path|lockfile|read|create|update|remove) ;;
+    *) return 2 ;;
+  esac
+  [ -n "$ws" ] && _oe_sd_valid_lease_id "$lid" || return 2
+  p="${ws%/}/.oe/${OE_SUPERVISOR_RENAME_PREFIX}${lid}.json"
+  case "$op" in
+    path)     printf '%s\n' "$p" ;;
+    lockfile) printf '%s\n' "${p%.json}.lock" ;;
+    read)
+      if [ ! -e "$p" ] && [ ! -L "$p" ]; then return 1; fi
+      [ -f "$p" ] && [ ! -L "$p" ] || return 2
+      cur="$(jq -ce 'if type == "object" then . else error("not object") end' "$p" 2>/dev/null)" || return 2
+      printf '%s\n' "$cur" ;;
+    create|update)
+      printf '%s' "${4:-}" | jq -e 'type == "object"' >/dev/null 2>&1 || return 2
+      if [ "$op" = update ]; then
+        [ -f "$p" ] && [ ! -L "$p" ] || return 1
+      fi
+      tmp="${p}.tmp.$$.${RANDOM}"
+      ( umask 077; printf '%s\n' "${4}" | jq -c . > "$tmp" ) 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 2; }
+      if [ "$op" = create ]; then
+        if ! ln "$tmp" "$p" 2>/dev/null; then
+          rm -f "$tmp" 2>/dev/null
+          if [ -e "$p" ] || [ -L "$p" ]; then return 1; fi
+          return 2
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+      else
+        mv -f "$tmp" "$p" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 2; }
+      fi ;;
+    remove)
+      cur="$(oe_supervisor_rename_journal read "$ws" "$lid")" || return $?
+      [ "$(printf '%s' "$cur" | jq -r '.nonce // ""')" = "${4:-}" ] && [ -n "${4:-}" ] || return 3
+      if [ -n "${5:-}" ] && [ "$(printf '%s' "$cur" | jq -r '.phase // ""')" != "$5" ]; then return 3; fi
+      rm -f "$p" 2>/dev/null || return 2 ;;
+  esac
+  return 0
+}
+
+# oe_supervisor_closed_read <置き場> — 閉じた印 <置き場>/.renamed-to を出す（rc 1 無い / 2 読めない）
+oe_supervisor_closed_read() {
+  local m="${1%/}/${OE_SUPERVISOR_CLOSED_MARK}" cur
+  if [ ! -e "$m" ] && [ ! -L "$m" ]; then return 1; fi
+  [ -f "$m" ] && [ ! -L "$m" ] || return 2
+  cur="$(jq -ce 'if type == "object" then . else error("not object") end' "$m" 2>/dev/null)" || return 2
+  printf '%s\n' "$cur"
+}
+
+# oe_supervisor_closed_write <置き場> <JSON> — 閉じた印を一時ファイルから rename で置く（rc 2 書けない）
+oe_supervisor_closed_write() {
+  local m="${1%/}/${OE_SUPERVISOR_CLOSED_MARK}" tmp
+  printf '%s' "${2:-}" | jq -e 'type == "object"' >/dev/null 2>&1 || return 2
+  [ ! -d "$m" ] || return 2
+  tmp="${1%/}/.renamed-to.tmp.$$.${RANDOM}"
+  ( umask 022; printf '%s\n' "$2" | jq -c . > "$tmp" ) 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 2; }
+  mv -f "$tmp" "$m" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 2; }
+}
+
+# oe_supervisor_closed_name <置き場> <名前>
+#   置き場に閉じた印があり、<名前> が閉じた名前（印の一覧の名前か、移すファイルの集合の名前）に当たれば 0。名前は NFC と
+#   casefold でそろえて比べる。印が読めなければ、集合の名前だけを閉じた名前と読む（多めに止める）。
+#   出力（rc 0 のとき）: 付け替えた先の名前（読めなければ空）
+oe_supervisor_closed_name() {
+  local dir="${1:-}" n="${2:-}" cur fn x
+  [ -n "$dir" ] && [ -n "$n" ] || return 2
+  if [ ! -e "${dir%/}/${OE_SUPERVISOR_CLOSED_MARK}" ] && [ ! -L "${dir%/}/${OE_SUPERVISOR_CLOSED_MARK}" ]; then return 1; fi
+  fn="$(_oe_sd_fold "$n")"
+  cur="$(oe_supervisor_closed_read "$dir")" || cur=""
+  if oe_supervisor_owned_name "$fn"; then
+    printf '%s\n' "$(printf '%s' "$cur" | jq -r '.new_name // ""' 2>/dev/null)"; return 0
+  fi
+  [ -n "$cur" ] || return 1
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    if [ "$(_oe_sd_fold "$x")" = "$fn" ]; then
+      printf '%s\n' "$(printf '%s' "$cur" | jq -r '.new_name // ""' 2>/dev/null)"; return 0
+    fi
+  done <<EOF2
+$(printf '%s' "$cur" | jq -r '(.closed // [])[] | strings' 2>/dev/null)
+EOF2
+  return 1
+}
+
+# --- flock(2) のロック（DJ-3 の「ロックの決まり」）---
+# 本体のシェルが、ロックのファイル（記録の横のロック）か .oe/ のフォルダ（判断ボードの書き込みのロック）を決まった番号の
+# fd で開き、macOS の lockf(1) の fd の形（lockf -s -t <秒> <fd>）で取る（lib/launchd-job.sh と同じ形）。ロックは、その fd を
+# 持つプロセスがすべて終われば OS が外す。fd の番号: 7 記録の横のロックを持ち続けるとき / 6 ほかの lease の記録の横のロックを
+# 試してすぐ外すとき / 8 .oe/ のフォルダのロック（job の再登録の 9 と重ねない。bash 3.2 には fd の番号を変数で受ける形が無い）。
+# ロックを取る関数は、いまのシェルで呼ぶ（$(...) やパイプの中で呼ぶと、fd がサブシェルで開いて閉じ、ロックがすぐ外れる）。
+# 子のプロセスは既定どおり fd を受け継ぐ（書き換えている短い子が終わるまでロックが残る）。
+# 戻り値: 0 取れた / 75 ほかが持っている / 2 それ以外の失敗（理由を stderr に1行）
+
+_oe_sd_lockf_ready() {
+  [ -x "$OE_SUPERVISOR_LOCKF" ] || { echo "ロックの道具（${OE_SUPERVISOR_LOCKF}）が無い。付け替えのロックは macOS の lockf(1) で取る" >&2; return 2; }
+}
+
+# oe_rename_jlock_hold <ws> <lease_id> <待つ秒>
+#   記録の横のロックを fd 7 で取り、持っている印（_OE_RENAME_JLOCK_HELD）を立てる。ロックのファイルが無ければ作る。
+#   もう同じ lease の印を持っていれば、その fd で取り直す（同じ「開いたファイル」なので、持っていれば成功する）。
+oe_rename_jlock_hold() {
+  local ws="${1:-}" lid="${2:-}" t="${3:-0}" lf rc=0
+  case "$t" in ''|*[!0-9]*) return 2 ;; esac
+  lf="$(oe_supervisor_rename_journal lockfile "$ws" "$lid")" || return 2
+  _oe_sd_lockf_ready || return 2
+  if [ -n "$_OE_RENAME_JLOCK_HELD" ]; then
+    if [ "${_OE_RENAME_JLOCK_HELD%% *}" = "$lid" ]; then
+      "$OE_SUPERVISOR_LOCKF" -s -t 0 "${_OE_RENAME_JLOCK_HELD#* }" 2>/dev/null || { echo "持っているはずの記録の横のロックを取り直せない（${lf}）" >&2; return 2; }
+      return 0
+    fi
+    echo "記録の横のロックを、もう別の lease（${_OE_RENAME_JLOCK_HELD%% *}）で持っている" >&2; return 2
+  fi
+  [ -d "${ws%/}/.oe" ] || { echo "作業層（${ws%/}/.oe）が無い" >&2; return 2; }
+  if [ -L "$lf" ] || { [ -e "$lf" ] && [ ! -f "$lf" ]; }; then
+    echo "記録の横のロックのファイルの場所（${lf}）に通常のファイルでないものがある" >&2; return 2
+  fi
+  { exec 7>>"$lf"; } 2>/dev/null || { echo "記録の横のロックのファイル（${lf}）を開けない" >&2; return 2; }
+  "$OE_SUPERVISOR_LOCKF" -s -t "$t" 7 2>/dev/null || rc=$?
+  case "$rc" in
+    0)  _OE_RENAME_JLOCK_HELD="$lid 7"; return 0 ;;
+    75) exec 7>&-; return 75 ;;
+    *)  exec 7>&-; echo "記録の横のロック（${lf}）を取れない（lockf の終了コード ${rc}。flock を使えないファイルシステムかもしれない）" >&2; return 2 ;;
+  esac
+}
+
+# oe_rename_jlock_release — 記録の横のロックを外し、印を下ろす（持っていなければ何もしない）
+oe_rename_jlock_release() {
+  [ -n "$_OE_RENAME_JLOCK_HELD" ] || return 0
+  exec 7>&-
+  _OE_RENAME_JLOCK_HELD=""
+}
+
+# oe_rename_jlock_free <ws> <lease_id>
+#   その lease の付け替えが走っていないかを、記録の横のロックを待たずに試して確かめる（fd 6 で開いてすぐ外す）。持っている印が
+#   その lease なら、印の fd で試し直す（自分で持っているので走っていないと読む）。ロックのファイルが無ければ走っていない。
+#   rc: 0 走っていない / 75 走っている（ほかが持っている）/ 2 確かめられない
+oe_rename_jlock_free() {
+  local ws="${1:-}" lid="${2:-}" lf rc=0
+  lf="$(oe_supervisor_rename_journal lockfile "$ws" "$lid")" || return 2
+  if [ -n "$_OE_RENAME_JLOCK_HELD" ] && [ "${_OE_RENAME_JLOCK_HELD%% *}" = "$lid" ]; then
+    _oe_sd_lockf_ready || return 2
+    "$OE_SUPERVISOR_LOCKF" -s -t 0 "${_OE_RENAME_JLOCK_HELD#* }" 2>/dev/null || return 2
+    return 0
+  fi
+  if [ ! -e "$lf" ] && [ ! -L "$lf" ]; then return 0; fi
+  [ -f "$lf" ] && [ ! -L "$lf" ] || { echo "記録の横のロックのファイルの場所（${lf}）に通常のファイルでないものがある" >&2; return 2; }
+  _oe_sd_lockf_ready || return 2
+  { exec 6>>"$lf"; } 2>/dev/null || { echo "記録の横のロックのファイル（${lf}）を開けない" >&2; return 2; }
+  "$OE_SUPERVISOR_LOCKF" -s -t 0 6 2>/dev/null || rc=$?
+  exec 6>&-
+  case "$rc" in
+    0)  return 0 ;;
+    75) return 75 ;;
+    *)  echo "記録の横のロック（${lf}）を確かめられない（lockf の終了コード ${rc}）" >&2; return 2 ;;
+  esac
+}
+
+# oe_board_lock_hold <ws> <待つ秒>
+#   判断ボードの書き込みのロックを取る（<ws>/.oe のフォルダを fd 8 で開いて flock(2)。merge.py と ledger.py は同じフォルダに
+#   fcntl.flock で取るので排他になる）。開く前と取ったあとで .oe の inode が同じことを確かめる（.oe を作り直したり symlink を
+#   切り替えたりしない前提が崩れていれば止まる）。
+oe_board_lock_hold() {
+  local ws="${1:-}" t="${2:-0}" oe i0 i1 rc=0
+  case "$t" in ''|*[!0-9]*) return 2 ;; esac
+  oe="${ws%/}/.oe"
+  [ -d "$oe" ] || { echo "作業層（${oe}）が無い" >&2; return 2; }
+  _oe_sd_lockf_ready || return 2
+  i0="$(stat -f '%d:%i' "$oe" 2>/dev/null)" || { echo "作業層（${oe}）の inode を読めない" >&2; return 2; }
+  { exec 8<"$oe"; } 2>/dev/null || { echo "作業層（${oe}）を開けない" >&2; return 2; }
+  "$OE_SUPERVISOR_LOCKF" -s -t "$t" 8 2>/dev/null || rc=$?
+  case "$rc" in
+    0)  ;;
+    75) exec 8<&-; return 75 ;;
+    *)  exec 8<&-; echo "判断ボードの書き込みのロック（${oe}）を取れない（lockf の終了コード ${rc}）" >&2; return 2 ;;
+  esac
+  i1="$(stat -f '%d:%i' "$oe" 2>/dev/null)" || i1=""
+  if [ "$i0" != "$i1" ]; then
+    exec 8<&-; echo "作業層（${oe}）がロックを取るあいだに入れ替わった。もう一度打つ" >&2; return 2
+  fi
+  return 0
+}
+
+# oe_board_lock_release — 判断ボードの書き込みのロックを外す
+oe_board_lock_release() { exec 8<&- 2>/dev/null || true; }

@@ -79,6 +79,34 @@ oe_reg_record() {
   oe_reg_gc 2>/dev/null || true
 }
 
+# oe_reg_set_label <pane> <label> <workspace>（#727・DJ-8）
+#   登記の label だけを書き換える（統括の名前の付け替えが使う。oe-register root は中から呼ばない）。ペインの行があれば label
+#   だけを変え、ほかの項目は変えない（一時ファイルから置き換える）。行が無ければ、oe-register root と同じ書き方で root の行を
+#   作る（親なし・workspace は渡されたもの）。行が読めない（JSON のオブジェクトでない）ときは書かない。
+#   rc: 0 書いた / 1 書けない / 2 呼び方の誤り・前提の不足 / 3 行が読めない
+oe_reg_set_label() {
+  local pane="${1:-}" label="${2:-}" ws="${3:-}" key file tmp cur
+  [[ "$pane" =~ ^%[0-9]+$ ]] && [[ -n "$label" ]] || { echo "oe_reg_set_label: pane と label が要ります" >&2; return 2; }
+  command -v jq >/dev/null 2>&1 || { echo "oe_reg_set_label: jq is required" >&2; return 2; }
+  [[ -n "$OE_DELEGATE_STATE_DIR" ]] || { echo "oe_reg_set_label: 登記の置き場が決まりません（HOME 未設定・OE_DELEGATE_STATE_DIR も未指定）" >&2; return 2; }
+  key="$(_oe_reg_key "$pane")"
+  file="${OE_DELEGATE_STATE_DIR}/${key}.json"
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    [[ -n "$ws" ]] || { echo "oe_reg_set_label: 行が無いので作るには workspace が要ります" >&2; return 2; }
+    oe_reg_record "$pane" "$label" "$ws" "" || return 1
+    return 0
+  fi
+  [[ -f "$file" && ! -L "$file" ]] || { echo "oe_reg_set_label: 登記の行（${file}）が通常のファイルでない" >&2; return 3; }
+  cur="$(jq -ce 'if type == "object" then . else error("not object") end' "$file" 2>/dev/null)" || { echo "oe_reg_set_label: 登記の行（${file}）が読めない" >&2; return 3; }
+  tmp="${file}.tmp.$$"
+  if printf '%s' "$cur" | jq -c --arg l "$label" '.label = $l' > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
+  else
+    rm -f "$tmp" 2>/dev/null; return 1
+  fi
+  return 0
+}
+
 # oe_reg_resolve <target> — 宛先を pane_id に解決して stdout に出力
 #   %N は registry を介さず素通し（escape hatch）。
 #   ラベル（#N / 名前）は生存ペイン起点で union 解決。pane-issue 優先。

@@ -1,0 +1,248 @@
+"""判断ボードの書き込みのロックと、置き場の判定と、統括の名前の付け替えの記録・閉じた印を読む部品（#727）。
+
+merge.py と ledger.py が読み込む。前提は Python 3.9 以上で、標準ライブラリだけを使う。設計の正本は engine の
+projects/orchestration-engine/docs/plans/2026-12-10-plan-727-supervisor-rename.md（DJ-3 の「ロックの決まり」と DJ-9）で、
+置き場の決め方は engine の lib/supervisor-dir.sh の oe_supervisor_place_of と同じ決まりにする。
+
+- 判断ボードの書き込みのロックは、ワークスペースの .oe/ のフォルダそのものに fcntl.flock で取る（fcntl.lockf は別の種類の
+  ロックで、engine の lockf(1) の fd の形と排他にならないので使わない）。持っているプロセスが死ねば OS が外す。ロックの
+  ファイルを作らないので、出力先の指定でロックをすり替える形が無い。
+- 置き場は、文字列でなく在るフォルダどうしを samefile（デバイスと inode）で比べて決める。無い部分は、在るうちで一番近い
+  祖先から決め、名前は NFC と casefold でそろえて比べる（大文字と小文字を区別しない作業層で別の綴りが同じ置き場を指すため）。
+"""
+
+import fcntl
+import json
+import os
+import re
+import time
+import unicodedata
+
+SUPERVISORS_DIR = "supervisors"
+JOURNAL_PREFIX = ".supervisor-rename-"
+JOURNAL_RE = re.compile(r"^\.supervisor-rename-([0-9A-HJKMNP-TV-Z]{26})\.json$")
+CLOSED_MARK = ".renamed-to"
+LOCK_WAIT_SEC = 30
+OWNED_FIXED = ("handoff.md", "board.json", "board-ledger.jsonl", "board-merged.json", "board.closed.json")
+OWNED_RE = re.compile(r"^(question-cockpit-.*\.json|map-.*\.json|page-map-.*\.html|page-board.*\.html)$", re.S)
+
+
+class LockBusy(Exception):
+    """ほかのプロセスがロックを持っていて、待つ時間のうちに取れなかった。"""
+
+
+class LockError(Exception):
+    """ロックを確かめられない（開けない・flock を使えない・.oe が入れ替わった）。「走っている」とは読まない。"""
+
+
+def fold(s):
+    return unicodedata.normalize("NFC", s).casefold()
+
+
+def _samefile(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _abs(path):
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
+def place_of(path):
+    """パス（無くてよい）のファイルを置く場所を (ワークスペースの実のパス, 種類, 統括の名前) で返す。作業層の外なら None。
+
+    種類: root（<ws>/.oe の直下）/ sup（<ws>/.oe/supervisors/<名前>/ の直下。名前は一覧から samefile で見つけた綴り）
+    / sup-new（<ws>/.oe/supervisors/<名前>/ がまだ無い。名前は渡された綴り）/ oe-other（.oe の中のほかの場所）。
+    """
+    p = _abs(path)
+    if "\n" in p:
+        raise ValueError("パスに改行がある")
+    d = os.path.dirname(p) or "/"
+    rest = []
+    while not os.path.isdir(d):
+        rest.insert(0, os.path.basename(d))
+        nd = os.path.dirname(d) or "/"
+        if nd == d:
+            break
+        d = nd
+    a = os.path.realpath(d)
+    t = os.path.normpath(os.path.join(a, *rest)) if rest else a
+    if t.startswith("//"):
+        t = "/" + t.lstrip("/")
+    e = t
+    while not os.path.isdir(e):
+        ne = os.path.dirname(e) or "/"
+        if ne == e:
+            break
+        e = ne
+    oe = None
+    x = e
+    while True:
+        parent = os.path.dirname(x) or "/"
+        if x != "/":
+            cand = os.path.join(parent, ".oe")
+            if os.path.isdir(cand) and _samefile(x, cand):
+                oe = x
+                break
+        if x == "/" or parent == x:
+            break
+        x = parent
+    if oe is None:
+        return None
+    ws = os.path.dirname(oe) or "/"
+    rel = os.path.relpath(t, oe)
+    comps = [] if rel == "." else rel.split("/")
+    if not comps:
+        return (ws, "root", "")
+    if len(comps) == 2 and _is_supervisors(oe, comps[0]):
+        d2 = os.path.join(oe, comps[0], comps[1])
+        if os.path.isdir(d2):
+            sd = os.path.join(oe, SUPERVISORS_DIR)
+            for n in sorted(os.listdir(sd)):
+                if _samefile(os.path.join(sd, n), d2):
+                    return (ws, "sup", n)
+            return (ws, "sup", comps[1])
+        return (ws, "sup-new", comps[1])
+    return (ws, "oe-other", "")
+
+
+def _is_supervisors(oe, c1):
+    p = os.path.join(oe, c1)
+    if os.path.isdir(p):
+        return _samefile(p, os.path.join(oe, SUPERVISORS_DIR))
+    return fold(c1) == SUPERVISORS_DIR
+
+
+def same_place(a, b):
+    """place_of の2つの結果が同じ置き場か（名前は NFC と casefold でそろえる）。"""
+    if a is None or b is None:
+        return a is None and b is None
+    if not _samefile(a[0], b[0]) and a[0] != b[0]:
+        return False
+    ka = "sup" if a[1] in ("sup", "sup-new") else a[1]
+    kb = "sup" if b[1] in ("sup", "sup-new") else b[1]
+    return ka == kb and fold(a[2]) == fold(b[2])
+
+
+def owned_name(name, board_name=""):
+    """付け替えで移すファイルの集合（engine の oe_supervisor_owned_name と同じ決まり）の名前に当たるか。"""
+    if not name or name.startswith(".") or "/" in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        return False
+    if board_name and name == board_name:
+        return True
+    return name in OWNED_FIXED or bool(OWNED_RE.match(name))
+
+
+def lock_oe(ws, wait=LOCK_WAIT_SEC):
+    """<ws>/.oe のフォルダに fcntl.flock で排他のロックを取り、fd を返す。取れなければ LockBusy、確かめられなければ LockError。
+
+    開く前と取ったあとで .oe の inode が同じことを確かめる（.oe を作り直したり symlink を切り替えたりしない前提）。
+    """
+    oe = os.path.join(ws, ".oe")
+    try:
+        st0 = os.stat(oe)
+        fd = os.open(oe, os.O_RDONLY)
+    except OSError as e:
+        raise LockError("作業層（%s）を開けない (%s)" % (oe, e))
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise LockBusy("判断ボードの書き込みのロック（%s）を %d 秒のうちに取れない。ほかの合わせ直し・台帳への書き込み・"
+                               "統括の名前の付け替えが走っている。もう一度打つ" % (oe, wait))
+            time.sleep(0.1)
+        except OSError as e:
+            os.close(fd)
+            raise LockError("判断ボードの書き込みのロック（%s）を取れない (%s)" % (oe, e))
+    try:
+        st1 = os.fstat(fd)
+        st2 = os.stat(oe)
+    except OSError as e:
+        os.close(fd)
+        raise LockError("作業層（%s）を読めない (%s)" % (oe, e))
+    if (st0.st_dev, st0.st_ino) != (st1.st_dev, st1.st_ino) or (st1.st_dev, st1.st_ino) != (st2.st_dev, st2.st_ino):
+        os.close(fd)
+        raise LockError("作業層（%s）がロックを取るあいだに入れ替わった。もう一度打つ" % oe)
+    return fd
+
+
+def unlock(fd):
+    if fd is None:
+        return
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def journals(ws):
+    """<ws>/.oe の付け替えの記録を [(lease_id, パス, 中身か None)] で返す（読めない記録は中身を None にする）。"""
+    out = []
+    oe = os.path.join(ws, ".oe")
+    try:
+        names = sorted(os.listdir(oe))
+    except OSError:
+        return out
+    for n in names:
+        m = JOURNAL_RE.match(n)
+        if not m:
+            continue
+        p = os.path.join(oe, n)
+        data = None
+        try:
+            if os.path.isfile(p) and not os.path.islink(p):
+                with open(p, encoding="utf-8") as f:
+                    v = json.load(f)
+                if isinstance(v, dict):
+                    data = v
+        except (OSError, ValueError):
+            data = None
+        out.append((m.group(1), p, data))
+    return out
+
+
+def in_progress(j):
+    """記録の段が copying か committed（読めない記録も途中と読む）なら True。"""
+    return j is None or j.get("phase") in ("copying", "committed")
+
+
+def journal_places(ws, j):
+    """記録の元の置き場と新しい置き場を place_of と同じ形で返す。"""
+    old = j.get("old_name") or ""
+    new = j.get("new_name") or ""
+    o = (ws, "root", "") if not old else (ws, "sup", old)
+    n = (ws, "sup", new)
+    return o, n
+
+
+def closed_info(dirpath):
+    """置き場に閉じた印があれば、その中身（読めなければ空の dict）を返す。無ければ None。"""
+    m = os.path.join(dirpath, CLOSED_MARK)
+    if not os.path.lexists(m):
+        return None
+    try:
+        with open(m, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def closed_name(dirpath, name):
+    """置き場に閉じた印があり、名前が閉じた名前（印の一覧の名前か、移すファイルの集合の名前）に当たれば印の中身を返す。"""
+    info = closed_info(dirpath)
+    if info is None:
+        return None
+    fn = fold(name)
+    if owned_name(fn):
+        return info
+    for c in info.get("closed") or []:
+        if isinstance(c, str) and fold(c) == fn:
+            return info
+    return None
