@@ -19,9 +19,15 @@
   latest-url   全員の台帳の published のうち、時刻が最も新しいものの URL と版を出す（読むだけ）。統括が1人なら、
                その台帳の最後の published と同じ結果になる。
 
+3つのサブコマンドは、ワークスペースの判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock。同じフォルダの
+boardlock.py）を、データを読む前に取り、書き終えるまで（latest-url は読み終えるまで）持つ（#727）。merge は、ロックの
+中で、統括の名前の付け替えが途中で止まっていないこと、付け替えで閉じた置き場にデータか台帳が無いこと、--header の統括の
+データがあること、出力のパスが閉じた置き場・別のワークスペースの作業層・まだ無い統括のフォルダに無いことを確かめる。
+
 終了コード:
   0  成功
-  1  中身の誤り（データが無い・種別が違う・合わせたページの検査が通らない・published が無い・決まらない）
+  1  中身の誤り（データが無い・種別が違う・合わせたページの検査が通らない・published が無い・決まらない・
+     統括の名前の付け替えの途中か、付け替えで閉じた置き場）
   2  中身より前の失敗（ファイルが読めない・JSON として読めない・使い方の誤り・ロックが取れない）
 """
 
@@ -34,6 +40,11 @@ import subprocess
 import sys
 import tempfile
 import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import boardlock  # noqa: E402
 
 SUPERVISORS_DIR = "supervisors"
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
@@ -195,6 +206,10 @@ def merge(ws, header_name=None):
     sups = supervisors(ws)
     if not sups:
         raise Bad("判断ボードのデータが1つも無い（%s/board.json・%s/%s/<名前>/board.json）" % (oe_dir(ws), oe_dir(ws), SUPERVISORS_DIR))
+    # --header の統括のデータを、データが1人分のときに早く返る道より前に照らす（#727・DJ-9）。照らさずに返ると、
+    # そのあと出力のフォルダを作り、データの無い統括の名前を予約してしまう。
+    if header_name is not None and header_name not in [n for n, _, _ in sups]:
+        raise Bad("ヘッダーを取る統括「%s」のデータが無い" % (header_name or "名前なし"))
     if len(sups) == 1:
         with open(sups[0][1], encoding="utf-8") as f:
             return f.read(), [sups[0][0]]
@@ -248,6 +263,75 @@ def merge(ws, header_name=None):
     return json.dumps(out, ensure_ascii=False, indent=2) + "\n", names
 
 
+def stop_if_renaming(ws):
+    """統括の名前の付け替えが途中で止まっていれば止まる（#727・DJ-9）。ロックの中で呼ぶ。"""
+    for lid, path, j in boardlock.journals(ws):
+        if boardlock.in_progress(j):
+            raise Bad("%s。合わせ直していない（前の board-merged.json で公開を続けない）" % boardlock.journal_text(lid, path, j))
+
+
+def stop_if_closed_data(ws):
+    """付け替えで閉じた置き場に、閉じた名前の board.json か board-ledger.jsonl があれば止まる（#727・DJ-9）。ロックの中で呼ぶ。
+
+    名前を付ける前の置き場に、統括がデータを書いた形である。古い key のカードが新しいデータに入ると、保存先の古い答えが付きうる。
+    """
+    dirs = [oe_dir(ws)]
+    sdir = os.path.join(oe_dir(ws), SUPERVISORS_DIR)
+    if os.path.isdir(sdir):
+        dirs += [os.path.join(sdir, n) for n in sorted(os.listdir(sdir))]
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for fn in ("board.json", "board-ledger.jsonl"):
+            if not os.path.isfile(os.path.join(d, fn)):
+                continue
+            info = boardlock.closed_name(d, fn)
+            if info is not None:
+                raise Bad("置き場（%s）は統括の名前の付け替えで閉じているのに、%s がある（付け替えたあとに、古い置き場へ書いた形）。"
+                          "合わせ直していない。書いた統括が中身を新しい置き場へ移してから、閉じた置き場の %s を消す。%s" %
+                          (d, fn, fn, boardlock.moved_hint(ws, info, fn)))
+
+
+def check_out_path(ws, out, early=False):
+    """合わせたデータの置き場を確かめ、書き込む実体のパスを返す（#727・DJ-9）。ロックの前（early）と、書く直前のロックの中で呼ぶ。
+
+    名前が . で始まる（渡された名前と実体の名前の両方）・別のワークスペースの作業層の中・まだ無い統括のフォルダを作る・
+    付け替えで閉じた置き場の閉じた名前なら止まる。作業層の外（一時ディレクトリなど）はいまのまま通す。ロックの前は、
+    使い方の誤り（. で始まる名前と別のワークスペース）だけを見る（--header の統括のデータが無い形は、ロックの中の
+    データの照合で止める）。
+    """
+    real = os.path.realpath(out)
+    for n in (os.path.basename(out), os.path.basename(real)):
+        if n.startswith("."):
+            raise Fail("合わせたデータの置き場の名前（%s）が . で始まる。作業層の中では . で始まる名前を付け替えの記録と印に使うので、"
+                       "この名前には書かない" % n)
+    try:
+        pl = boardlock.place_of(real)
+    except ValueError:
+        raise Fail("合わせたデータの置き場のパスに改行がある: %r" % out)
+    if pl is None:
+        return real
+    if not os.path.samefile(pl[0], ws):
+        raise Fail("合わせたデータの置き場（%s）が、別のワークスペースの作業層の中にある。そのワークスペースのロックを持たないので書かない" % out)
+    if early:
+        return real
+    if pl[1] == "sup-new":
+        raise Bad("合わせたデータの置き場（%s）に書くと、統括のフォルダ（%s）を新しく作ることになる。名前を予約してしまうので書かない" %
+                  (out, pl[2]))
+    info = boardlock.closed_name(os.path.dirname(real), os.path.basename(real))
+    if info is not None:
+        raise Bad("合わせたデータの置き場（%s）は、統括の名前の付け替えで閉じている。閉じた置き場には書かない。%s" %
+                  (out, boardlock.moved_hint(pl[0], info, os.path.basename(real))))
+    return real
+
+
+def lock_ws(ws):
+    try:
+        return boardlock.lock_oe(ws, boardlock.LOCK_WAIT_SEC)
+    except (boardlock.LockBusy, boardlock.LockError) as e:
+        raise Fail(str(e))
+
+
 def find_build_py():
     here = os.path.dirname(os.path.abspath(__file__))
     p = os.path.join(os.path.dirname(here), "html-one-pager", "build.py")
@@ -266,8 +350,18 @@ def cmd_merge(args):
         out = os.path.join(oe_dir(ws), SUPERVISORS_DIR, args.header, "board-merged.json")
     else:
         out = os.path.join(oe_dir(ws), "board-merged.json")
-    text, names = merge(ws, args.header)
-    write_atomic(out, text)
+    check_out_path(ws, out, early=True)
+    # 判断ボードの書き込みのロックを、データを読む前に取り、書き終えるまで持つ（#727・DJ-9）。build.py check は、
+    # 書いた内容の写しに対して、ロックを外してから行う（ロックを持ったまま検査を待たず、次の merge が置いた版を検査しない）。
+    fd = lock_ws(ws)
+    try:
+        stop_if_renaming(ws)
+        stop_if_closed_data(ws)
+        text, names = merge(ws, args.header)
+        real = check_out_path(ws, out)
+        write_atomic(real, text)
+    finally:
+        boardlock.unlock(fd)
     print("合わせた: %s（統括 %d 人: %s）" % (out, len(names), "・".join(n or "名前なし" for n in names)), file=sys.stderr)
     if args.no_check:
         return 0
@@ -275,7 +369,16 @@ def cmd_merge(args):
     if not build:
         print("merge.py: html-one-pager の build.py が見つからないので、合わせたデータを検査していない（--build で渡す）", file=sys.stderr)
         return 1
-    r = subprocess.run([sys.executable, build, "check", out])
+    tfd, tmp = tempfile.mkstemp(prefix="board-merged-check.", suffix=".json")
+    try:
+        with os.fdopen(tfd, "w", encoding="utf-8") as f:
+            f.write(text)
+        r = subprocess.run([sys.executable, build, "check", tmp])
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
     return 0 if r.returncode == 0 else 1
 
 
@@ -434,7 +537,13 @@ def cmd_next_number(args):
         raise Fail("--count は1以上")
     counter = os.path.join(oe_dir(ws), "board-numbers.json")
     lk = os.path.join(oe_dir(ws), "board-numbers.lock")
-    lock(lk)
+    # 判断ボードの書き込みのロックのあとに、番号のロックを取る（#727・ロックの取る順）。付け替えの記録では止めない。
+    fd = lock_ws(ws)
+    try:
+        lock(lk)
+    except BaseException:
+        boardlock.unlock(fd)
+        raise
     try:
         cur = {"q": 0, "row": 0}
         if os.path.exists(counter):
@@ -458,6 +567,7 @@ def cmd_next_number(args):
         write_atomic(counter, json.dumps(cur, ensure_ascii=False) + "\n")
     finally:
         unlock(lk)
+        boardlock.unlock(fd)
     prefix = "Q" if args.kind == "q" else "候補"
     for n in got:
         print("%s%d" % (prefix, n))
@@ -468,24 +578,34 @@ def cmd_next_number(args):
 
 def cmd_latest_url(args):
     ws = os.path.abspath(args.workspace)
+    if not os.path.isdir(oe_dir(ws)):
+        raise Fail("作業層が無い: %s" % oe_dir(ws))
     # 台帳ごとに最後の published（行の順）を取り、台帳どうしを時刻で比べる。1つの台帳の中は行の順が正本である
-    # （時刻は秒までなので、同じ秒に2回出すと時刻では決まらない・実装SO の指摘）。
+    # （時刻は秒までなので、同じ秒に2回出すと時刻では決まらない・実装SO の指摘）。読み終えるまで判断ボードの書き込みの
+    # ロックを持つ（#727・付け替えの記録では止めない）。
     best = []
-    for p in all_ledgers(ws):
-        last = None
-        for ev in read_events(p):
-            if ev.get("type") == "published" and isinstance(ev.get("url"), str) and isinstance(ev.get("at"), str):
-                last = (ev["at"], ev["url"], ev.get("version", ""), p)
-        if last:
-            best.append(last)
+    fd = lock_ws(ws)
+    try:
+        for p in all_ledgers(ws):
+            last = None
+            for ev in read_events(p):
+                if ev.get("type") == "published" and isinstance(ev.get("url"), str) and isinstance(ev.get("at"), str):
+                    last = (ev["at"], ev["url"], ev.get("version", ""), p)
+            if last:
+                best.append(last)
+    finally:
+        boardlock.unlock(fd)
     if not best:
         print("merge.py: どの台帳にも published が無い", file=sys.stderr)
         return 1
     best.sort(key=lambda t: t[0])
     top = best[-1]
-    ties = {b[1] for b in best if b[0] == top[0]}
+    # 同じ時刻の候補の中で、URL か版のどちらかが食い違えば決まらない（#727・DJ-9）。版を台帳のパスの順で選ぶと、
+    # 付け替えでパスの順が変わったときに返る版が変わるため。同じ URL と版は1件と数える（付け替えが途中で止まり、
+    # 両方の置き場に同じ台帳があるとき）。
+    ties = {(b[1], b[2]) for b in best if b[0] == top[0]}
     if len(ties) > 1:
-        print("merge.py: 同じ時刻（%s）に別の URL の published が %d 件ある。最新の URL が決まらない" % (top[0], len(ties)), file=sys.stderr)
+        print("merge.py: 同じ時刻（%s）に URL か版の違う published が %d 件ある。最新の URL が決まらない" % (top[0], len(ties)), file=sys.stderr)
         return 1
     print("%s\t%s\t%s\t%s" % (top[1], top[2], top[0], top[3]))
     return 0

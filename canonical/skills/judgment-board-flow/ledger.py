@@ -10,10 +10,16 @@
   check    台帳のすべての行を検証する
   trace    1つのカードの key に触れた出来事を、台帳の順に並べて出す（読むだけ）
 
+台帳に書く add と collect は、台帳が作業層（<ws>/.oe/ の直下か <ws>/.oe/supervisors/<名前>/ の直下）にあれば、そのワークスペースの
+判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock。同じフォルダの boardlock.py）を、台帳のパスを確かめる前に取り、
+台帳を読んで書き足し終えるまで持つ（#727）。ロックの中で、その台帳の置き場を元か新しい置き場に持つ統括の名前の付け替えが途中で
+止まっていれば、また台帳の置き場が付け替えで閉じていれば、台帳を作らず書かずに止まる。作業層の外の台帳はいまと同じに書く。
+
 終了コード:
   0  成功
   1  出来事か台帳に誤りがある（誤りを1件1行で標準エラーに出し、台帳には何も書かない）
-  2  中身より前の失敗（ファイルが読めない・JSON として読めない・使い方の誤り）
+  2  中身より前の失敗（ファイルが読めない・JSON として読めない・使い方の誤り・ロックが取れない・
+     統括の名前の付け替えの途中か、付け替えで閉じた置き場）
 
 誤りではないが知らせること（警告）は、W- で始まる1行で標準エラーに出す。警告だけなら終了コードは 0 のままで、
 add は出来事を書き足す。add は書き足す出来事の警告だけを、check は台帳のすべての行の警告を出す。
@@ -27,6 +33,11 @@ import re
 import sys
 import time
 from datetime import datetime, timezone
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import boardlock  # noqa: E402
 
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 ID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
@@ -550,6 +561,48 @@ def load_json_file(path, what):
         raise Fail("%sが JSON として読めない: %s (%s)" % (what, path, e))
 
 
+def guard(path):
+    """台帳に書く前に呼ぶ（#727・DJ-9）。ロックの fd（作業層の外の台帳なら None）を返す。止まるときは Fail を投げる。
+
+    台帳のパスを実体のパスに直し、置き場を在るフォルダどうしの samefile で決める（symlink の別名や、大文字と小文字の
+    違う綴りでロックを迂回させない）。<ws>/.oe/ の直下か <ws>/.oe/supervisors/<名前>/ の直下（まだ無い統括のフォルダも）
+    なら、そのワークスペースのロックを取り、ロックの中で置き場をもう一度同じ決まりで照らしてから、付け替えの記録と閉じた印を
+    確かめる。ほかの統括の付け替えの記録では止まらない（付け替えが動かすのは、その統括の2つの置き場だけである）。
+    """
+    try:
+        pl = boardlock.place_of(os.path.realpath(path))
+    except ValueError:
+        raise Fail("台帳のパスに改行がある: %r" % path)
+    if pl is None or pl[1] not in ("root", "sup", "sup-new"):
+        return None
+    try:
+        fd = boardlock.lock_oe(pl[0], boardlock.LOCK_WAIT_SEC)
+    except (boardlock.LockBusy, boardlock.LockError) as e:
+        raise Fail(str(e))
+    try:
+        pl2 = boardlock.place_of(os.path.realpath(path))
+        if not boardlock.same_place(pl, pl2):
+            raise Fail("台帳（%s）の置き場が、ロックを取るあいだに変わった。台帳に書いていない。もう一度打つ" % path)
+        for lid, jp, j in boardlock.journals(pl2[0]):
+            if not boardlock.in_progress(j):
+                continue
+            if j is not None:
+                o, n = boardlock.journal_places(pl2[0], j)
+                if not (boardlock.same_place(pl2, o) or boardlock.same_place(pl2, n)):
+                    continue
+            raise Fail("%s。台帳（%s）に書いていない" % (boardlock.journal_text(lid, jp, j), path))
+        if pl2[1] in ("root", "sup"):
+            d = os.path.dirname(os.path.realpath(path))
+            info = boardlock.closed_info(d)
+            if info is not None:
+                raise Fail("台帳の置き場（%s）は、統括の名前の付け替えで閉じている。閉じた置き場の台帳には書かない（台帳を作らない）。%s" %
+                           (d, boardlock.moved_hint(pl2[0], info, os.path.basename(path))))
+    except BaseException:
+        boardlock.unlock(fd)
+        raise
+    return fd
+
+
 def report(errors):
     for e in errors:
         print(e, file=sys.stderr)
@@ -577,9 +630,13 @@ def cmd_add(args):
     if clash:
         report(["E-A1 --data: %s は台帳の道具が書く項目なので渡さない" % "・".join(clash)])
         return 1
-    entries = read_ledger(args.ledger)
-    warnings = []
-    ev, errors = write_event(args.ledger, {"type": args.type, **data}, entries, warnings)
+    fd = guard(args.ledger)
+    try:
+        entries = read_ledger(args.ledger)
+        warnings = []
+        ev, errors = write_event(args.ledger, {"type": args.type, **data}, entries, warnings)
+    finally:
+        boardlock.unlock(fd)
     if errors:
         report(errors + warnings)
         return 1
@@ -590,12 +647,14 @@ def cmd_add(args):
 
 def cmd_collect(args):
     page = load_json_file(args.board, "判断ボードのデータ")
-    entries = read_ledger(args.ledger)
-    ev, errors = build_collected(page, args, entries)
-    if errors:
-        report(errors)
-        return 1
-    ev, errors = write_event(args.ledger, ev, entries)
+    fd = guard(args.ledger)
+    try:
+        entries = read_ledger(args.ledger)
+        ev, errors = build_collected(page, args, entries)
+        if not errors:
+            ev, errors = write_event(args.ledger, ev, entries)
+    finally:
+        boardlock.unlock(fd)
     if errors:
         report(errors)
         return 1

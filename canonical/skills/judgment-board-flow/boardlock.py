@@ -221,6 +221,27 @@ def journal_places(ws, j):
     return o, n
 
 
+def journal_text(lid, path, j):
+    """途中の付け替えの記録から、止まるときの文を作る（付け替えの途中であることと、誰が何を打てば解けるか）。"""
+    if j is None:
+        return ("統括の名前の付け替えの記録（%s）が読めないので、付け替えが途中かを確かめられない。記録の中身は jq . %s で"
+                "確かめられる" % (path, path))
+    old = j.get("old_name") or "名前なし"
+    new = j.get("new_name") or "<新しい名前>"
+    board = j.get("board") or "<席の宣言>"
+    return ("統括の名前の付け替え（%s から %s へ・lease %s・段 %s）が途中で止まっている。付け替えている統括が "
+            "oe register rename --name %s --board %s を打つと、もとの名前に戻すか、付け替えを終える。自分のカードの key や"
+            "番号を直す必要は無い" % (old, new, lid, j.get("phase"), new, board))
+
+
+def moved_hint(ws, info, name):
+    """閉じた印から、付け替えたあとの新しいパスを示す文を作る。"""
+    new = (info or {}).get("new_name") or ""
+    if not new:
+        return "新しい置き場は、閉じた印から読めない"
+    return "新しいパスは %s" % os.path.join(ws, ".oe", SUPERVISORS_DIR, new, name)
+
+
 def closed_info(dirpath):
     """置き場に閉じた印があれば、その中身（読めなければ空の dict）を返す。無ければ None。"""
     m = os.path.join(dirpath, CLOSED_MARK)
