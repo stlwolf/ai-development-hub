@@ -16,6 +16,12 @@
 # 応答しない前任からの復帰は本 verb の担当ではない（#355 の別 verb）。分かれ目は前任が
 # 自分の状態を申告できるかどうかの1点である。
 #
+# 統括の名前の付け替え（#727）: どの工程も、lease を決めた直後で最初の書き込みより前に、その lease の付け替えの記録を
+# 見る。付け替えが走っているか途中で止まっていれば何も書かずに止まり、誰が何を打てば解けるかを出す。段が closed なら
+# 診断を出して続ける（retire は「後継が引き受けるもの」の節に出す）。prepare と start は、引き継ぎ文書の名前が . で
+# 始まるときと、付け替えで閉じた置き場の閉じた名前のときに止まり、新しいパスを出す。take は、名前のある統括の後継の
+# セッション名の要求の ID を <lease_id>:<generation>:<名前> にする。
+#
 # usage:
 #   oe-handoff prepare [-w <workspace>] [--out <path>] [--predecessor <%pane>]
 #   oe-handoff start   [-w <workspace>] [--handoff <path>] [--dry-run]

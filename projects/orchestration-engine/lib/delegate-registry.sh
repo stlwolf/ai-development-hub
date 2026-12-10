@@ -10,6 +10,8 @@
 # 解決は「生存ペイン起点の順引き」: tmux list-panes の生存ペインから同一キー生成で
 # state を引く。逆算しないので孤児/別サーバの stale を踏まない。
 # Bash 3.2 互換: 連想配列（declare -A）は使わない。
+# 統括の名前の付け替え（#727）は、統括の root の行の label だけを oe_reg_set_label で書き換える（ペイン・親・workspace は
+# 変えない）。
 
 # HOME を暗黙の既定パスに使ってよいかを決める（#322・全箇所で byte 一致させる）。
 # 非空だけでは足りない: HOME=/ は //.claude/... ＝ root 直下を掴み、相対 HOME は cwd 配下へ

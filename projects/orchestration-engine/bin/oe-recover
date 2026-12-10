@@ -4,6 +4,11 @@
 # 設計の正本は projects/orchestration-engine/docs/plans/2026-11-08-plan-355-supervisor-recovery.md（DJ-1〜DJ-11・H1）。
 # 前任が応答できる計画的な交代は oe-handoff の担当で、この verb は前任が応答しない場合だけを扱う。
 #
+# 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え
+# （同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。--board の席の宣言の置き場が付け替えで
+# 閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す。名前が要るワークスペースの名前の無い統括には、名前を
+# 付ける案内を診断として出す（済んでいない工程には入れず、終了コードは変えない）。
+#
 # usage:
 #   oe-recover [-w <workspace>] [--board <path>] [--lease <lease_id> [--owner-confirmed]]
 #   oe-recover hint [-w <workspace>] [--all]
