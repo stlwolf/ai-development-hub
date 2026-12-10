@@ -608,6 +608,13 @@ again
 ck  "新しい置き場だけが変わった: 元を閉じる（exit 0）" "0" "$RC"
 ck  "新しい置き場だけが変わった: 新しい置き場の中身を残す" "$H" "$(sha "$NEWP/board-ledger.jsonl")"
 ck  "新しい置き場だけが変わった: 閉じた名前は元の中身" "$HO" "$(sha "$OLDP/board-ledger.jsonl.renamed-to-e2")"
+crash6 e2c; F1="$(jq -r '.files[0]' "$DJ")"; HO="$(sha "$OLDP/$F1")"; printf 'new\n' >> "$NEWP/$F1"; H="$(sha "$NEWP/$F1")"
+OE_SUPERVISOR_RENAME_CRASH_AT=8l again
+ck  "新しい置き場だけが変わり、元を閉じる途中（link と unlink のあいだ）で落ちた: 元と閉じた名前が同じファイル" "137:yes" "$RC:$(if [ "$OLDP/$F1" -ef "$OLDP/$F1.renamed-to-e2c" ]; then echo yes; else echo no; fi)"
+again
+ck  "打ち直すと、元が記録のハッシュのままなので閉じて終える（exit 0・記録は無い・Copilot の指摘）" "0:no:no" "$RC:$(yn "$DJ"):$(yn "$OLDP/$F1")"
+ck  "新しい置き場の中身を残す" "$H" "$(sha "$NEWP/$F1")"
+ck  "閉じた名前は元の中身" "$HO" "$(sha "$OLDP/$F1.renamed-to-e2c")"
 crash6 e3; printf 'o\n' >> "$OLDP/board-ledger.jsonl"; printf 'n\n' >> "$NEWP/board-ledger.jsonl"
 again
 ck  "両方が変わった: 止まる（exit 1・段 committed）" "1:committed" "$RC:$(jq -r '.phase' "$DJ")"

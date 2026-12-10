@@ -651,6 +651,12 @@ class GuardTest(unittest.TestCase):
         code, _, err = self.add_to(self.beta_ledger)
         self.assertEqual(code, 2, err)
         self.assertIn("jq . %s" % os.path.realpath(p), err)
+        # 段が無い記録と、知らない段の記録も、読めない記録と同じく止まる（Copilot の指摘）
+        for raw in (json.dumps({"lease_id": L1, "new_name": "engine"}), json.dumps({"lease_id": L1, "phase": "bogus"})):
+            p = self.journal("", raw=raw)
+            code, _, err = self.add_to(self.beta_ledger)
+            self.assertEqual(code, 2, err)
+            self.assertIn("jq . %s" % os.path.realpath(p), err)
 
     def test_closed_journal_does_not_stop(self):
         self.journal("closed")

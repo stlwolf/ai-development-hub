@@ -234,8 +234,15 @@ def unlock(fd):
         pass
 
 
+JOURNAL_PHASES = ("copying", "committed", "closed")
+
+
 def journals(ws):
-    """<ws>/.oe の付け替えの記録を [(lease_id, パス, 中身か None)] で返す（読めない記録は中身を None にする）。"""
+    """<ws>/.oe の付け替えの記録を [(lease_id, パス, 中身か None)] で返す（読めない記録は中身を None にする）。
+
+    段（phase）が copying・committed・closed のどれでもない記録（段が無いものを含む）も、読めない記録と同じく None にする
+    （engine の oe_rename_state はこの形を unknown として止まる。Copilot の指摘）。
+    """
     out = []
     oe = os.path.join(ws, ".oe")
     try:
@@ -252,7 +259,7 @@ def journals(ws):
             if os.path.isfile(p) and not os.path.islink(p):
                 with open(p, encoding="utf-8") as f:
                     v = json.load(f)
-                if isinstance(v, dict):
+                if isinstance(v, dict) and v.get("phase") in JOURNAL_PHASES:
                     data = v
         except (OSError, ValueError):
             data = None

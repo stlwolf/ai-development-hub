@@ -229,7 +229,10 @@ def cmd_close(old_dir, new_dir, new_name, lid, journal, names):
         o_ex, c_ex, n_ex = os.path.lexists(orig), os.path.lexists(closed), os.path.lexists(newp)
         if o_ex and c_ex:
             if os.path.samefile(orig, closed):
-                if n_ex and regular(newp) and regular(orig) and sha256(newp) == sha256(orig):
+                # 閉じる途中（link と unlink のあいだ）で落ちた形。新しい置き場が元と同じか、元が記録のハッシュのまま
+                # （新しい置き場だけが変わった形で閉じていた）なら、下の通常の分岐と同じく閉じる（Copilot の指摘）。
+                if n_ex and regular(newp) and regular(orig) and (
+                        sha256(newp) == sha256(orig) or (in_j and sha256(orig) == hashes.get(n))):
                     os.unlink(orig)
                     res["closed"].append(n)
                     continue

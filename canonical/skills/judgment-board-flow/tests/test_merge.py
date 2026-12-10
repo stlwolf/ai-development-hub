@@ -532,6 +532,13 @@ class TestRenameGuard(unittest.TestCase):
         rc, _, err = run("merge", self.w.ws, "--header", "beta", "--no-check")
         self.assertEqual(rc, 1, err)
         self.assertIn("jq . %s" % p, err)
+        # 段が無い記録と、知らない段の記録も、読めない記録と同じく止まる（engine は unknown として止まる・Copilot の指摘）
+        for raw in (json.dumps({"lease_id": L1, "new_name": "engine"}), json.dumps({"lease_id": L1, "phase": "bogus"})):
+            p = self.journal("", raw=raw)
+            rc, _, err = run("merge", self.w.ws, "--header", "beta", "--no-check")
+            self.assertEqual(rc, 1, err)
+            self.assertIn("jq . %s" % p, err)
+            self.assertFalse(os.path.exists(self.beta_merged()))
 
     def test_closed_journal_does_not_stop_merge(self):
         self.two()
