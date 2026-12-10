@@ -35,7 +35,14 @@ fi
 _sr_err()  { printf 'oe-register rename: %s\n' "$*" >&2; }
 _sr_say()  { printf '%s\n' "$*"; }
 _sr_q()    { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
-_sr_bytes() { printf '%s' "${1:-}" | LC_ALL=C wc -c | tr -d ' '; }   # 文字列のバイト数（ファイル名の長さの上限と比べる）
+# 文字列のバイト数を _SR_NB に入れる（ファイル名の長さの上限と比べる）。判断ボードのロックの中でファイルごとに呼ぶので、
+# プロセスを起こさずに測る（関数の中だけ LC_ALL=C にすると ${#…} がバイト数になる・実装SO の2回目の指摘）。
+_sr_bytes() { local LC_ALL=C; _SR_NB=${#1}; }
+_sr_listed() { # <フォルダ> <名前> — フォルダの一覧に、その綴りの名前がそのままあれば 0
+  local e
+  for e in "$1"/* "$1"/.*; do [ "${e##*/}" = "$2" ] && return 0; done
+  return 1
+}
 _sr_same_dir() { [ -d "${1:-}" ] && [ -d "${2:-}" ] && [ "$1" -ef "$2" ]; }
 
 _sr_usage() {
@@ -197,8 +204,9 @@ _sr_checks() {
   bdir="$(cd -P "$(dirname "$SR_BOARD")" 2>/dev/null && pwd -P)" || bdir=""
   SR_BOARD_BASE="$(basename "$SR_BOARD")"
   # 大文字と小文字を区別しない作業層で、別の綴りの席の宣言を渡されたときは、フォルダの中の実際の綴りにそろえる（移す一覧は
-  # 綴りで選ぶので、渡された綴りのままだと席の宣言が一覧から外れる）。
-  if [ -n "$bdir" ]; then
+  # 綴りで選ぶので、渡された綴りのままだと席の宣言が一覧から外れる）。渡された綴りがフォルダの一覧にそのままあれば、それを
+  # 使う（同じ inode のハードリンクの別の名前を選ばない・実装SO の2回目の指摘）。
+  if [ -n "$bdir" ] && ! _sr_listed "$bdir" "$SR_BOARD_BASE"; then
     for e in "$bdir"/* "$bdir"/.*; do
       case "${e##*/}" in .|..) continue ;; esac
       if [ -f "$e" ] && [ ! -L "$e" ] && [ "$e" -ef "$SR_BOARD" ]; then SR_BOARD_BASE="${e##*/}"; break; fi
@@ -255,7 +263,7 @@ EOF
 
 # 移すファイルの一覧を作り、ファイルごとの断る条件（退避先がすでにある・新しい置き場がすでにある）を当てる
 _sr_file_checks() {
-  local f nmax
+  local f nmax n1
   SR_FILES="$(oe_supervisor_owned_files "$SR_OLD_DIR" "$SR_BOARD_ABS")" || { _sr_err "いまの名前の置き場（${SR_OLD_DIR}）がありません。何も書いていません"; return 1; }
   SR_SKIPPED="$(oe_supervisor_owned_skipped "$SR_OLD_DIR" "$SR_BOARD_ABS")" || SR_SKIPPED=""
   # 手順8 は、元のファイルを <名前>.renamed-to-<新しい名前> に変え、記録に無いファイルを一時の名前（.supervisor-rename-tmp-<nonce>-<名前>）で
@@ -268,7 +276,9 @@ _sr_file_checks() {
       _sr_err "元のファイルの名前を変えた先（${SR_OLD_DIR}/${f}.renamed-to-${SR_NAME}）がもうあります。何も書いていません"
       return 1
     fi
-    if [ "$(_sr_bytes "${f}.renamed-to-${SR_NAME}")" -gt "$nmax" ] || [ "$(_sr_bytes ".supervisor-rename-tmp-0123456789abcdef-${f}")" -gt "$nmax" ]; then
+    _sr_bytes "${f}.renamed-to-${SR_NAME}"; n1="$_SR_NB"
+    _sr_bytes ".supervisor-rename-tmp-0123456789abcdef-${f}"
+    if [ "$n1" -gt "$nmax" ] || [ "$_SR_NB" -gt "$nmax" ]; then
       _sr_err "移すファイルの名前（${f}）が長く、閉じた名前か一時の名前がファイル名の長さの上限（${nmax} バイト）を超えます。短い名前にしてから打ちます。何も書いていません"
       return 1
     fi
@@ -519,7 +529,8 @@ _sr_finish_from() { # <手順>
   _sr_crash_at 10
   if [ "$disp" -eq 0 ]; then
     rc=0; oe_supervisor_rename_journal remove "$SR_WSR" "$SR_LID" "$nonce" closed || rc=$?
-    if [ "$rc" -ne 0 ]; then
+    # rc 1 は記録がもう無いことなので、消せたのと同じに扱う（_sr_rollback と同じ・実装SO の2回目の指摘）
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
       _sr_err "付け替えの記録（${SR_JF}）を消せませんでした（rc=${rc}）。oe register rename を打ち直すと消します"; jrm=1
     fi
     rm -f "${SR_JF}".tmp.* 2>/dev/null || true
@@ -600,7 +611,7 @@ _sr_children() {
     [ -f "$f" ] || continue
     row="$(jq -r --arg p "$SR_LID" 'select(.state=="open" and (.parent_lease_id // "")==$p) | .current_generation as $g
       | ([.generations[] | select(.generation==$g)] | first) as $c
-      | [.lease_id, (.label // ""), (($c.binding.pid // "") | tostring), ($c.binding.started // "")] | join("\u001f")' "$f" 2>/dev/null)" || continue
+      | [.lease_id, ((.label // "") | gsub("[\n\r\u001f]"; " ")), (($c.binding.pid // "") | tostring), ($c.binding.started // "")] | join("\u001f")' "$f" 2>/dev/null)" || continue
     [ -n "$row" ] || continue
     IFS=$'\037' read -r cid clabel bpid bst <<< "$row"
     [ -n "$bpid" ] && [ "$(oe_tpi_proc_state "$bpid" "$bst")" = alive ] || continue
@@ -661,7 +672,7 @@ _sr_report() { # <表示の反映が済まなかったら 1>
 
 # --- 落ちたあとの打ち直し（DJ-3 の「落ちたあと」）---
 _sr_resume() {
-  local rc j ph old new nonce lname st cur2 jgen
+  local rc j ph old new nonce lname st cur2 jgen bpid2 bst2
   if [ "$SR_DRY" -eq 1 ]; then
     st="$(oe_rename_state "$SR_WSR" "$SR_LID")"
     _sr_say "この lease の付け替えの記録があります。何も書いていません。"
@@ -696,6 +707,15 @@ _sr_resume() {
   if [ "$(printf '%s' "$cur2" | jq -r '.current_generation | tostring')" != "$SR_GEN" ]; then
     oe_rename_jlock_release
     _sr_err "ロックを待つあいだに、lease（${SR_LID}）の generation が変わりました。何も書いていません"
+    return 1
+  fi
+  # 同じ generation のまま binding を張り替えられていれば（別のペインの oe recover など）、ロックの前に確かめた本人ではないので
+  # 止まる（実装SO の2回目の指摘）。
+  bpid2="$(printf '%s' "$cur2" | jq -r --argjson g "$SR_GEN" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
+  bst2="$(printf '%s' "$cur2" | jq -r --argjson g "$SR_GEN" '.generations[] | select(.generation==$g) | (.binding.started // "")')"
+  if [ "$bpid2" != "$SR_PID" ] || [ "$(_oe_tpi_norm "$bst2")" != "$(_oe_tpi_norm "$SR_ST")" ]; then
+    oe_rename_jlock_release
+    _sr_err "ロックを待つあいだに、lease（${SR_LID}）の binding（pid ${bpid2:-無し}）が自分のプロセス（pid ${SR_PID}）でなくなりました。oe lease show ${SR_LID} で確かめます。何も書いていません"
     return 1
   fi
   SR_CUR="$cur2"; SR_EPOCH="$(printf '%s' "$cur2" | jq -r '.epoch')"

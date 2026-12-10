@@ -111,9 +111,10 @@ def cmd_copy(work, nonce, old_dir, names):
             return 1
         hashes[n] = b
     # 作業用のフォルダは写すあいだ 0700 で作る。写し終えたら、新しい置き場になるフォルダの許可を元の置き場にそろえる
-    # （実装SO の1回目の指摘）。
+    # （実装SO の1回目の指摘）。持ち主（付け替えを打つ人）の読み書きと実行は残す。このあとも、境の前に戻すときと手順8で
+    # このフォルダに書くので、元の置き場の持ち主の許可が欠けていても書けるようにする（実装SO の2回目の指摘）。
     try:
-        os.chmod(work, os.stat(old_dir).st_mode & 0o7777)
+        os.chmod(work, (os.stat(old_dir).st_mode & 0o7777) | 0o700)
     except OSError as e:
         err("作業用のフォルダ（%s）の許可を元の置き場にそろえられない: %s" % (work, e))
         return 1

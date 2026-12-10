@@ -422,7 +422,7 @@ ck  "(14) root: 登記を書き換えない" "$R0" "$(sha "$REG60")"
 rm -f "$RJ"; hold14
 rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
 ck  "(14) root: 記録がまだ無くても、ロックをほかが持っていれば exit 1" "1" "$rc"
-ckc "(14) root: 走っていると出す" "$o" "統括の名前の付け替えが走っています（lease ${LR}"
+ckc "(14) root: 記録がまだ無いので、ロックをほかの処理が持っていると出す" "$o" "lease ${LR} の付け替えの記録の横のロックを、ほかの処理が持っています"
 unhold14
 rj closed
 rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
@@ -489,7 +489,7 @@ ckc "(14) take: owner に確かめて lease を自分に結ぶ道を出す" "$o"
 rm -f "$RJ"; hold14
 rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?
 ck  "(14) take: ロックをほかが持っていれば exit 1 で lease を進めない" "1:$G0" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"
-ckc "(14) take: 走っていると出す" "$o" "統括の名前の付け替えが走っています（lease ${LR}"
+ckc "(14) take: 記録がまだ無いので、ロックをほかの処理が持っていると出す" "$o" "lease ${LR} の付け替えの記録の横のロックを、ほかの処理が持っています"
 unhold14
 rj closed
 rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?

@@ -199,12 +199,13 @@ _rename_gate_stop() {
   exit 1
 }
 
-# _handoff_gate_stop <引き継ぎ文書の正規化した絶対パス> <verb> — prepare と start が、引き継ぎ文書の置き場を確かめる（#727・DJ-10）。
-# 付け替えで閉じた置き場の閉じた名前か、作業層の中で . で始まる名前なら、何も書かずに理由（と新しいパス）を出して exit 1。
+# _handoff_gate_stop <引き継ぎ文書の正規化した絶対パス> <verb> [<渡されたパス>] — prepare と start が、引き継ぎ文書の置き場を
+# 確かめる（#727・DJ-10）。付け替えで閉じた置き場の閉じた名前か、作業層の中で . で始まる名前なら、何も書かずに理由（と新しい
+# パス）を出して exit 1。渡されたパスは、作業層の .oe 自体が symlink の形で置き場を見つける手掛かりに使う（実装SO の2回目の指摘）。
 _handoff_gate_stop() {
   declare -F oe_supervisor_handoff_gate >/dev/null 2>&1 || return 0
   local out l
-  out="$(oe_supervisor_handoff_gate "${1:-}")" && return 0
+  out="$(oe_supervisor_handoff_gate "${1:-}" "${3:-}")" && return 0
   while IFS= read -r l; do [ -n "$l" ] && err "$l"; done <<< "$out"
   err "${2:-この verb} は何も書いていません"
   exit 1
@@ -425,7 +426,7 @@ cmd_prepare() {
     err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れないか、ファイルのパスではありません）。何も書いていません"
     exit 2; }
   # 付け替えで閉じた置き場の文書と、作業層の中の . で始まる名前の文書には書かない（#727・DJ-10）。
-  _handoff_gate_stop "$HANDOFF_ABS" "prepare"
+  _handoff_gate_stop "$HANDOFF_ABS" "prepare" "$OUT"
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
     err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。何も書いていません"
@@ -681,7 +682,7 @@ cmd_prepare() {
     err "別の置き場を --out で渡して prepare を打ち直してください"
     exit 1
   fi
-  drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" || drc=$?
+  drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" "$OUT" || drc=$?
   if [ "$drc" -ne 0 ]; then
     err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
     err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
@@ -748,7 +749,7 @@ cmd_start() {
   # 付け替えで閉じた置き場の文書と、作業層の中の . で始まる名前の文書は送らない。古いパスが無いときも、作り直されたときも同じに
   # 止まる（#727・DJ-10）。自分の lease の統括の名前の付け替えが走っているか途中で止まっていても止まる（DJ-3）。
   local start_abs start_me start_lid
-  if start_abs="$(oe_handoff_path_abs "$handoff")"; then _handoff_gate_stop "$start_abs" "start"; fi
+  if start_abs="$(oe_handoff_path_abs "$handoff")"; then _handoff_gate_stop "$start_abs" "start" "$handoff"; fi
   if start_me="$(oe_lease_whoami 2>/dev/null)"; then
     start_lid="$(printf '%s' "$start_me" | jq -r '.lease_id // ""' 2>/dev/null)" || start_lid=""
     [ -z "$start_lid" ] || _rename_gate_stop "$start_lid" "start"
@@ -910,15 +911,17 @@ cmd_take() {
   }
 
   # 自分の統括の lease の ID を出す（決まらなければ何も出さない）。lease を進める前の「席は既に自分」の分岐で使う。
+  # binding で1件に決まらなければ、binding の候補と whoami の lease をすべて出す（呼ぶ側はすべてを確かめる。whoami だけを見ると、
+  # 環境変数や会話の ID が別の lease を指したとき、自分の lease の付け替えを見落とす・実装SO の2回目の指摘）。
   take_self_lease() {
-    local sp ss sl
+    local sp ss sl="" w
     sp="${CLAUDE_PID:-}"
-    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)" && sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" \
-       && [ "$(printf '%s\n' "$sl" | grep -c .)" -eq 1 ]; then
-      printf '%s\n' "$sl"; return 0
+    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)"; then
+      sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" || sl=""
+      if [ "$(printf '%s\n' "$sl" | grep -c .)" -eq 1 ]; then printf '%s\n' "$sl"; return 0; fi
     fi
-    sl="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || sl=""
-    [ -z "$sl" ] || printf '%s\n' "$sl"
+    w="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || w=""
+    printf '%s\n%s\n' "$sl" "$w" | awk 'NF && !seen[$0]++'
   }
 
   printf '=== oe-handoff take ===\n'
@@ -953,7 +956,7 @@ cmd_take() {
     report_and_exit 2
   fi
 
-  local declared tsl
+  local declared tsl tsx
   declared="$(oe_seat_resolve "$board")"
   if [ -n "$PREDECESSOR" ]; then
     # **渡された前任が board の宣言と食い違っていたら進まない。**
@@ -982,8 +985,13 @@ cmd_take() {
     # （自分の session_id を前任として確かめ、self → self の偽の交代イベントを書く）。
     # ただし自分の統括の名前の付け替えが走っているか途中で止まっていれば、成功で終えずに止まる（#727・実装SO の1回目の指摘）。
     # 成功で終える経路は見張りの job を登録し直すので、付け替えのあいだに書く verb を止める決まりから漏らさない。
+    # 候補が複数なら1つずつ確かめる（記録の横のロックは1つしか持てないので、次を確かめる前に外す。持ち続けるのは最後の候補）。
     tsl="$(take_self_lease)" || tsl=""
-    [ -z "$tsl" ] || take_rename_gate "$tsl"
+    while IFS= read -r tsx; do
+      [ -n "$tsx" ] || continue
+      oe_rename_jlock_release 2>/dev/null || true
+      take_rename_gate "$tsx"
+    done <<< "$tsl"
     printf '席は既に自分（%s）を指しています。何もしていません。\n' "$self"
     note_done "board の宣言は既に自分を指している（書き換えていない）"
     # **server_pid を渡す。** 渡さないと、別 server の時代に同じ番号だった pane 宛ての

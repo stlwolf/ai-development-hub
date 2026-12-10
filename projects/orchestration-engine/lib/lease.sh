@@ -517,7 +517,7 @@ _oe_lease_decl_owner_rc() {
     end' 2>/dev/null || printf '2'
 }
 
-# _oe_lease_handoff_place_check <読んだ記録> <引き継ぎ文書の正規化した絶対パス>（#727・DJ-10）
+# _oe_lease_handoff_place_check <読んだ記録> <引き継ぎ文書の正規化した絶対パス> [<渡されたパス>]（#727・DJ-10）
 #   退任の申告に書く引き継ぎ文書の置き場を確かめる。作業層の外の文書は、いまと同じく置き場を問わない。
 #   - 統括ごとのフォルダの中なら、そのフォルダの名前が lease のいまの名前と同じであること（take が確かめるのと同じ規則）。
 #   - 文書のフォルダに閉じた印があれば、文書の名前が閉じた名前でないこと。
@@ -526,8 +526,8 @@ _oe_lease_decl_owner_rc() {
 #     samefile の決まりで決めた作業層で探す（文書はほかのワークスペースの .oe/ の中にもありうる）。読めない記録は当たると読む。
 #   rc: 0 使える / 14 使えない（理由を stderr に1行）
 _oe_lease_handoff_place_check() {
-  local cur="$1" h="$2" pl pws pkind pname lname base hdir lid jf j ph jold jnew jb fb fp match x
-  pl="$(oe_supervisor_place_of "$h" 2>/dev/null)" || return 0
+  local cur="$1" h="$2" g="${3:-}" pl pws pkind pname lname base hdir lid jf j ph jold jnew jb fb fp match x
+  pl="$(oe_supervisor_place_of "$h" "$g" 2>/dev/null)" || return 0
   IFS="$_OE_TPI_TAB" read -r pws pkind pname <<< "$pl"
   lname="$(printf '%s' "$cur" | jq -r '.supervisor_name // ""' 2>/dev/null)" || lname=""
   base="${h##*/}"; hdir="${h%/*}"
@@ -581,15 +581,16 @@ EOF
   return 0
 }
 
-# oe_lease_declare_retire <lease_id> <pid> <started> <handoff>
+# oe_lease_declare_retire <lease_id> <pid> <started> <handoff> [<渡されたパス>]
 #   いまの generation に退任の申告を書く。<pid> と <started> がいまの binding と同じとき（本人）だけ書く。<handoff> は
 #   引き継ぎ文書を置いた場所を正規化した絶対パス。同じ generation にもう申告があれば上書きする。epoch は増やさない。
-#   ロックの中で、引き継ぎ文書の置き場も確かめる（#727・DJ-10・_oe_lease_handoff_place_check）。
+#   ロックの中で、引き継ぎ文書の置き場も確かめる（#727・DJ-10・_oe_lease_handoff_place_check）。<渡されたパス> は、正規化する
+#   前のパスで、置き場を決めるときだけ使う（作業層の .oe 自体が symlink の形・申告に書くのは <handoff>）。
 #   rc: 0 書いた / 1 lease が無い / 2 呼び方の誤り・統括の lease でない・期限の設定が正の整数でない / 4 ロック
 #       / 5 本人でない / 7 lease が閉じている・いまの generation が active でない / 13 付け替えが走っている
 #       / 14 引き継ぎ文書の置き場が使えない（理由を stderr に1行）
 oe_lease_declare_retire() {
-  local id="${1:-}" pid="${2:-}" started="${3:-}" handoff="${4:-}" ttl file lock rc=0 cur now
+  local id="${1:-}" pid="${2:-}" started="${3:-}" handoff="${4:-}" given="${5:-}" ttl file lock rc=0 cur now
   _oe_lease_valid_id "$id" || return 2
   case "$pid" in ''|*[!0-9]*) return 2 ;; esac
   [ -n "$started" ] || return 2
@@ -604,7 +605,7 @@ oe_lease_declare_retire() {
   cur="$(cat "$file")" || rc=2
   [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
   [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
-  [ "$rc" -ne 0 ] || _oe_lease_handoff_place_check "$cur" "$handoff" || rc=$?
+  [ "$rc" -ne 0 ] || _oe_lease_handoff_place_check "$cur" "$handoff" "$given" || rc=$?
   if [ "$rc" -eq 0 ]; then
     _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --argjson now "$now" --argjson ttl "$ttl" --arg h "$handoff" '
       .current_generation as $g

@@ -227,12 +227,21 @@ case "$cmd" in
   close)
     id="${1:-}"; [ -n "$id" ] || { err "close requires a lease_id"; exit 2; }
     # 統括の lease の付け替えの記録があれば（#727・DJ-3）、lease のロックより先に記録の横のロックを待たずに試し、閉じて記録を
-    # 消し終えるまで持つ。lease のロックの中でも記録を確かめる（oe_lease_close の stopped-rename）。記録が無いときは試さない。
+    # 消し終えるまで持つ。lease のロックの中でも記録を確かめる（oe_lease_close の stopped-rename）。
     # 記録を置く前の付け替えとは、付け替えが記録を lease のロックの中で置くことで前後に分かれる（実装SO の1回目の指摘）。
+    # 記録がまだ無くても、記録の横のロックのファイルがあって誰かが持っていれば、2秒まで待つ（ファイルは作らない）。付け替えの
+    # bash が記録を置く ln を起こした直後に落ちると、lease のロックは引き取られるが、ロックを受け継いだ ln が閉じたあとの lease に
+    # 記録を置きうる。待てば ln が終わってから記録を見るので、閉じずに止まる（実装SO の2回目の指摘）。待っても取れなければ、
+    # 記録が無い限りいままでどおり閉じる（生きている付け替えとは、上の lease のロックで前後に分かれる）。
     cws=""; cst=""; cnonce=""
     if ccur="$(oe_lease_get "$id" 2>/dev/null)" && [ "$(printf '%s' "$ccur" | jq -r '.kind // ""')" = "supervisor" ]; then
       cws="$(printf '%s' "$ccur" | jq -r '.workspace // ""')"
       cjf="$(oe_supervisor_rename_journal path "$cws" "$id" 2>/dev/null)" || cjf=""
+      clf="$(oe_supervisor_rename_journal lockfile "$cws" "$id" 2>/dev/null)" || clf=""
+      if [ -n "$cjf" ] && [ ! -e "$cjf" ] && [ ! -L "$cjf" ] && [ -n "$clf" ] && [ -f "$clf" ] && [ ! -L "$clf" ]; then
+        rc=0; oe_rename_jlock_hold "$cws" "$id" 2 2>/dev/null || rc=$?
+        [ "$rc" -eq 0 ] || oe_rename_jlock_release
+      fi
       if [ -n "$cjf" ] && { [ -e "$cjf" ] || [ -L "$cjf" ]; }; then
         rc=0; oe_rename_jlock_hold "$cws" "$id" 0 || rc=$?
         case "$rc" in

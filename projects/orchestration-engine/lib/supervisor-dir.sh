@@ -29,15 +29,15 @@
 #   oe_supervisor_owned_name <名前> [<席の宣言の名前>] — 付け替えで移すファイルの集合の名前に当たれば 0（DJ-6）
 #   oe_supervisor_owned_files <置き場> [<席の宣言>]   — 置き場の直下の、集合に当たる通常のファイルの名前を出す
 #   oe_supervisor_owned_skipped <置き場> [<席の宣言>] — 集合の名前に当たるが通常のファイルでないもの（移さない）を出す
-#   oe_supervisor_place_of <パス>                    — パスが、どの作業層のどの置き場にあるかを -ef で決める（DJ-9）
+#   oe_supervisor_place_of <パス> [<渡されたパス>]   — パスが、どの作業層のどの置き場にあるかを -ef で決める（DJ-9）
 #   oe_supervisor_rename_journal <操作> ...           — 付け替えの記録を読み書きする（DJ-3）
 #   oe_supervisor_closed_read / _write / _name        — 閉じた印（.renamed-to）を読み書きし、閉じた名前かを見る（DJ-5・DJ-10）
 #   oe_rename_jlock_hold / _release / _free           — 記録の横のロック（flock(2)・fd 7。DJ-3 の「ロックの決まり」）
 #   oe_rename_verb_hold <ws> <lease_id>               — 名前を読んで登記かセッション名を書く verb が、記録の横のロックを持つ
 #   oe_rename_state <ws> <lease_id>                   — verb が lease を決めた直後に、その lease の付け替えの状態を見る（DJ-3）
 #   oe_rename_state_text <状態の行> [take]            — 付け替えの状態から、止まるときの文か診断の文を出す
-#   oe_supervisor_moved_path <パス>                   — 付け替えで閉じた置き場の閉じた名前なら、新しいパスを出す（DJ-10）
-#   oe_supervisor_handoff_gate <引き継ぎ文書>         — prepare と start が書く前に、文書の置き場を確かめる（DJ-10）
+#   oe_supervisor_moved_path <パス> [<渡されたパス>]  — 付け替えで閉じた置き場の閉じた名前なら、新しいパスを出す（DJ-10）
+#   oe_supervisor_handoff_gate <引き継ぎ文書> [<渡されたパス>] — prepare と start が書く前に、文書の置き場を確かめる（DJ-10）
 #   oe_board_lock_hold / _release                     — 判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock(2)・fd 8）
 #
 # シェルオプションに正しさを依存させない（bash 3.2 でも同じに動く書き方にする）。
@@ -244,8 +244,10 @@ oe_supervisor_owned_files()   { _oe_sd_owned "${1:-}" "${2-}" files; }
 # oe_supervisor_owned_skipped <置き場> [<席の宣言>] — 集合の名前に当たるが通常のファイルでないものを "<名前>\t<symlink|dir|other>" で出す
 oe_supervisor_owned_skipped() { _oe_sd_owned "${1:-}" "${2-}" skipped; }
 
-# oe_supervisor_place_of <パス>
+# oe_supervisor_place_of <パス> [<渡されたパス>]
 #   パス（無くてよい）のファイルを置く場所が、どの作業層のどの置き場かを決める（DJ-9 の samefile の決まり）。
+#   <渡されたパス> は、呼ぶ側が正規化する前の、人や verb から受け取ったままのパスである（省くと <パス>）。作業層の .oe 自体が
+#   symlink の形は、正規化したパスからは見えないので、これを文字の上でたどって探す（下の「作業層の .oe 自体が symlink」）。
 #   出力: "<ワークスペースの実のパス>\t<種類>\t<統括の名前>"。種類は
 #     root（<ws>/.oe の直下）/ sup（<ws>/.oe/supervisors/<名前>/ の直下。名前は一覧から -ef で見つけた綴り）
 #     / sup-new（<ws>/.oe/supervisors/<名前>/ がまだ無い。名前は渡された綴り）/ oe-other（.oe の中のほかの場所）
@@ -254,7 +256,7 @@ oe_supervisor_owned_skipped() { _oe_sd_owned "${1:-}" "${2-}" skipped; }
 #   `.` と `..` を文字の上で畳み、名前は NFC と casefold でそろえて比べる（大文字と小文字を区別しない作業層で、別の綴りが
 #   同じ置き場を指すため）。
 oe_supervisor_place_of() {
-  local p="${1:-}" d rest="" a t e r="" x oe="" ws comps c1 c2 c3 name="" kind r2
+  local p="${1:-}" g="${2:-${1:-}}" d rest="" a t e r="" x oe="" ws comps c1 c2 c3 name="" kind r2
   [ -n "$p" ] || return 2
   case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
   case "$p" in *$'\n'*) return 2 ;; esac
@@ -276,10 +278,14 @@ oe_supervisor_place_of() {
   if [ -z "$oe" ]; then
     # 作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形（実装SO の1回目の指摘）。実体のパスからたどると見えない
     # ので、渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、書き込む先の実体がその候補の実体の中にあるときだけ、
-    # その作業層とする。
-    x="$(_oe_supervisor_lexnorm "$p")"; x="${x%/*}"; [ -n "$x" ] || x=/
-    while [ "$x" != / ]; do
+    # その作業層とする。`.` と `..` は畳まずにたどる（畳むと、symlink の先で `..` が指す場所と文字の上の場所が食い違い、
+    # 通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。
+    case "$g" in /*) x="$g" ;; *) x="$PWD/$g" ;; esac
+    case "$x" in *$'\n'*) return 2 ;; esac
+    x="${x%/*}"; [ -n "$x" ] || x=/
+    while [ "$x" != / ] && [ -n "$x" ]; do
       d="${x%/*}"; [ -n "$d" ] || d=/
+      case "${x##*/}" in ''|.|..) x="$d"; continue ;; esac
       if [ -d "${d%/}/.oe" ] && [ -d "$x" ] && [ "$x" -ef "${d%/}/.oe" ]; then
         r2="$(cd -P "${d%/}/.oe" 2>/dev/null && pwd -P)" || r2=""
         if [ -n "$r2" ]; then
@@ -616,21 +622,21 @@ EOF
   return 0
 }
 
-# oe_supervisor_moved_path <パス>
+# oe_supervisor_moved_path <パス> [<渡されたパス>]（渡されたパスは oe_supervisor_place_of と同じ使い方）
 #   パス（無くてよい）のフォルダに閉じた印があり、名前が閉じた名前に当たれば 0 で、付け替えたあとの新しいパスを出す
 #   （<ws>/.oe/supervisors/<新しい名前>/<同じ名前>）。新しい名前かワークスペースが読めなければ、0 で何も出さない。
 #   閉じた名前でなければ 1。ファイルが在っても無くても同じに見る（古いパスに作り直されたファイルも、閉じた名前に当たる）。
 #   名前を続けて付け替えていれば（名前なし → a → b）、新しい置き場もまた閉じているので、閉じていない置き場まで印をたどる。
 #   古い名前のフォルダは名前の予約として残り、同じ名前に戻れないので印は輪にならないが、たどる回数に上限を置く。
 oe_supervisor_moved_path() {
-  local p="${1:-}" d b newn pl pws np hops=0
+  local p="${1:-}" g="${2:-}" d b newn pl pws np hops=0
   [ -n "$p" ] || return 1
   case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
   d="${p%/*}"; b="${p##*/}"; [ -n "$d" ] || d=/
   [ -d "$d" ] || return 1
   newn="$(oe_supervisor_closed_name "$d" "$b" 2>/dev/null)" || return 1
   [ -n "$newn" ] || return 0
-  pl="$(oe_supervisor_place_of "$p" 2>/dev/null)" || return 0
+  pl="$(oe_supervisor_place_of "$p" "$g" 2>/dev/null)" || return 0
   pws="${pl%%$'\t'*}"
   [ -n "$pws" ] || return 0
   np="${pws%/}/.oe/${OE_SUPERVISOR_DIRNAME}/${newn}/${b}"
@@ -643,17 +649,17 @@ oe_supervisor_moved_path() {
   printf '%s\n' "$np"
 }
 
-# oe_supervisor_handoff_gate <引き継ぎ文書の正規化した絶対パス>
+# oe_supervisor_handoff_gate <引き継ぎ文書の正規化した絶対パス> [<渡されたパス>]
 #   oe handoff prepare と start が、引き継ぎ文書を書く・送る前に置き場を確かめる（#727・DJ-10）。何も書かない。
 #   - 文書が作業層の .oe/ の直下か統括ごとのフォルダの中にあり、名前が . で始まれば止まる（付け替えの記録・記録の横のロック・
 #     閉じた印を、引き継ぎ文書の書き込みですり替えないため）。
 #   - 文書のフォルダに閉じた印があり、名前が閉じた名前に当たれば止まり、新しいパスを出す（閉じた置き場にひな形を作り直さない）。
 #   rc: 0 使える / 1 使えない（理由を stdout に1行・閉じた名前なら2行目に新しいパス）
 oe_supervisor_handoff_gate() {
-  local h="${1:-}" pl pkind base hdir np
+  local h="${1:-}" g="${2:-}" pl pkind base hdir np
   [ -n "$h" ] || return 1
   base="${h##*/}"; hdir="${h%/*}"; [ -n "$hdir" ] || hdir=/
-  if pl="$(oe_supervisor_place_of "$h" 2>/dev/null)"; then
+  if pl="$(oe_supervisor_place_of "$h" "$g" 2>/dev/null)"; then
     pkind="${pl#*$'\t'}"; pkind="${pkind%%$'\t'*}"
     case "$pkind" in
       root|sup|sup-new)
@@ -663,7 +669,7 @@ oe_supervisor_handoff_gate() {
         esac ;;
     esac
   fi
-  if np="$(oe_supervisor_moved_path "$h")"; then
+  if np="$(oe_supervisor_moved_path "$h" "$g")"; then
     printf '%s\n' "引き継ぎ文書（${base}）の置き場（${hdir}）は、統括の名前の付け替えで閉じています。閉じた置き場には書きません。"
     if [ -n "$np" ]; then
       printf '%s\n' "新しいパスは ${np} です。"
