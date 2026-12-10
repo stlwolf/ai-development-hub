@@ -81,6 +81,35 @@ class TestPlace(Base):
         with self.assertRaises(ValueError):
             boardlock.place_of(os.path.join(oe, "a\nb"))
 
+    def test_oe_itself_is_symlink(self):
+        """作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形（#727・実装SO の1回目の指摘）。"""
+        real = os.path.join(self.td, "oe-real")
+        os.makedirs(os.path.join(real, "supervisors", "alpha"))
+        ws2 = os.path.join(self.td, "ws2")
+        os.makedirs(ws2)
+        os.symlink(real, os.path.join(ws2, ".oe"))
+        rws2 = os.path.join(self.rtd, "ws2")
+        oe2 = os.path.join(ws2, ".oe")
+        paths = {os.path.join(oe2, "board-ledger.jsonl"): (rws2, "root", ""),
+                 os.path.join(oe2, "supervisors", "alpha", "b.json"): (rws2, "sup", "alpha"),
+                 os.path.join(oe2, "supervisors", "beta", "b.json"): (rws2, "sup-new", "beta"),
+                 os.path.join(real, "board-ledger.jsonl"): None}
+        for p, want in paths.items():
+            self.assertEqual(boardlock.place_of(p), want, p)
+        sd = os.path.realpath(ENGINE_SD)
+        if os.path.isfile(sd) and shutil.which("bash"):
+            for p, want in paths.items():
+                r = subprocess.run(["bash", "-c", '. "$1"; oe_supervisor_place_of "$2"', "_", sd, p], capture_output=True, text=True)
+                got = None if r.returncode == 1 else tuple(r.stdout.rstrip("\n").split("\t"))
+                self.assertEqual(got, want, "engine: " + p)
+
+    def test_new_supervisor_dir(self):
+        oe = os.path.join(self.rws, ".oe")
+        self.assertEqual(boardlock.new_supervisor_dir(self.rws, os.path.join(oe, "supervisors", "beta", "x", "b.json")), "beta")
+        self.assertEqual(boardlock.new_supervisor_dir(self.rws, os.path.join(oe, "supervisors", "alpha", "x", "b.json")), "")
+        self.assertEqual(boardlock.new_supervisor_dir(self.rws, os.path.join(oe, "supervisors", "beta", "b.json")), "")
+        self.assertEqual(boardlock.new_supervisor_dir(self.rws, os.path.join(oe, "tmp", "x", "y")), "")
+
     def test_case_insensitive_fs(self):
         oe = os.path.join(self.ws, ".oe")
         if not os.path.isdir(os.path.join(self.ws, ".OE")):
@@ -228,6 +257,20 @@ class TestClosed(Base):
             f.write("broken")
         self.assertEqual(boardlock.closed_name(d, "board.json"), {})
         self.assertIsNone(boardlock.closed_name(d, "START-HERE-x.md"))
+
+    def test_moved_hint_follows_chain(self):
+        """名前を続けて付け替えたとき（a → b → c）、新しいパスは閉じていない置き場まで印をたどる（実装SO の1回目の指摘）。"""
+        sd = os.path.join(self.ws, ".oe", "supervisors")
+        for n in ("a", "b", "c"):
+            os.makedirs(os.path.join(sd, n), exist_ok=True)
+        for d, new in (("a", "b"), ("b", "c")):
+            with open(os.path.join(sd, d, boardlock.CLOSED_MARK), "w") as f:
+                json.dump({"new_name": new}, f)
+        want = "新しいパスは %s" % os.path.join(self.rws, ".oe", "supervisors", "c", "board.json")
+        self.assertEqual(boardlock.moved_hint(self.rws, {"new_name": "b"}, "board.json"), want)
+        with open(os.path.join(sd, "c", boardlock.CLOSED_MARK), "w") as f:
+            json.dump({"new_name": "a"}, f)
+        self.assertTrue(boardlock.moved_hint(self.rws, {"new_name": "b"}, "board.json").startswith("新しいパスは "), "輪でも止まる")
 
 
 if __name__ == "__main__":

@@ -628,6 +628,15 @@ class TestRenameGuard(unittest.TestCase):
         self.assertIn("統括のフォルダ（newname）を新しく作ることになる", err)
         self.assertFalse(os.path.exists(os.path.dirname(out)))
 
+    def test_out_creating_supervisor_folder_deeper_stops(self):
+        """統括のフォルダの直下でなく、その下の深いパスでも、まだ無い統括のフォルダを作るなら止まる（実装SO の1回目の指摘）。"""
+        self.w.put("", example())
+        out = os.path.join(self.oe, "supervisors", "newname", "sub", "board-merged.json")
+        rc, _, err = run("merge", self.w.ws, "--out", out, "--no-check")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("統括のフォルダ（newname）を新しく作ることになる", err)
+        self.assertFalse(os.path.exists(os.path.join(self.oe, "supervisors", "newname")))
+
     def test_out_in_closed_place_stops(self):
         self.w.put("engine", example())
         self.mark(self.oe, "engine")

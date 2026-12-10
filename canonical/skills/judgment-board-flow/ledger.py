@@ -564,13 +564,13 @@ def load_json_file(path, what):
 def guard(path):
     """台帳に書く前に呼ぶ（#727・DJ-9）。ロックの fd（作業層の外の台帳なら None）を返す。止まるときは Fail を投げる。
 
-    台帳のパスを実体のパスに直し、置き場を在るフォルダどうしの samefile で決める（symlink の別名や、大文字と小文字の
-    違う綴りでロックを迂回させない）。<ws>/.oe/ の直下か <ws>/.oe/supervisors/<名前>/ の直下（まだ無い統括のフォルダも）
+    置き場を在るフォルダどうしの samefile で決める（symlink の別名や、大文字と小文字の
+    違う綴りでロックを迂回させない）。実体のパスで作業層の外と出たときは、作業層の .oe 自体が symlink の形を、渡されたパスから探す。<ws>/.oe/ の直下か <ws>/.oe/supervisors/<名前>/ の直下（まだ無い統括のフォルダも）
     なら、そのワークスペースのロックを取り、ロックの中で置き場をもう一度同じ決まりで照らしてから、付け替えの記録と閉じた印を
     確かめる。ほかの統括の付け替えの記録では止まらない（付け替えが動かすのは、その統括の2つの置き場だけである）。
     """
     try:
-        pl = boardlock.place_of(os.path.realpath(path))
+        pl = boardlock.place_of_target(path)
     except ValueError:
         raise Fail("台帳のパスに改行がある: %r" % path)
     if pl is None or pl[1] not in ("root", "sup", "sup-new"):
@@ -580,7 +580,7 @@ def guard(path):
     except (boardlock.LockBusy, boardlock.LockError) as e:
         raise Fail(str(e))
     try:
-        pl2 = boardlock.place_of(os.path.realpath(path))
+        pl2 = boardlock.place_of_target(path)
         if not boardlock.same_place(pl, pl2):
             raise Fail("台帳（%s）の置き場が、ロックを取るあいだに変わった。台帳に書いていない。もう一度打つ" % path)
         for lid, jp, j in boardlock.journals(pl2[0]):

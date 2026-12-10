@@ -295,7 +295,8 @@ def stop_if_closed_data(ws):
 def check_out_path(ws, out, early=False):
     """合わせたデータの置き場を確かめ、書き込む実体のパスを返す（#727・DJ-9）。ロックの前（early）と、書く直前のロックの中で呼ぶ。
 
-    名前が . で始まる（渡された名前と実体の名前の両方）・別のワークスペースの作業層の中・まだ無い統括のフォルダを作る・
+    名前が . で始まる（渡された名前と実体の名前の両方）・別のワークスペースの作業層の中・まだ無い統括のフォルダを作る
+    （統括のフォルダの直下でなく、その下の深いパスでも）・
     付け替えで閉じた置き場の閉じた名前なら止まる。作業層の外（一時ディレクトリなど）はいまのまま通す。ロックの前は、
     使い方の誤り（. で始まる名前と別のワークスペース）だけを見る（--header の統括のデータが無い形は、ロックの中の
     データの照合で止める）。
@@ -306,7 +307,7 @@ def check_out_path(ws, out, early=False):
             raise Fail("合わせたデータの置き場の名前（%s）が . で始まる。作業層の中では . で始まる名前を付け替えの記録と印に使うので、"
                        "この名前には書かない" % n)
     try:
-        pl = boardlock.place_of(real)
+        pl = boardlock.place_of_target(out)
     except ValueError:
         raise Fail("合わせたデータの置き場のパスに改行がある: %r" % out)
     if pl is None:
@@ -315,9 +316,10 @@ def check_out_path(ws, out, early=False):
         raise Fail("合わせたデータの置き場（%s）が、別のワークスペースの作業層の中にある。そのワークスペースのロックを持たないので書かない" % out)
     if early:
         return real
-    if pl[1] == "sup-new":
+    newsup = pl[2] if pl[1] == "sup-new" else boardlock.new_supervisor_dir(pl[0], real)
+    if newsup:
         raise Bad("合わせたデータの置き場（%s）に書くと、統括のフォルダ（%s）を新しく作ることになる。名前を予約してしまうので書かない" %
-                  (out, pl[2]))
+                  (out, newsup))
     info = boardlock.closed_name(os.path.dirname(real), os.path.basename(real))
     if info is not None:
         raise Bad("合わせたデータの置き場（%s）は、統括の名前の付け替えで閉じている。閉じた置き場には書かない。%s" %

@@ -90,8 +90,11 @@ def place_of(path):
             break
         x = parent
     if oe is None:
-        return None
-    ws = os.path.dirname(oe) or "/"
+        oe, ws = _oe_by_link(p, t)
+        if oe is None:
+            return None
+    else:
+        ws = os.path.dirname(oe) or "/"
     rel = os.path.relpath(t, oe)
     comps = [] if rel == "." else rel.split("/")
     if not comps:
@@ -106,6 +109,49 @@ def place_of(path):
             return (ws, "sup", comps[1])
         return (ws, "sup-new", comps[1])
     return (ws, "oe-other", "")
+
+
+def place_of_target(path):
+    """書き込む先のパスの置き場（ledger.py と merge.py --out が使う）。まず実体のパスで決め（ファイルの symlink の別名も
+    たどる）、作業層の外と出たら、渡されたパスで決め直す（作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形）。"""
+    pl = place_of(os.path.realpath(path))
+    if pl is None:
+        pl = place_of(path)
+    return pl
+
+
+def _oe_by_link(p, t):
+    """作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形の作業層を探す（#727・実装SO の1回目の指摘）。
+
+    実体のパスから祖先をたどる探し方では、この形の作業層が見えない。渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、
+    書き込む先の実体（t）がその候補の実体の中にあるときだけ、その作業層とする。(.oe の実のパス, ワークスペースの実のパス) を
+    返し、見つからなければ (None, None)。
+    """
+    x = os.path.dirname(os.path.normpath(p)) or "/"
+    while x != "/":
+        parent = os.path.dirname(x) or "/"
+        cand = os.path.join(parent, ".oe")
+        if os.path.isdir(cand) and os.path.isdir(x) and _samefile(x, cand):
+            r = os.path.realpath(cand)
+            if t == r or t.startswith(r.rstrip("/") + "/"):
+                return r, os.path.realpath(parent)
+        if parent == x:
+            break
+        x = parent
+    return None, None
+
+
+def new_supervisor_dir(ws, real):
+    """<ws>/.oe/supervisors/<名前>/ の下の深いパス（real は実のパス）に書くと、まだ無い統括のフォルダを作ることになるなら、
+    その名前を返す。そうでなければ空の文字列（統括のフォルダの直下は place_of の sup-new で見る）。"""
+    oer = os.path.realpath(os.path.join(ws, ".oe"))
+    rel = os.path.relpath(real, oer)
+    if rel == "." or rel.startswith(".."):
+        return ""
+    comps = rel.split("/")
+    if len(comps) >= 4 and _is_supervisors(oer, comps[0]) and not os.path.isdir(os.path.join(oer, comps[0], comps[1])):
+        return comps[1]
+    return ""
 
 
 def _is_supervisors(oe, c1):
@@ -235,11 +281,22 @@ def journal_text(lid, path, j):
 
 
 def moved_hint(ws, info, name):
-    """閉じた印から、付け替えたあとの新しいパスを示す文を作る。"""
+    """閉じた印から、付け替えたあとの新しいパスを示す文を作る。名前を続けて付け替えていれば（a → b → c）、新しい置き場も
+    また閉じているので、engine の oe_supervisor_moved_path と同じく、閉じていない置き場まで印をたどる（64回まで）。"""
     new = (info or {}).get("new_name") or ""
     if not new:
         return "新しい置き場は、閉じた印から読めない"
-    return "新しいパスは %s" % os.path.join(ws, ".oe", SUPERVISORS_DIR, new, name)
+    np = os.path.join(ws, ".oe", SUPERVISORS_DIR, new, name)
+    for _ in range(64):
+        d = os.path.dirname(np)
+        if not os.path.isdir(d):
+            break
+        nxt = closed_name(d, name)
+        n2 = (nxt or {}).get("new_name") or ""
+        if not n2:
+            break
+        np = os.path.join(ws, ".oe", SUPERVISORS_DIR, n2, name)
+    return "新しいパスは %s" % np
 
 
 def closed_info(dirpath):

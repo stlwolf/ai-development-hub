@@ -691,6 +691,22 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(code, 2, err)
         self.assertEqual(self.nlines(self.root_ledger), 1, "symlink の別名で渡しても、実体の置き場で止まる")
 
+    def test_oe_symlink_to_outside_is_guarded(self):
+        """作業層の .oe 自体が symlink で、実体が .oe という名前の外にあっても、付け替えの途中なら止まる（実装SO の1回目の指摘）。"""
+        real = os.path.join(self.tmp.name, "oe-real")
+        os.makedirs(real)
+        ws2 = os.path.join(self.tmp.name, "ws2")
+        os.makedirs(ws2)
+        os.symlink(real, os.path.join(ws2, ".oe"))
+        with open(os.path.join(real, ".supervisor-rename-%s.json" % L1), "w", encoding="utf-8") as f:
+            json.dump({"lease_id": L1, "generation": 1, "nonce": "n", "pid": 1, "phase": "copying", "old_name": "",
+                       "new_name": "engine", "board": os.path.join(ws2, ".oe", "START-HERE.md")}, f)
+        path = os.path.join(ws2, ".oe", "board-ledger.jsonl")
+        code, _, err = self.add_to(path)
+        self.assertEqual(code, 2, err)
+        self.assertIn("名前なし から engine へ", err)
+        self.assertEqual(self.nlines(path), -1)
+
     def test_waits_for_board_lock_then_writes(self):
         p = self.hold(1.0)
         try:
