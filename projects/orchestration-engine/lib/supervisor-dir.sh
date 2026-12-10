@@ -598,8 +598,10 @@ EOF
 #   パス（無くてよい）のフォルダに閉じた印があり、名前が閉じた名前に当たれば 0 で、付け替えたあとの新しいパスを出す
 #   （<ws>/.oe/supervisors/<新しい名前>/<同じ名前>）。新しい名前かワークスペースが読めなければ、0 で何も出さない。
 #   閉じた名前でなければ 1。ファイルが在っても無くても同じに見る（古いパスに作り直されたファイルも、閉じた名前に当たる）。
+#   名前を続けて付け替えていれば（名前なし → a → b）、新しい置き場もまた閉じているので、閉じていない置き場まで印をたどる。
+#   古い名前のフォルダは名前の予約として残り、同じ名前に戻れないので印は輪にならないが、たどる回数に上限を置く。
 oe_supervisor_moved_path() {
-  local p="${1:-}" d b newn pl pws
+  local p="${1:-}" d b newn pl pws np hops=0
   [ -n "$p" ] || return 1
   case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
   d="${p%/*}"; b="${p##*/}"; [ -n "$d" ] || d=/
@@ -609,7 +611,14 @@ oe_supervisor_moved_path() {
   pl="$(oe_supervisor_place_of "$p" 2>/dev/null)" || return 0
   pws="${pl%%$'\t'*}"
   [ -n "$pws" ] || return 0
-  printf '%s\n' "${pws%/}/.oe/${OE_SUPERVISOR_DIRNAME}/${newn}/${b}"
+  np="${pws%/}/.oe/${OE_SUPERVISOR_DIRNAME}/${newn}/${b}"
+  while [ "$hops" -lt 64 ] && [ -d "${np%/*}" ]; do
+    newn="$(oe_supervisor_closed_name "${np%/*}" "$b" 2>/dev/null)" || break
+    [ -n "$newn" ] || break
+    np="${pws%/}/.oe/${OE_SUPERVISOR_DIRNAME}/${newn}/${b}"
+    hops=$((hops + 1))
+  done
+  printf '%s\n' "$np"
 }
 
 # oe_supervisor_handoff_gate <引き継ぎ文書の正規化した絶対パス>

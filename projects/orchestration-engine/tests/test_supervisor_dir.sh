@@ -327,6 +327,15 @@ ck "集合の外の名前（子への書面）は閉じた名前でない（1）
 ck "名前のある統括の閉じた置き場" "$CW/.oe/supervisors/beta/SEAT.md" "$(oe_supervisor_moved_path "$CW/.oe/supervisors/alpha/SEAT.md")"
 ck "大文字と小文字の違う綴りも閉じた名前" "$CW/.oe/supervisors/engine/Handoff.MD" "$(oe_supervisor_moved_path "$CW/.oe/Handoff.MD")"
 ck "閉じた印の無い置き場は1" "1" "$(r=0; oe_supervisor_moved_path "$CW/.oe/supervisors/engine/handoff.md" >/dev/null || r=$?; printf '%s' "$r")"
+# 名前を続けて付け替えた形（名前なし → c1 → c2）: 新しいパスは、閉じていない最後の置き場を指す
+CH="$TD/ch"; mkdir -p "$CH/.oe/supervisors/c1" "$CH/.oe/supervisors/c2"; CH="$(cd -P "$CH" && pwd -P)"
+printf '{"new_name":"c1","lease_id":"%s","closed":["START-HERE.md","handoff.md"]}\n' "$L1" > "$CH/.oe/.renamed-to"
+printf '{"new_name":"c2","lease_id":"%s","closed":["START-HERE.md","handoff.md"]}\n' "$L1" > "$CH/.oe/supervisors/c1/.renamed-to"
+ck "続けて付け替えたら、閉じていない最後の置き場のパスを出す" "$CH/.oe/supervisors/c2/START-HERE.md" "$(oe_supervisor_moved_path "$CH/.oe/START-HERE.md")"
+ck "途中の閉じた置き場のパスからも、最後の置き場のパスを出す" "$CH/.oe/supervisors/c2/handoff.md" "$(oe_supervisor_moved_path "$CH/.oe/supervisors/c1/handoff.md")"
+ckc "prepare と start が引き継ぎ文書の置き場を確かめる処理も、最後の置き場のパスを出す" "$(oe_supervisor_handoff_gate "$CH/.oe/handoff.md" || true)" "新しいパスは $CH/.oe/supervisors/c2/handoff.md です。"
+printf '{"new_name":"c1","lease_id":"%s","closed":["START-HERE.md","handoff.md"]}\n' "$L1" > "$CH/.oe/supervisors/c2/.renamed-to"
+ck "印が輪になっていても、たどる回数の上限で終える" "0" "$(r=0; oe_supervisor_moved_path "$CH/.oe/START-HERE.md" >/dev/null || r=$?; printf '%s' "$r")"
 gate() { local o r=0; o="$(oe_supervisor_handoff_gate "$1")" || r=$?; printf '%s|%s' "$r" "$o"; }
 ckc "引き継ぎ文書の閉じた古いパスは止まり、新しいパスを出す" "$(gate "$CW/.oe/handoff.md")" "新しいパスは $CW/.oe/supervisors/engine/handoff.md です。"
 ck "閉じた .oe/ でも、名前のある統括が渡すほかの名前の文書は通る" "0|" "$(gate "$CW/.oe/ws48.md")"
