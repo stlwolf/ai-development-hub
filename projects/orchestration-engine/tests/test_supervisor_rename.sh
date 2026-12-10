@@ -441,6 +441,10 @@ rn as_d "$W3" d1 "$(dboard)"
 ck  "2本目の付け替えは止まる（exit 1）" "1" "$RC"
 ckc "2本目は1本目が走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${LD}・付け替えのプロセス pid ${R}）"
 ck  "2本目は記録を書き換えない（記録の pid は1本目）" "$R" "$(jq -r '.pid' "$DJ")"
+rn as_d "$W3" d1 "$(dboard)" --dry-run
+ck  "1本目が記録の横のロックを持つあいだも、--dry-run はロックを待たずに状態を出して終える（exit 0）" "0" "$RC"
+ckc "--dry-run は走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${LD}・付け替えのプロセス pid ${R}）"
+ck  "--dry-run は記録を書き換えない（記録の pid は1本目）" "$R" "$(jq -r '.pid' "$DJ")"
 release
 wait_rc "$R"; ck  "1本目は止まった点から続けて終える" "0" "$WRC"
 DCUR=d1
@@ -774,6 +778,119 @@ echo "=== (22) 戻したあと、元の名前のまま合わせ直しが通る =
 rc=0; o="$(python3 "$MERGE_PY" merge "$W3" --header kappa 2>&1)" || rc=$?
 ck  "戻したあとの合わせ直しは通る" "0" "$rc"
 ck  "合わせたデータのタブは h2 と kappa" "sh2,skappa" "$(jq -r '[.tabs[].key] | sort | join(",")' "$KD/board-merged.json")"
+
+echo "=== (23) 統括の名前が gen2 の形: 名前の無いころの要求を、代の無い新しい名前と取り違えない（DJ-7） ==="
+# 名前の無い統括 G（2代目）の要求の名前は cockpit ws23 gen2 で、名前 gen2 の代の無い名前と全文で同じになる。
+# 付け替えの記録が残っているあいだの root は、名前を見ずに古い形の ID を書き直す。
+fake_proc_add 960 "$ST" claude ttys960 960; fake_pane_add %60 /dev/ttys960
+as_g() { CLAUDE_PID=960 CLAUDE_CODE_SESSION_ID=sid-g TMUX_PANE=%60 "$@"; }
+st_lib() { ( set +e
+  # shellcheck source=../lib/session-title.sh
+  . "$PROJECT_DIR/lib/session-title.sh"; "$@" ); }
+W23="$_TMP_DIR/ws23"; new_ws "$W23"
+rc=0; as_g bash "$BIN/oe-register" root --label cockpit -w "$W23" >/dev/null 2>&1 || rc=$?
+ck  "前置き: G（名前なし）が席を取る" "0" "$rc"
+LG="$(lease_of sid-g)"
+G_BOARD="$W23/.oe/START-HERE-cockpit-succession.md"; seat "$G_BOARD" %60 2
+st_lib oe_session_title_request sid-g "$LG:1" "cockpit ws23 gen2" >/dev/null 2>&1 || true
+ck  "前置き: 名前の無いころの要求（古い形の ID）" "$LG:1|cockpit ws23 gen2" "$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
+rc=0; st_lib oe_session_title_has_request sid-g "$LG:1:gen2" "cockpit ws23 gen2 gen2" "cockpit ws23 gen2" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 名前だけで比べると、古い要求を新しい名前の要求と取り違える（記録が無いときの判定）" "0" "$rc"
+RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=9 as_g bash "$BIN/oe-register" rename --name gen2 --board "$G_BOARD" -w "$W23" 2>&1)" || RC=$?
+GJ="$W23/.oe/.supervisor-rename-$LG.json"
+ck  "前置き: 手順9のあとで落とす（段 closed・要求はまだ古い形の ID）" "137:closed:$LG:1" "$RC:$(jq -r '.phase' "$GJ"):$(title_of sid-g | jq -r '.request_id')"
+rc=0; o="$(as_g bash "$BIN/oe-register" root -w "$W23" 2>&1)" || rc=$?
+ck  "root は診断を出して続く" "0" "$rc"
+ck  "root は古い形の ID の要求を、名前を見ずに新しい形の ID で書き直す" "$LG:1:gen2|cockpit ws23 gen2" "$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
+rn as_g "$W23" gen2 "$W23/.oe/supervisors/gen2/START-HERE-cockpit-succession.md"
+ck  "打ち直しは代つきの名前に書き直し、記録を消して終える" "0:no:$LG:1:gen2|cockpit ws23 gen2 gen2" "$RC:$(yn "$GJ"):$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
+
+echo "=== (24) 名前のある統括の古い名前と付け替えの途中の名前（DJ-5）・同じ名前への同時の付け替え・落ちた記録への2つの打ち直し ==="
+fake_proc_add 961 "$ST" claude ttys961 961; fake_pane_add %61 /dev/ttys961
+as_h() { CLAUDE_PID=961 CLAUDE_CODE_SESSION_ID=sid-h TMUX_PANE=%61 "$@"; }
+GENV=(env CLAUDE_PID=960 CLAUDE_CODE_SESSION_ID=sid-g TMUX_PANE=%60)
+rn as_g "$W23" gen3 "$W23/.oe/supervisors/gen2/START-HERE-cockpit-succession.md"
+ck  "前置き: 名前のある統括 G を gen2 から gen3 へ付け替える" "0:gen3" "$RC:$(lname "$LG")"
+ck  "古い名前のフォルダは閉じた印とともに残る" "yes:yes" "$(yn "$W23/.oe/supervisors/gen2"):$(yn "$W23/.oe/supervisors/gen2/.renamed-to")"
+fake_proc_add 962 "$ST" claude ttys962 962; fake_pane_add %62 /dev/ttys962
+as_i() { CLAUDE_PID=962 CLAUDE_CODE_SESSION_ID=sid-i TMUX_PANE=%62 "$@"; }
+rc=0; as_i bash "$BIN/oe-register" root --name iota -w "$W23" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 同じワークスペースに名前 iota の統括 I が席を取る" "0" "$rc"
+LI="$(lease_of sid-i)"; mkdir -p "$W23/.oe/supervisors/iota"; seat "$W23/.oe/supervisors/iota/START-HERE.md" %62
+nl24="$(find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c .)"
+rc=0; o="$(as_h bash "$BIN/oe-register" root --name gen2 -w "$W23" 2>&1)" || rc=$?
+ck  "古い名前の root は止まる（exit 1）" "1" "$rc"
+ck  "古い名前であることと付け替えた先を出し、フォルダを片づける案内を出さない" "1:1:0" "$(printf '%s' "$o" | grep -c '古い名前'):$(printf '%s' "$o" | grep -c 'gen3'):$(printf '%s' "$o" | grep -c '片づけてから' || true)"
+ck  "古い名前の root は lease を作らず、登記も書かない" "$nl24|" "$(find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c .)|$(reg_of %61)"
+echo "  -- 付け替えの途中（手順5で止めた）の名前 --"
+bg_paused 5 "$_TMP_DIR/r24.out" "${GENV[@]}" bash "$BIN/oe-register" rename --name gen4 --board "$W23/.oe/supervisors/gen3/START-HERE-cockpit-succession.md" -w "$W23" || true
+R=$BG
+rc=0; o="$(as_h bash "$BIN/oe-register" root --name gen4 -w "$W23" 2>&1)" || rc=$?
+ck  "付け替えの途中の名前の root は止まる（exit 1）" "1" "$rc"
+ck  "付け替えの途中と出し、フォルダを片づける案内を出さない" "1:0" "$(printf '%s' "$o" | grep -c '付け替えの途中'):$(printf '%s' "$o" | grep -c '片づけてから' || true)"
+ck  "付け替えの途中の名前の root は lease を作らず、登記も書かない" "$nl24|" "$(find "$OE_LEASE_DIR" -maxdepth 1 -name '*.json' | grep -c .)|$(reg_of %61)"
+SI="$(snap "$W23/.oe/supervisors/iota" "$LI" %62 sid-i)"
+rn as_i "$W23" gen4 "$W23/.oe/supervisors/iota/START-HERE.md"
+ck  "ほかの統括が同じ名前へ付け替えようとすると止まる（exit 1）" "1" "$RC"
+ckc "ほかの統括の付け替えは、付け替えの途中の名前と出す" "$OUT" "付け替えの途中"
+ck  "ほかの統括の付け替えは何も書かない" "$SI" "$(snap "$W23/.oe/supervisors/iota" "$LI" %62 sid-i)"
+release
+wait_rc "$R"; ck  "止めていた付け替えは終える（同じ名前へ通ったのは1つだけ）" "0:gen4:iota" "$WRC:$(lname "$LG"):$(lname "$LI")"
+echo "  -- 落ちた付け替えの記録を、2つの打ち直しが同時に処理しようとする形 --"
+G4B="$W23/.oe/supervisors/gen4/START-HERE-cockpit-succession.md"
+RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=6 as_g bash "$BIN/oe-register" rename --name gen5 --board "$G4B" -w "$W23" 2>&1)" || RC=$?
+ck  "前置き: 境（手順6）のあとで落とす" "137:gen5:yes" "$RC:$(lname "$LG"):$(yn "$GJ")"
+bg_paused 8 "$_TMP_DIR/r24b.out" "${GENV[@]}" bash "$BIN/oe-register" rename --name gen5 --board "$G4B" -w "$W23" || true
+R=$BG
+rn as_g "$W23" gen5 "$G4B"
+ck  "2つ目の打ち直しは止まる（exit 1）" "1" "$RC"
+ckc "2つ目の打ち直しは、1つ目が走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${LG}・付け替えのプロセス pid ${R}）"
+ck  "2つ目の打ち直しは記録を書き換えない（記録の pid は1つ目）" "$R" "$(jq -r '.pid' "$GJ")"
+release
+wait_rc "$R"; ck  "1つ目の打ち直しが残りを終え、記録を消す" "0:gen5:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
+
+echo "=== (25) 付け替えのあとに古いパスを渡す: prepare・start・take・retire は何も動かさずに止まる（古いパスが無い形と、作り直した形） ==="
+fake_proc_add 963 "$ST" claude ttys963 963; fake_pane_add %63 /dev/ttys963
+as_g2() { CLAUDE_PID=963 CLAUDE_CODE_SESSION_ID=sid-g2 TMUX_PANE=%63 "$@"; }
+OLDB="$W23/.oe/START-HERE-cockpit-succession.md"; OLDH="$W23/.oe/handoff.md"
+G5="$W23/.oe/supervisors/gen5"; NEWB="$G5/START-HERE-cockpit-succession.md"; NEWH="$G5/handoff.md"
+rc=0; as_g bash "$BIN/oe-handoff" prepare -w "$W23" >/dev/null 2>&1 || rc=$?
+ck  "前置き: G の prepare は新しい置き場へ書く" "0:yes" "$rc:$(yn "$NEWH")"
+for form in missing recreated; do
+  if [ "$form" = recreated ]; then cp "$NEWB" "$OLDB"; cp "$NEWH" "$OLDH"; fi
+  ck  "${form}: 前置き: 古いパスの有無" "$([ "$form" = missing ] && echo no:no || echo yes:yes)" "$(yn "$OLDB"):$(yn "$OLDH")"
+  S25="$(snap "$W23/.oe" "$LG" %60 sid-g)"
+  rc=0; o="$(as_g bash "$BIN/oe-handoff" prepare -w "$W23" --out "$OLDH" 2>&1)" || rc=$?
+  ck  "${form}: prepare --out <古いパス> は止まる（exit 1）" "1" "$rc"
+  ckc "${form}: prepare は新しいパスを出す" "$o" "新しいパスは ${NEWH} です。"
+  rc=0; o="$(as_g bash "$BIN/oe-handoff" start -w "$W23" --handoff "$OLDH" --dry-run 2>&1)" || rc=$?
+  ck  "${form}: start --handoff <古いパス> は止まる（exit 1）" "1" "$rc"
+  ckc "${form}: start は新しいパスを出す" "$o" "新しいパスは ${NEWH} です。"
+  rc=0; o="$(as_g2 bash "$BIN/oe-handoff" take -w "$W23" --board "$OLDB" --handoff "$NEWH" 2>&1)" || rc=$?
+  if [ "$form" = missing ]; then
+    ck  "${form}: take --board <無い古いパス> は読めないので止まる（exit 2）" "2" "$rc"
+  else
+    ck  "${form}: take --board <作り直した古いパス> は、置き場と lease の名前が合わないので止まる（exit 1）" "1" "$rc"
+    ckc "${form}: take は名前の対応が合わないと出す" "$o" "lease の統括の名前は「gen5」です"
+  fi
+  ck  "${form}: take は後継を登記しない" "" "$(reg_of %63)"
+  ck  "${form}: prepare・start・take のあとも、lease・登記・要求・置き場のファイルは前の写しと同じ（退任の申告は前置きの1つだけ）" "$S25" "$(snap "$W23/.oe" "$LG" %60 sid-g)"
+done
+trm "$OLDB" "$OLDH"
+rc=0; as_g2 bash "$BIN/oe-handoff" take -w "$W23" --board "$NEWB" --handoff "$NEWH" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 新しいパスの take は通る" "0:2" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LG.json")"
+for form in missing recreated; do
+  if [ "$form" = recreated ]; then cp "$NEWB" "$OLDB"; fi
+  S25="$(snap "$W23/.oe" "$LG" %63 sid-g2)"
+  rc=0; o="$(as_g2 bash "$BIN/oe-handoff" retire -w "$W23" --board "$OLDB" --execute 2>&1)" || rc=$?
+  if [ "$form" = missing ]; then
+    ck  "${form}: retire --board <無い古いパス> --execute は読めないので止まる（exit 2）" "2" "$rc"
+  else
+    ck  "${form}: retire --board <作り直した古いパス> --execute は、置き場と lease の名前が合わないので止まる（exit 1）" "1" "$rc"
+    ckc "${form}: retire は名前の対応が合わないと出す" "$o" "統括の名前と席の宣言の置き場が合わない"
+  fi
+  ck  "${form}: retire のあとも、lease・登記・要求・置き場のファイルは前の写しと同じ" "$S25" "$(snap "$W23/.oe" "$LG" %63 sid-g2)"
+done
 
 echo ""
 echo "=== Results: PASS=${PASS} FAIL=${FAIL} ==="
