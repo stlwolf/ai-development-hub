@@ -311,6 +311,15 @@ def check_out_path(ws, out, early=False):
     except ValueError:
         raise Fail("合わせたデータの置き場のパスに改行がある: %r" % out)
     if pl is None:
+        # 渡されたパスの文字から .oe を見つけられなくても、書く先の実体がこのワークスペースの .oe の実体の中なら、
+        # `<ws>/.oe/...` の形に直して照らす（無いフォルダの `..` と、symlink の先での `..` を重ねたパス・実装SO の4回目の指摘）
+        roe = os.path.realpath(os.path.join(ws, ".oe"))
+        if os.path.isdir(roe) and real.startswith(roe.rstrip("/") + "/"):
+            try:
+                pl = boardlock.place_of_target(os.path.join(ws, ".oe", os.path.relpath(real, roe)))
+            except ValueError:
+                raise Fail("合わせたデータの置き場のパスに改行がある: %r" % out)
+    if pl is None:
         return real
     if not os.path.samefile(pl[0], ws):
         raise Fail("合わせたデータの置き場（%s）が、別のワークスペースの作業層の中にある。そのワークスペースのロックを持たないので書かない" % out)

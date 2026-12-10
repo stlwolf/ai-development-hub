@@ -664,6 +664,16 @@ class TestRenameGuard(unittest.TestCase):
         self.assertEqual(rc, 1, err)
         self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場には書かない", err)
         self.assertFalse(os.path.exists(os.path.join(store, "board-merged.json")))
+        # 無いフォルダの `..` と、symlink の先での `..` を重ねて、文字の上では .oe に届かない出力先でも、書く先の実体が
+        # このワークスペースの .oe の中なら閉じた置き場の検査が効く（実装SO の4回目の指摘）
+        os.makedirs(os.path.join(self.w.ws, "sub"), exist_ok=True)
+        os.symlink(os.path.join(self.w.ws, "sub"), os.path.join(parent, "link"))
+        out = os.path.join(parent, "missing", "..", "link", "..", ".oe", "board-merged.json")
+        self.assertEqual(os.path.realpath(out), os.path.join(os.path.realpath(store), "board-merged.json"))
+        rc, _, err = run("merge", self.w.ws, "--header", "engine", "--out", out, "--no-check")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("統括の名前の付け替えで閉じている。閉じた置き場には書かない", err)
+        self.assertFalse(os.path.exists(os.path.join(store, "board-merged.json")))
 
     def test_out_in_closed_place_stops(self):
         self.w.put("engine", example())
