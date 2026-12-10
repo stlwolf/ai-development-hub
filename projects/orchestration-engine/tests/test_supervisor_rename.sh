@@ -892,6 +892,153 @@ for form in missing recreated; do
   ck  "${form}: retire のあとも、lease・登記・要求・置き場のファイルは前の写しと同じ" "$S25" "$(snap "$W23/.oe" "$LG" %63 sid-g2)"
 done
 
+echo "=== (26) 実装SO の1回目の指摘（統括 G）: 境の mv の前に始めた打ち直し・段 closed のまま交代・席が既に自分の take・ファイルの名前・記録を消せないとき ==="
+trm "$OLDB"
+G2ENV=(env CLAUDE_PID=963 CLAUDE_CODE_SESSION_ID=sid-g2 TMUX_PANE=%63)
+PF2="$_TMP_DIR/pause2"
+gjfree() { local r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$W23" "$LG" 2>/dev/null || r=$?; echo "$r"; }
+echo "  -- 手順6の lease を書く mv を止めて bash だけを落とし、mv が終わる前に打ち直しを始める --"
+bg_paused lease-mv "$_TMP_DIR/r26a.out" "${G2ENV[@]}" bash "$BIN/oe-register" rename --name gen6 --board "$NEWB" -w "$W23" || true
+R=$BG
+kill -9 "$R" 2>/dev/null || true; wait "$R" 2>/dev/null || true
+trm "$PF2" || true
+OE_SUPERVISOR_RENAME_PAUSE_AT=resume OE_SUPERVISOR_RENAME_PAUSE_FILE="$PF2" "${G2ENV[@]}" bash "$BIN/oe-register" rename --name gen6 --board "$NEWB" -w "$W23" > "$_TMP_DIR/r26b.out" 2>&1 &
+R2=$!; BGPIDS="$BGPIDS $R2"
+for _ in $(seq 1 300); do [ -e "$PF2.at.resume" ] && break; sleep 0.05; done
+ck  "前置き: 打ち直しは lease を読んだあと、記録の横のロックを取る前で止まる（名前はまだ gen5・mv の子がロックを持つ）" "yes:gen5:75" "$(yn "$PF2.at.resume"):$(lname "$LG"):$(gjfree)"
+release
+for _ in $(seq 1 100); do [ "$(gjfree)" = 0 ] && break; sleep 0.05; done
+ck  "前置き: mv が終わると lease は gen6 になり、ロックは外れる" "gen6:0" "$(lname "$LG"):$(gjfree)"
+: > "$PF2"
+wait_rc "$R2"
+ck  "打ち直しは、ロックを取ったあとで lease を読み直し、境のあととして終える（exit 0・記録を消す）" "0:gen6:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
+G6="$W23/.oe/supervisors/gen6"; G6B="$G6/START-HERE-cockpit-succession.md"
+ck  "席の宣言は新しい置き場へ移り、元の置き場は閉じる" "yes:yes" "$(yn "$G6B"):$(yn "$G5/.renamed-to")"
+
+echo "  -- 段 closed の記録を残したまま交代し、後継が打ち直して終える --"
+RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_g2 bash "$BIN/oe-register" rename --name gen7 --board "$G6B" -w "$W23" 2>&1)" || RC=$?
+ck  "前置き: 手順10のあとで落とす（段 closed・lease は gen7・記録の generation は 2）" "137:closed:gen7:2" "$RC:$(jq -r '.phase' "$GJ"):$(lname "$LG"):$(jq -r '.generation' "$GJ")"
+G7="$W23/.oe/supervisors/gen7"; G7B="$G7/START-HERE-cockpit-succession.md"; G7H="$G7/handoff.md"
+rc=0; as_g2 bash "$BIN/oe-handoff" prepare -w "$W23" >/dev/null 2>&1 || rc=$?
+ck  "前置き: G2 の prepare は新しい置き場へ書く" "0:yes" "$rc:$(yn "$G7H")"
+fake_proc_add 964 "$ST" claude ttys964 964; fake_pane_add %64 /dev/ttys964
+as_g3() { CLAUDE_PID=964 CLAUDE_CODE_SESSION_ID=sid-g3 TMUX_PANE=%64 "$@"; }
+G3ENV=(env CLAUDE_PID=964 CLAUDE_CODE_SESSION_ID=sid-g3 TMUX_PANE=%64)
+rc=0; as_g3 bash "$BIN/oe-handoff" take -w "$W23" --board "$G7B" --handoff "$G7H" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 段 closed の記録があっても、take は診断を出して進む（generation 3）" "0:3" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LG.json")"
+rn as_g3 "$W23" gen7 "$G7B"
+ck  "後継の打ち直しは、lease の名前が記録の新しい名前なので、いまの generation で表示を直して記録を消す（exit 0）" "0:no" "$RC:$(yn "$GJ")"
+ck  "後継のセッション名の要求は、いまの generation と新しい名前" "$LG:3:gen7" "$(title_of sid-g3 | jq -r '.request_id')"
+
+echo "  -- 付け替えが途中で止まっているあいだ、席が既に自分を指す take は成功で終えない --"
+RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_g3 bash "$BIN/oe-register" rename --name gen8 --board "$G7B" -w "$W23" 2>&1)" || RC=$?
+ck  "前置き: 手順4で落とす（段 copying・元の席の宣言と引き継ぎ文書は残る）" "137:copying:yes:yes" "$RC:$(jq -r '.phase' "$GJ"):$(yn "$G7B"):$(yn "$G7H")"
+S26="$(snap "$G7" "$LG" %64 sid-g3)"
+rc=0; o="$(as_g3 bash "$BIN/oe-handoff" take -w "$W23" --board "$G7B" --handoff "$G7H" 2>&1)" || rc=$?
+ck  "席が既に自分の take は、付け替えが途中で止まっているので止まる（exit 1）" "1" "$rc"
+ckc "take は付け替えが途中で止まっていると出す" "$o" "途中で止まっています"
+nck "take は「席は既に自分」で成功と出さない" "$o" "何もしていません"
+ck  "take は lease・登記・要求・置き場のファイルを書かない" "$S26" "$(snap "$G7" "$LG" %64 sid-g3)"
+rn as_g3 "$W23" gen8 "$G7B"
+ck  "打ち直しは戻す（exit 1・名前は gen7・記録は無い）" "1:gen7:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
+
+echo "  -- ファイルの名前: 長すぎる名前は境の前で断る・空白のある名前・綴りの違う席の宣言 --"
+LONGN="page-board$(printf 'x%.0s' $(seq 1 230)).html"
+printf 'long\n' > "$G7/$LONGN"
+S26="$(snap "$G7" "$LG" %64 sid-g3)"
+rn as_g3 "$W23" gen8 "$G7B"
+ck  "閉じた名前か一時の名前がファイル名の長さの上限を超えるなら止まる（exit 1）" "1" "$RC"
+ckc "長さの上限を超えると出す" "$OUT" "ファイル名の長さの上限"
+ck  "長い名前で止まったときは何も書かない" "$S26:no" "$(snap "$G7" "$LG" %64 sid-g3):$(yn "$GJ")"
+trm "$G7/$LONGN"
+printf '{"q":"space"}\n' > "$G7/question-cockpit-a b.json"
+G8="$W23/.oe/supervisors/gen8"
+if [ -e "$G7/start-here-cockpit-succession.md" ]; then
+  rn as_g3 "$W23" gen8 "$G7/start-here-cockpit-succession.md"
+  ck  "綴りの違う席の宣言でも付け替える（exit 0）" "0:gen8" "$RC:$(lname "$LG")"
+  ck  "席の宣言は元の綴りのまま新しい置き場へ移る" "START-HERE-cockpit-succession.md" "$(find "$G8" -maxdepth 1 -iname 'start-here*' -exec basename {} \;)"
+else
+  echo "  (大文字と小文字を区別する作業層なので、綴りの違う席の宣言は見ない)"
+  rn as_g3 "$W23" gen8 "$G7B"
+  ck  "付け替える（exit 0）" "0:gen8" "$RC:$(lname "$LG")"
+fi
+ck  "空白のある名前のファイルも移り、元は閉じた名前になる" "yes:yes" "$(yn "$G8/question-cockpit-a b.json"):$(yn "$G7/question-cockpit-a b.json.renamed-to-gen8")"
+
+echo "  -- 記録を消せなかったら成功で終えない・新しい置き場の許可は元の置き場にそろう --"
+G8B="$G8/START-HERE-cockpit-succession.md"; G9="$W23/.oe/supervisors/gen9"
+chmod 0750 "$G8"
+OEMODE="$(stat -f '%Lp' "$W23/.oe")"
+bg_paused 10 "$_TMP_DIR/r26c.out" "${G3ENV[@]}" bash "$BIN/oe-register" rename --name gen9 --board "$G8B" -w "$W23" || true
+R=$BG
+chmod 0555 "$W23/.oe"
+release
+wait_rc "$R"
+chmod "$OEMODE" "$W23/.oe"
+ck  "記録を消せないときは exit 1 で、記録は残る" "1:yes" "$WRC:$(yn "$GJ")"
+ckc "記録を消せなかったと出す" "$(cat "$_TMP_DIR/r26c.out")" "を消せませんでした"
+rn as_g3 "$W23" gen9 "$G9/START-HERE-cockpit-succession.md"
+ck  "打ち直しは記録を消して終える（exit 0）" "0:no" "$RC:$(yn "$GJ")"
+ck  "新しい置き場の許可は元の置き場と同じ" "750" "$(stat -f '%Lp' "$G9")"
+
+echo "  -- 生きた子の lease の label が空でも数える・委譲の lease のロックを待たない --"
+fake_proc_add 967 "$ST" claude ttys967 967
+GC="$(lib oe_lease_create delegation "" "$W23" "$LG" 1)"
+rc=0; lib oe_lease_bind "$GC" "$(lepoch "$GC")" 967 "$ST" claude >/dev/null 2>&1 || rc=$?
+ck  "前置き: label の空な子の lease を G の下に作り、生きたプロセスに結ぶ" "0:" "$rc:$(jq -r '.label' "$OE_LEASE_DIR/$GC.json")"
+GCL="$OE_LEASE_DIR/$GC.json.lock"; mkdir "$GCL"; printf '%s' "$$" > "$GCL/pid"
+rn as_g3 "$W23" gen10 "$G9/START-HERE-cockpit-succession.md"
+ck  "委譲の lease のロックが持たれていても付け替える（exit 0）" "0:gen10" "$RC:$(lname "$LG")"
+ckc "label の空な子を数える" "$OUT" "lease ${GC}（label なし）"
+trm "$GCL/pid"; rmdir "$GCL"
+
+echo "=== (27) 実装SO の1回目の指摘（lease の作成と閉じ方・--dry-run） ==="
+echo "  -- --root でない統括の lease の作成は、名前のロックを残さない --"
+W27="$_TMP_DIR/ws27"; new_ws "$W27"
+rc=0; o="$(bash "$BIN/oe-lease" create --kind supervisor --label solo -w "$W27" 2>/dev/null)" || rc=$?
+ck  "--root でない統括の lease を作れる" "0" "$rc"
+ck  "作り終えたら名前のロックは残らない" "no" "$(yn "$OE_LEASE_DIR/.names.lock")"
+lib oe_lease_close "$o" >/dev/null 2>&1 || true
+
+echo "  -- 閉じた lease に段 closed の記録が残った形は、oe lease close の打ち直しで記録を消す --"
+fake_proc_add 965 "$ST" claude ttys965 965; fake_pane_add %65 /dev/ttys965
+as_j() { CLAUDE_PID=965 CLAUDE_CODE_SESSION_ID=sid-j TMUX_PANE=%65 "$@"; }
+W27J="$_TMP_DIR/ws27j"; new_ws "$W27J"
+rc=0; as_j bash "$BIN/oe-register" root --name jay --label cockpit -w "$W27J" >/dev/null 2>&1 || rc=$?
+LJ="$(lease_of sid-j)"; JJ="$W27J/.oe/.supervisor-rename-$LJ.json"
+mkdir -p "$W27J/.oe/supervisors/jay"; seat "$W27J/.oe/supervisors/jay/START-HERE.md" %65
+ck  "前置き: 名前 jay の統括 J が席を取る" "0:jay" "$rc:$(lname "$LJ")"
+RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_j bash "$BIN/oe-register" rename --name jay2 --board "$W27J/.oe/supervisors/jay/START-HERE.md" -w "$W27J" 2>&1)" || RC=$?
+rc=0; lib oe_lease_close "$LJ" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 段 closed の記録を残して lease だけを閉じる（oe lease close が記録を消す前に落ちた形）" "137:0:closed:yes" "$RC:$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LJ.json"):$(yn "$JJ")"
+rc=0; o="$(bash "$BIN/oe-lease" close "$LJ" 2>&1)" || rc=$?
+ck  "打ち直しは、もう閉じていると出して exit 1" "1" "$rc"
+ckc "打ち直しは段 closed の記録を消したと出す" "$o" "付け替えの記録（段 closed）を消しました"
+ck  "記録は消える" "no" "$(yn "$JJ")"
+
+echo "  -- 付け替えが記録を置く前に lease を閉じると、付け替えは記録を置かずに止まる --"
+fake_proc_add 966 "$ST" claude ttys966 966; fake_pane_add %66 /dev/ttys966
+KENV=(env CLAUDE_PID=966 CLAUDE_CODE_SESSION_ID=sid-kay TMUX_PANE=%66)
+W27K="$_TMP_DIR/ws27k"; new_ws "$W27K"
+rc=0; "${KENV[@]}" bash "$BIN/oe-register" root --name kay --label cockpit -w "$W27K" >/dev/null 2>&1 || rc=$?
+LK2="$(lease_of sid-kay)"; KJ="$W27K/.oe/.supervisor-rename-$LK2.json"
+mkdir -p "$W27K/.oe/supervisors/kay"; seat "$W27K/.oe/supervisors/kay/START-HERE.md" %66
+ck  "前置き: 名前 kay の統括 K が席を取る" "0:kay" "$rc:$(lname "$LK2")"
+bg_paused 1 "$_TMP_DIR/r27k.out" "${KENV[@]}" OE_SUPERVISOR_RENAME_CRASH_AT=2 bash "$BIN/oe-register" rename --name kay2 --board "$W27K/.oe/supervisors/kay/START-HERE.md" -w "$W27K" || true
+R=$BG
+rc=0; bash "$BIN/oe-lease" close "$LK2" >/dev/null 2>&1 || rc=$?
+ck  "前置き: 確かめたあとの付け替えが記録を置く前なら、lease は閉じられる" "0:closed" "$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LK2.json")"
+release
+wait_rc "$R"
+ck  "付け替えは lease のロックの中で閉じたことを見て、記録を置かずに止まる（exit 1・手順2で落とす差し替えまで進まない）" "1:no" "$WRC:$(yn "$KJ")"
+ckc "閉じたか書き換わったと出す" "$(cat "$_TMP_DIR/r27k.out")" "確かめたあとで閉じたか書き換わりました"
+ck  "名前の置き場は元のまま" "yes:no" "$(yn "$W27K/.oe/supervisors/kay/START-HERE.md"):$(yn "$W27K/.oe/supervisors/kay2")"
+
+echo "  -- --dry-run は lease の置き場を作らない --"
+NOLD="$_TMP_DIR/no-lease-dir"
+RC=0; OUT="$(OE_LEASE_DIR="$NOLD" as_g3 bash "$BIN/oe-register" rename --name gen11 --board "$W23/.oe/supervisors/gen10/START-HERE-cockpit-succession.md" -w "$W23" --dry-run 2>&1)" || RC=$?
+ck  "lease の置き場が無ければ止まる（exit 1）" "1" "$RC"
+ck  "lease の置き場を作らない" "no" "$(yn "$NOLD")"
+
 echo ""
 echo "=== Results: PASS=${PASS} FAIL=${FAIL} ==="
 [ "$FAIL" -eq 0 ]

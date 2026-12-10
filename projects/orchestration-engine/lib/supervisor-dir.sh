@@ -254,7 +254,7 @@ oe_supervisor_owned_skipped() { _oe_sd_owned "${1:-}" "${2-}" skipped; }
 #   `.` と `..` を文字の上で畳み、名前は NFC と casefold でそろえて比べる（大文字と小文字を区別しない作業層で、別の綴りが
 #   同じ置き場を指すため）。
 oe_supervisor_place_of() {
-  local p="${1:-}" d rest="" a t e r="" x oe="" ws comps c1 c2 c3 name="" kind
+  local p="${1:-}" d rest="" a t e r="" x oe="" ws comps c1 c2 c3 name="" kind r2
   [ -n "$p" ] || return 2
   case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
   case "$p" in *$'\n'*) return 2 ;; esac
@@ -273,6 +273,22 @@ oe_supervisor_place_of() {
     [ "$x" != / ] || break
     x="$d"
   done
+  if [ -z "$oe" ]; then
+    # 作業層の .oe 自体が symlink で、実体が .oe という名前の外にある形（実装SO の1回目の指摘）。実体のパスからたどると見えない
+    # ので、渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、書き込む先の実体がその候補の実体の中にあるときだけ、
+    # その作業層とする。
+    x="$(_oe_supervisor_lexnorm "$p")"; x="${x%/*}"; [ -n "$x" ] || x=/
+    while [ "$x" != / ]; do
+      d="${x%/*}"; [ -n "$d" ] || d=/
+      if [ -d "${d%/}/.oe" ] && [ -d "$x" ] && [ "$x" -ef "${d%/}/.oe" ]; then
+        r2="$(cd -P "${d%/}/.oe" 2>/dev/null && pwd -P)" || r2=""
+        if [ -n "$r2" ]; then
+          case "$t" in "$r2"|"$r2"/*) oe="$r2"; ws="$(cd -P "$d" 2>/dev/null && pwd -P)" || ws="$d"; break ;; esac
+        fi
+      fi
+      x="$d"
+    done
+  fi
   [ -n "$oe" ] || return 1
   comps="${t#"$oe"}"; comps="${comps#/}"
   c1="${comps%%/*}"; c2=""; c3=""
@@ -570,6 +586,12 @@ EOF
   case "$st" in
     running)
       lf="${jf%.json}.lock"
+      if [ -z "$ph" ] && [ -z "$pid" ] && [ ! -e "$jf" ] && [ ! -L "$jf" ]; then
+        # 記録が無いのにロックが取れない形（実装SO の1回目の指摘）。付け替えが記録を置く前か、同じロックを持つほかの verb である。
+        printf '%s\n' "lease ${lid} の付け替えの記録の横のロックを、ほかの処理が持っています（統括の名前の付け替えが記録を置く前か、同じロックを持つ oe register root・oe-handoff take・oe recover・oe lease close のどれか）。持っているプロセスは lsof ${lf} で探せます。"
+        printf '%s\n' "終わるのを待ってから、もう一度打ってください。"
+        return 0
+      fi
       printf '%s\n' "統括の名前の付け替えが走っています（lease ${lid}・付け替えのプロセス pid ${pid:-不明}）。"
       case "$pid" in
         ''|*[!0-9]*) ;;

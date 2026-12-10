@@ -304,6 +304,12 @@ rtxt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")")"
 ckc "running の文は lease と pid を出す" "$rtxt" "統括の名前の付け替えが走っています（lease ${L1}・付け替えのプロセス pid 1）"
 ckc "記録の pid が生きていなければ、ロックを持つプロセスを探すコマンドを出す" "$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1" | awk -F "$US" -v OFS="$US" '{$6=99999999; print}')")" "lsof $(oe_supervisor_rename_journal lockfile "$SW" "$L1")"
 ck "verb の hold は、ほかが持っていれば 75" "75" "$(r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_verb_hold "$2" "$3"' _ "$PROJECT_DIR" "$SW" "$L1" 2>/dev/null 7>&- || r=$?; printf '%s' "$r")"
+jdel "$L1"
+ck "記録が無くてもロックをほかが持っていれば running" "running" "$(st_of "$SW" "$L1" busy)"
+rtxt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1" busy)")"
+ckc "記録が無いときの running の文は、ほかの処理がロックを持っていると出す（実装SO の1回目の指摘）" "$rtxt" "lease ${L1} の付け替えの記録の横のロックを、ほかの処理が持っています"
+ck "記録が無いときの running の文は、付け替えが走っているとは言い切らない" "0" "$(printf '%s' "$rtxt" | grep -cF '統括の名前の付け替えが走っています' || true)"
+jput "$L1" '{"nonce":"n1","phase":"copying","old_name":"","new_name":"engine","pid":1}'
 kill "$SWH" 2>/dev/null || true; wait "$SWH" 2>/dev/null || true
 ck "持ち主が終われば stopped に戻る" "stopped" "$(st_of "$SW" "$L1")"
 jdel "$L1"

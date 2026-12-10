@@ -142,6 +142,9 @@ case "$cmd" in
       [ "$locked" -eq 0 ] || oe_lease_names_unlock
       [ "$rc" -eq 0 ] || { err "作った lease ${id} に自分を binding できませんでした（rc=${rc}）"; exit "$rc"; }
       if declare -F oe_event_lease_bound >/dev/null 2>&1; then oe_event_lease_bound "${TMUX_PANE:-}" "$id" "$gen" root "$label" || true; fi
+    else
+      # --root でない統括の lease（--kind supervisor）も、作り終えたら名前のロックを外す（実装SO の1回目の指摘）
+      [ "$locked" -eq 0 ] || oe_lease_names_unlock
     fi
     printf '%s\n' "$id"
     ;;
@@ -224,7 +227,8 @@ case "$cmd" in
   close)
     id="${1:-}"; [ -n "$id" ] || { err "close requires a lease_id"; exit 2; }
     # 統括の lease の付け替えの記録があれば（#727・DJ-3）、lease のロックより先に記録の横のロックを待たずに試し、閉じて記録を
-    # 消し終えるまで持つ。lease のロックの中でも記録を確かめる（oe_lease_close の stopped-rename）。
+    # 消し終えるまで持つ。lease のロックの中でも記録を確かめる（oe_lease_close の stopped-rename）。記録が無いときは試さない。
+    # 記録を置く前の付け替えとは、付け替えが記録を lease のロックの中で置くことで前後に分かれる（実装SO の1回目の指摘）。
     cws=""; cst=""; cnonce=""
     if ccur="$(oe_lease_get "$id" 2>/dev/null)" && [ "$(printf '%s' "$ccur" | jq -r '.kind // ""')" = "supervisor" ]; then
       cws="$(printf '%s' "$ccur" | jq -r '.workspace // ""')"
@@ -249,7 +253,11 @@ case "$cmd" in
     rc=0; oe_lease_close "$id" stopped-rename || rc=$?
     case "$rc" in
       0) ;;
-      1) err "lease ${id} は無いか、もう閉じています"; exit 1 ;;
+      1) # 閉じたあと、段 closed の記録を消す前に落ちた形の打ち直しでは、記録だけを消す（実装SO の1回目の指摘）
+         if [ -n "$cnonce" ] && oe_supervisor_rename_journal remove "$cws" "$id" "$cnonce" closed 2>/dev/null; then
+           printf '%s\n' "lease ${id} の付け替えの記録（段 closed）を消しました" >&2
+         fi
+         err "lease ${id} は無いか、もう閉じています"; exit 1 ;;
       13|15) cst="$(oe_rename_state "$cws" "$id" 2>/dev/null)" || cst=""
              while IFS= read -r line; do [ -n "$line" ] && err "$line"; done <<< "$(oe_rename_state_text "$cst")"
              err "lease ${id} を閉じていません"; exit 13 ;;

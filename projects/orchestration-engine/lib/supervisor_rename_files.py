@@ -110,6 +110,13 @@ def cmd_copy(work, nonce, old_dir, names):
             err("写したファイル（%s）の中身が元と違う。写すあいだに元が書き換わった" % n)
             return 1
         hashes[n] = b
+    # 作業用のフォルダは写すあいだ 0700 で作る。写し終えたら、新しい置き場になるフォルダの許可を元の置き場にそろえる
+    # （実装SO の1回目の指摘）。
+    try:
+        os.chmod(work, os.stat(old_dir).st_mode & 0o7777)
+    except OSError as e:
+        err("作業用のフォルダ（%s）の許可を元の置き場にそろえられない: %s" % (work, e))
+        return 1
     out(hashes)
     return 0
 

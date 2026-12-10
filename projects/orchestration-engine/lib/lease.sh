@@ -892,13 +892,22 @@ oe_lease_name_required_hint() {
 #   `.oe/supervisors/` があるかは使わない（統括をやめたあともフォルダを残すので、一度2人目がいたリポジトリが名前の無い1人に
 #   戻れなくなるため）。読むだけで、ロックは呼ぶ側が持つ（名前のロック）。
 #   出力（rc 0 のとき）: 理由を1行（closed / named <名前> <lease_id> / renaming <lease_id>）
+#   読む順は、付け替えの記録・名前のある lease・閉じた印の順にする（実装SO の1回目の指摘）。付け替えは手順4のあと名前のロックを
+#   持たずに、記録（手順2〜9 で copying か committed）・lease の名前（手順6〜）・閉じた印（手順8〜）の順に状態を進める。この順に
+#   読めば、読むあいだに付け替えが進んでも、どれか1つは必ず見える。逆の順に読むと、印と lease を読んだあとで付け替えが終わり、
+#   記録を消してしまう形で、3つとも見えない。
 oe_lease_name_required() {
   local ws="${1:-}" wsr f row lid lws nm jf j ph
   [ -n "$ws" ] || return 1
   wsr="$(_oe_lease_realdir "$ws")"
-  if [ -e "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ] || [ -L "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ]; then
-    printf 'closed\n'; return 0
-  fi
+  while IFS="$_OE_TPI_TAB" read -r lid jf; do
+    [ -n "$lid" ] || continue
+    if ! j="$(oe_supervisor_rename_journal read "$wsr" "$lid" 2>/dev/null)"; then printf 'renaming %s\n' "$lid"; return 0; fi
+    ph="$(printf '%s' "$j" | jq -r '.phase // ""')"; nm="$(printf '%s' "$j" | jq -r '.old_name // ""')"
+    case "$ph" in copying|committed) if [ -z "$nm" ]; then printf 'renaming %s\n' "$lid"; return 0; fi ;; esac
+  done <<EOF
+$(oe_supervisor_rename_journal list "$wsr")
+EOF
   if [ -n "$OE_LEASE_DIR" ] && [ -d "$OE_LEASE_DIR" ]; then
     for f in "$OE_LEASE_DIR"/*.json; do
       [ -f "$f" ] || continue
@@ -910,14 +919,9 @@ oe_lease_name_required() {
       printf 'named %s %s\n' "$nm" "$lid"; return 0
     done
   fi
-  while IFS="$_OE_TPI_TAB" read -r lid jf; do
-    [ -n "$lid" ] || continue
-    if ! j="$(oe_supervisor_rename_journal read "$wsr" "$lid" 2>/dev/null)"; then printf 'renaming %s\n' "$lid"; return 0; fi
-    ph="$(printf '%s' "$j" | jq -r '.phase // ""')"; nm="$(printf '%s' "$j" | jq -r '.old_name // ""')"
-    case "$ph" in copying|committed) if [ -z "$nm" ]; then printf 'renaming %s\n' "$lid"; return 0; fi ;; esac
-  done <<EOF
-$(oe_supervisor_rename_journal list "$wsr")
-EOF
+  if [ -e "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ] || [ -L "${wsr}/.oe/${OE_SUPERVISOR_CLOSED_MARK}" ]; then
+    printf 'closed\n'; return 0
+  fi
   return 1
 }
 

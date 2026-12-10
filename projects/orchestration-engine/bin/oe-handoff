@@ -882,6 +882,45 @@ cmd_take() {
     exit "${1:-0}"
   }
 
+  # 進める lease の統括の名前の付け替えの記録を見る（#727・DJ-3）。名前を読む前に記録の横のロックを待たずに試して持ち、登記と
+  # セッション名の要求を書き終えるまで持つ（中で起こす oe-register は fd を受け継ぐ）。走っているか途中で止まっていれば、何も
+  # 書かずに止まる。段が closed なら診断を出して続ける。
+  take_rename_gate() { # <lease_id>
+    declare -F oe_rename_verb_hold >/dev/null 2>&1 || return 0
+    local tlid="$1" tcur tws trc tst tl
+    tcur="$(oe_lease_get "$tlid" 2>/dev/null)" || return 0
+    [ "$(printf '%s' "$tcur" | jq -r '.kind // ""')" = "supervisor" ] || return 0
+    tws="$(printf '%s' "$tcur" | jq -r '.workspace // ""')"
+    [ -n "$tws" ] || return 0
+    trc=0; oe_rename_verb_hold "$tws" "$tlid" 2>/dev/null || trc=$?
+    case "$trc" in
+      0)  tst="$(oe_rename_state "$tws" "$tlid")" || tst="" ;;
+      75) tst="$(oe_rename_state "$tws" "$tlid" busy)" || tst="" ;;
+      *)  err "lease ${tlid} の統括の名前の付け替えの記録の横のロックを確かめられません（$(oe_supervisor_rename_journal lockfile "$tws" "$tlid" 2>/dev/null)）"
+          note_undone "付け替えの記録の横のロックを確かめられないので、lease の記録も席も動かしていない"
+          report_and_exit 1 ;;
+    esac
+    case "${tst%%$'\037'*}" in
+      ''|none) return 0 ;;
+      closed) while IFS= read -r tl; do [ -n "$tl" ] && printf '%s\n' "$tl"; done <<< "$(oe_rename_state_text "$tst")"; return 0 ;;
+    esac
+    while IFS= read -r tl; do [ -n "$tl" ] && err "$tl"; done <<< "$(oe_rename_state_text "$tst" take)"
+    note_undone "統括の名前の付け替えが走っているか途中で止まっているので、lease の記録も席も動かしていない"
+    report_and_exit 1
+  }
+
+  # 自分の統括の lease の ID を出す（決まらなければ何も出さない）。lease を進める前の「席は既に自分」の分岐で使う。
+  take_self_lease() {
+    local sp ss sl
+    sp="${CLAUDE_PID:-}"
+    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)" && sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" \
+       && [ "$(printf '%s\n' "$sl" | grep -c .)" -eq 1 ]; then
+      printf '%s\n' "$sl"; return 0
+    fi
+    sl="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || sl=""
+    [ -z "$sl" ] || printf '%s\n' "$sl"
+  }
+
   printf '=== oe-handoff take ===\n'
 
   # --- (1) 前提の検査（ここでは何も書き換えない） ---
@@ -914,7 +953,7 @@ cmd_take() {
     report_and_exit 2
   fi
 
-  local declared
+  local declared tsl
   declared="$(oe_seat_resolve "$board")"
   if [ -n "$PREDECESSOR" ]; then
     # **渡された前任が board の宣言と食い違っていたら進まない。**
@@ -941,6 +980,10 @@ cmd_take() {
     # 既に席に居て、前任も明示されていない。**ここで成功として終える。**
     # この先の検査は「前任」に対するもので、前任が自分になると意味が変わる
     # （自分の session_id を前任として確かめ、self → self の偽の交代イベントを書く）。
+    # ただし自分の統括の名前の付け替えが走っているか途中で止まっていれば、成功で終えずに止まる（#727・実装SO の1回目の指摘）。
+    # 成功で終える経路は見張りの job を登録し直すので、付け替えのあいだに書く verb を止める決まりから漏らさない。
+    tsl="$(take_self_lease)" || tsl=""
+    [ -z "$tsl" ] || take_rename_gate "$tsl"
     printf '席は既に自分（%s）を指しています。何もしていません。\n' "$self"
     note_done "board の宣言は既に自分を指している（書き換えていない）"
     # **server_pid を渡す。** 渡さないと、別 server の時代に同じ番号だった pane 宛ての
@@ -1058,33 +1101,6 @@ cmd_take() {
     GENERATION="$(grep -m1 -- '現統括:' "$board" 2>/dev/null | grep -oE '統括\*{0,2}[0-9]+代目' | head -1 | grep -oE '[0-9]+' || true)"
     if [ -n "$GENERATION" ]; then GENERATION=$((GENERATION + 1)); fi
   fi
-
-  # 進める lease の統括の名前の付け替えの記録を見る（#727・DJ-3）。名前を読む前に記録の横のロックを待たずに試して持ち、登記と
-  # セッション名の要求を書き終えるまで持つ（中で起こす oe-register は fd を受け継ぐ）。走っているか途中で止まっていれば、何も
-  # 書かずに止まる。段が closed なら診断を出して続ける。
-  take_rename_gate() { # <lease_id>
-    declare -F oe_rename_verb_hold >/dev/null 2>&1 || return 0
-    local tlid="$1" tcur tws trc tst tl
-    tcur="$(oe_lease_get "$tlid" 2>/dev/null)" || return 0
-    [ "$(printf '%s' "$tcur" | jq -r '.kind // ""')" = "supervisor" ] || return 0
-    tws="$(printf '%s' "$tcur" | jq -r '.workspace // ""')"
-    [ -n "$tws" ] || return 0
-    trc=0; oe_rename_verb_hold "$tws" "$tlid" 2>/dev/null || trc=$?
-    case "$trc" in
-      0)  tst="$(oe_rename_state "$tws" "$tlid")" || tst="" ;;
-      75) tst="$(oe_rename_state "$tws" "$tlid" busy)" || tst="" ;;
-      *)  err "lease ${tlid} の統括の名前の付け替えの記録の横のロックを確かめられません（$(oe_supervisor_rename_journal lockfile "$tws" "$tlid" 2>/dev/null)）"
-          note_undone "付け替えの記録の横のロックを確かめられないので、lease の記録も席も動かしていない"
-          report_and_exit 1 ;;
-    esac
-    case "${tst%%$'\037'*}" in
-      ''|none) return 0 ;;
-      closed) while IFS= read -r tl; do [ -n "$tl" ] && printf '%s\n' "$tl"; done <<< "$(oe_rename_state_text "$tst")"; return 0 ;;
-    esac
-    while IFS= read -r tl; do [ -n "$tl" ] && err "$tl"; done <<< "$(oe_rename_state_text "$tst" take)"
-    note_undone "統括の名前の付け替えが走っているか途中で止まっているので、lease の記録も席も動かしていない"
-    report_and_exit 1
-  }
 
   # --- (3.5) lease の記録（#577 PR-4・commit point）---
   # 交代の正本は統括の lease の記録である（DJ-12）。generation を進める1回の書き込みを commit point にし、

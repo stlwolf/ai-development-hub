@@ -661,6 +661,14 @@ printf 'broken' > "$QJF"
 ck "読めない記録は途中と読む" "0:renaming $QJ" "$(nreq "$WQ")"
 rm -f "$QJF"; printf '{"new_name":"q2"}\n' > "$WQ/.oe/.renamed-to"
 ck "名前の無い置き場を付け替えで閉じたあとは要る" "0:closed" "$(nreq "$WQ")"
+# 読む順は、付け替えの記録・名前のある lease・閉じた印（実装SO の1回目の指摘）。付け替えは記録・lease の名前・印の順に状態を
+# 進めるので、この順に読めば、読むあいだに付け替えが進んでもどれか1つが見える。記録と印が両方あれば、記録を先に見る。
+printf '{"nonce":"q","phase":"copying","old_name":"","new_name":"q2"}\n' > "$QJF"
+ck "記録と閉じた印が両方あれば、記録を先に見る" "0:renaming $QJ" "$(nreq "$WQ")"
+QN2="$(oe_lease_create supervisor cockpit "$WQ" "" 1 "" qname2)"
+rm -f "$QJF"
+ck "名前のある lease と閉じた印が両方あれば、lease を先に見る" "0:named qname2 $QN2" "$(nreq "$WQ")"
+oe_lease_close "$QN2"
 rm -f "$WQ/.oe/.renamed-to"
 
 echo "  -- 名前を確かめたときの文（DJ-5） --"
