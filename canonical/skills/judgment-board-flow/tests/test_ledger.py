@@ -11,6 +11,7 @@
 """
 
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -107,6 +108,15 @@ class Base(unittest.TestCase):
 
     def answered(self, words="全部推奨。Q41 は別案"):
         return self.add("answered", {"where": "conversation", "words": words, "keys": []})["id"]
+
+    def answered_and_read(self, words="全部推奨。Q41 は別案", cannot_judge=None):
+        """答えた出来事と、その回の read（保存先を読んだ）を書いて、回の id を返す。collect は、その回の read を求める（#755）。"""
+        rid = self.answered(words)
+        read = {"round": rid, "url": URL, "count": 3}
+        if cannot_judge is not None:
+            read["cannot_judge"] = list(cannot_judge)
+        self.add("read", read)
+        return rid
 
     def assert_rejected(self, err, rule, before):
         self.assertIn(rule, err)
@@ -307,7 +317,7 @@ class CollectTest(Base):
         self.add("announced", {"url": URL, "bulk": bulk, "added": []})
 
     def test_collect_from_board(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.collect("--key", "i900_lib", "--choice", "b", "--via", "conversation", "--round", rid,
                                       "--note", "Q41 は別案", "--words", "全部推奨。Q41 は別案")
         self.assertEqual(code, 0, err)
@@ -322,7 +332,7 @@ class CollectTest(Base):
         self.assertEqual(code, 0, err)
 
     def test_unknown_key_and_choice(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         before = self.lines()
         code, out, err = self.collect("--key", "i900_zzz", "--choice", "a", "--via", "page", "--round", rid)
         self.assertEqual(code, 1)
@@ -332,14 +342,14 @@ class CollectTest(Base):
         self.assert_rejected(err, "E-B1", before)
 
     def test_select_card_needs_rows(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         before = self.lines()
         code, out, err = self.collect("--key", "i900_pick", "--choice", "chosen", "--via", "page", "--round", rid)
         self.assertEqual(code, 1)
         self.assert_rejected(err, "E-B2", before)
 
     def test_select_rows_content(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.collect("--key", "i900_pick", "--choice", "chosen", "--via", "page", "--round", rid,
                                       "--rows", "候補1,候補2")
         self.assertEqual(code, 0, err)
@@ -348,14 +358,14 @@ class CollectTest(Base):
                                 {"no": "候補2", "content": {"店": "アウトレット", "issue": ""}}])
 
     def test_select_card_with_no_rows(self):
-        rid = self.answered("Q43 はどれも試さない")
+        rid = self.answered_and_read("Q43 はどれも試さない")
         code, out, err = self.collect("--key", "i900_pick", "--choice", "none", "--via", "conversation", "--round", rid,
                                       "--rows", "")
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["rows"], [])
 
     def test_rows_errors(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         before = self.lines()
         for rows in ("候補9", "候補1,候補2,候補3", "候補1,候補1"):
             code, out, err = self.collect("--key", "i900_pick", "--choice", "chosen", "--via", "page", "--round", rid,
@@ -368,7 +378,7 @@ class CollectTest(Base):
         self.assert_rejected(err, "E-B2", before)
 
     def test_bulk_needs_announced_scope(self):
-        rid = self.answered("全部推奨")
+        rid = self.answered_and_read("全部推奨")
         before = self.lines()
         code, out, err = self.collect("--key", "i900_lib", "--choice", "a", "--via", "bulk", "--round", rid)
         self.assertEqual(code, 1)
@@ -385,7 +395,7 @@ class CollectTest(Base):
         self.assertEqual(code, 0, err)
 
     def test_bulk_uses_last_announced(self):
-        rid = self.answered("全部推奨")
+        rid = self.answered_and_read("全部推奨")
         self.announce([])
         self.announce(["i900_add"])  # 回収のあとの案内で「追加」の印が外れた
         code, out, err = self.collect("--key", "i900_add", "--choice", "short", "--via", "bulk", "--round", rid)
@@ -396,7 +406,7 @@ class CollectTest(Base):
         del data["sections"][0]["cards"][0]["tag"]
         with open(self.board_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.collect("--key", "i900_lib", "--choice", "a", "--via", "page", "--round", rid)
         self.assertEqual(code, 1)
         self.assertIn("E-B1", err)
@@ -404,7 +414,7 @@ class CollectTest(Base):
         self.assertEqual(code, 0, err)
 
     def test_no_must_match_tag(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.collect("--key", "i900_lib", "--choice", "a", "--via", "page", "--round", rid, "--no", "Q99")
         self.assertEqual(code, 1)
         self.assertIn("E-B1", err)
@@ -415,7 +425,7 @@ class CollectTest(Base):
         blocks[1]["title"] = "前提"  # 「推奨の中身」の塊が無いカード
         with open(self.board_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.collect("--key", "i900_lib", "--choice", "a", "--via", "page", "--round", rid)
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["recommend"]["content"], [])
@@ -428,7 +438,7 @@ class CollectTest(Base):
         self.assertEqual(self.lines(), [])
 
     def test_unreadable_board_is_exit_2(self):
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.run_main("collect", self.path, "--board", os.path.join(self.tmp.name, "none.json"),
                                        "--key", "i900_lib", "--choice", "a", "--via", "page", "--round", rid)
         self.assertEqual(code, 2)
@@ -524,7 +534,7 @@ class RobustnessTest(Base):
         p = os.path.join(self.tmp.name, "pick.json")
         with open(p, "w", encoding="utf-8") as f:
             json.dump(page, f, ensure_ascii=False)
-        rid = self.answered()
+        rid = self.answered_and_read()
         code, out, err = self.run_main("collect", self.path, "--board", p, "--key", "pick_tools", "--choice", "chosen",
                                        "--via", "page", "--round", rid, "--no", "Q47", "--rows", "候補2,候補3")
         self.assertEqual(code, 0, err)
@@ -534,6 +544,344 @@ class RobustnessTest(Base):
         rid = self.answered("Q43 は候補3 にして")
         self.add("corrected", {"round": rid, "key": "i900_pick", "choice": {"key": "chosen", "label": "選んだ店で試す"},
                                "words": "Q43 は候補3 にして", "rows": [{"no": "候補3", "content": {"店": "本店"}}]})
+
+
+class CannotJudgeTest(Base):
+    """「判断できない」（cannot_judge）と「任せる」（_delegate）と書き直したカード（replaces）（#755）。
+
+    DJ-8 の受け付けるかどうかの表の欄を、key の状態ごとに1つずつ見る。承認の記録（recorded）と渡した記録（sent）は、
+    同じ作業（issue_tag）に説明を待っている問い（unresolved）があるあいだ止まる。"""
+
+    ASK = {"keys": ["i900_lib", "i900_add", "i900_pick", "i900_approve"], "from": "子 #900",
+           "file": ".oe/question-900-1.json", "stops": True, "route": "board"}
+
+    def setUp(self):
+        super().setUp()
+        data = board()
+        cards = data["sections"][0]["cards"]
+        for key, tag in (("i900_lib_v2", "Q44"), ("i900_lib_v3", "Q45"), ("i900_approve", "Q46")):
+            c = copy.deepcopy(cards[0])
+            c["key"], c["tag"] = key, tag
+            cards.append(c)
+        cards[-1]["recommend"] = "b"  # 承認のカードの推奨は2つ目の選択肢（任せたときに最初の選択肢を書かないことを見る）
+        with open(self.board_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        self.add("asked", self.ASK)
+
+    def fresh(self):
+        self.tearDown()
+        self.setUp()
+
+    def take(self, key, choice, via, rid, *extra):
+        return self.collect("--key", key, "--choice", choice, "--via", via, "--round", rid, *extra)
+
+    def cj(self, key, rid, *extra, expect=0):
+        code, out, err = self.take(key, "_cannot_judge", "page", rid, *extra)
+        self.assertEqual(code, expect, err)
+        return json.loads(out) if code == 0 else err
+
+    def cj_round(self, *keys):
+        rid = self.answered_and_read(cannot_judge=list(keys))
+        for k in keys:
+            self.cj(k, rid)
+        return rid
+
+    def rewrite(self, old, new):
+        self.add("asked", dict(self.ASK, keys=[new], replaces={new: old}))
+
+    def approve(self, keys, expect=0):
+        return self.add("recorded", {"keys": keys, "kind": "approval", "ref": ".oe/decision-900-gate3.md"}, expect=expect)
+
+    def raw(self, ev):
+        """道具を通さずに1行を書き足す（check が止めることを見るため）。"""
+        ev = dict({"id": ledger.new_id({e["id"] for e in self.lines()}), "at": "2026-12-14T00:00:00Z"}, **ev)
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        return ev
+
+    def assert_check_fails(self, rule):
+        code, out, err = self.run_main("check", self.path)
+        self.assertEqual(code, 1, err)
+        self.assertIn(rule, err)
+
+    def assert_take_rejected(self, rule, key, choice, via, rid, *extra):
+        before = self.lines()
+        code, out, err = self.take(key, choice, via, rid, *extra)
+        self.assertEqual(code, 1, (key, choice, via))
+        self.assert_rejected(err, rule, before)
+
+    def unresolved(self, key):
+        return ledger.state_of_entries(ledger.read_ledger(self.path)).unresolved(key)
+
+    def corrected(self, key, rid, choice="a", expect=0, **more):
+        return self.add("corrected", dict({"round": rid, "key": key, "choice": {"key": choice, "label": "A を使う"},
+                                           "words": "やっぱり"}, **more), expect=expect)
+
+    def test_constants_match_the_page_tool(self):
+        path = os.path.join(os.path.dirname(SKILL), "html-one-pager", "build.py")
+        if not os.path.exists(path):
+            self.skipTest("html-one-pager が隣のフォルダに無い")
+        spec = importlib.util.spec_from_file_location("html_one_pager_build_for_ledger", path)
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        self.assertEqual((ledger.CANNOT_JUDGE, ledger.DELEGATE), (build.CANNOT_JUDGE, build.DELEGATE))
+
+    def test_collect_writes_cannot_judge_not_collected(self):
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        ev = self.cj("i900_lib", rid, "--note", "前提が分からない")
+        self.assertEqual(ev["type"], "cannot_judge")
+        self.assertEqual((ev["no"], ev["title"], ev["via"], ev["signal"], ev["note"]),
+                         ("Q41", "どちらのライブラリにするか", "page", "choice", "前提が分からない"))
+        self.assertEqual(ev["recommend"]["key"], "a")
+        self.assertNotIn("choice", ev)
+        self.assertNotIn("rows", ev)
+        self.assertEqual(self.run_main("check", self.path)[0], 0)
+        self.assertTrue(self.unresolved("i900_lib"))
+
+    def test_signal_note_goes_only_with_page(self):
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "conversation", rid, "--signal", "note")
+        self.assert_take_rejected("E-B5", "i900_add", "a", "page", rid, "--signal", "choice")  # 組に無い問いの答えに書かない
+        self.assertEqual(self.cj("i900_lib", rid, "--signal", "note")["signal"], "note")
+
+    def test_bulk_and_rows_are_refused(self):
+        rid = self.answered_and_read(cannot_judge=["i900_pick"])
+        self.add("announced", {"url": URL, "bulk": ["i900_lib", "i900_pick"], "added": []})
+        self.assert_take_rejected("一括の答えで _cannot_judge は書かない", "i900_pick", "_cannot_judge", "bulk", rid)
+        self.assert_take_rejected("E-B2", "i900_pick", "_cannot_judge", "page", rid, "--rows", "候補1")
+        self.assert_take_rejected("E-B2", "i900_pick", "_cannot_judge", "page", rid, "--rows", "")
+        self.assertNotIn("rows", self.cj("i900_pick", rid))
+
+    def test_collect_needs_the_read_of_the_round_and_the_key_in_its_set(self):
+        rid = self.answered()
+        for choice in ("a", "_cannot_judge", "_delegate"):
+            self.assert_take_rejected("E-B4", "i900_lib", choice, "page", rid)
+        self.add("read", {"round": rid, "url": URL, "count": 3, "cannot_judge": ["i900_add"]})
+        self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "page", rid)
+
+    def test_same_key_twice_in_a_round(self):
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        ev = self.cj("i900_lib", rid)
+        self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "page", rid)
+        self.raw({k: v for k, v in ev.items() if k not in ("id", "at")})
+        self.assert_check_fails("E-R3")
+
+    def test_check_needs_the_key_in_the_read_set_before(self):
+        rid = self.answered_and_read(cannot_judge=[])
+        self.raw({"type": "cannot_judge", "round": rid, "key": "i900_lib", "no": "Q41", "title": "t",
+                  "recommend": {"key": "a", "label": "A", "content": []}, "note": "", "via": "page", "signal": "choice"})
+        self.assert_check_fails("E-R3")
+
+    def test_add_refuses_cannot_judge(self):
+        before = self.lines()
+        self.assert_rejected(self.add("cannot_judge", {"key": "i900_lib"}, expect=1), "E-A1", before)
+
+    def test_reserved_choices_are_not_written_as_answers(self):
+        rid = self.answered_and_read()
+        before = self.lines()
+        for key in ("_cannot_judge", "_delegate"):
+            self.assert_rejected(self.corrected("i900_lib", rid, choice=key, expect=1), "E-V2", before)
+        self.raw({"type": "collected", "round": rid, "key": "i900_lib", "no": "Q41", "title": "t",
+                  "recommend": {"key": "a", "label": "A", "content": []}, "choice": {"key": "_cannot_judge", "label": "x"},
+                  "note": "", "via": "page"})
+        self.assert_check_fails("E-V2")
+
+    def test_read_set_shape(self):
+        rid = self.answered()
+        before = self.lines()
+        self.assert_rejected(self.add("read", {"round": rid, "url": URL, "count": 1, "cannot_judge": "i900_lib"}, expect=1),
+                             "E-F2", before)
+        self.assert_rejected(self.add("read", {"round": rid, "url": URL, "count": 1, "cannot_judge": ["Bad"]}, expect=1),
+                             "E-K1", before)
+
+    # DJ-8 の表の列ごと
+    def test_key_that_received_cannot_judge_itself(self):
+        self.cj_round("i900_lib")
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])  # 次の回もページに「判断できない」が残っている
+        self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "page", rid)  # 書き直すまで数え直さない
+        for via in ("page", "child_pane"):
+            self.assert_take_rejected("E-B5", "i900_lib", "a", via, rid)
+            self.assert_take_rejected("E-B5", "i900_lib", "_delegate", via, rid)
+        self.add("announced", {"url": URL, "bulk": ["i900_lib"], "added": []})
+        self.assert_take_rejected("E-B5", "i900_lib", "a", "bulk", rid)
+        before = self.lines()
+        self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-U1", before)
+        # 終わり方3: 書き直す前に、会話で名指しした答え
+        code, out, err = self.take("i900_lib", "b", "conversation", rid, "--words", "Q41 は B")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.unresolved("i900_lib"))
+        self.approve(["i900_approve"])
+
+    def test_same_round_page_answer_after_the_read_is_refused(self):
+        # 同じ回: read の組に入った key には、cannot_judge を書く前でも、ページ・一括の答えを書かない
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        self.assert_take_rejected("E-B5", "i900_lib", "a", "page", rid)
+
+    def test_rewritten_card_not_yet_collected(self):
+        for end in ("page", "conversation", "child_pane", "withdrawn"):
+            with self.subTest(end=end):
+                self.fresh()
+                self.cj_round("i900_lib")
+                self.rewrite("i900_lib", "i900_lib_v2")
+                rid = self.answered_and_read()
+                self.add("announced", {"url": URL, "bulk": ["i900_lib_v2"], "added": []})  # 誤って一括の範囲に入れても
+                self.assert_take_rejected("E-B5", "i900_lib_v2", "a", "bulk", rid)
+                before = self.lines()
+                self.assert_rejected(self.corrected("i900_lib_v2", rid, expect=1), "E-U1", before)
+                self.assertTrue(self.unresolved("i900_lib") and self.unresolved("i900_lib_v2"))
+                before = self.lines()
+                self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+                if end == "withdrawn":
+                    self.add("withdrawn", {"key": "i900_lib_v2", "reason": "子の作業が取り消された"})  # 終わり方2
+                else:
+                    code, out, err = self.take("i900_lib_v2", "a", end, rid)  # 終わり方1
+                    self.assertEqual(code, 0, err)
+                self.assertFalse(self.unresolved("i900_lib"))
+                self.approve(["i900_approve"])
+
+    def test_rewritten_away_key(self):
+        self.cj_round("i900_lib")
+        self.rewrite("i900_lib", "i900_lib_v2")
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "page", rid)
+        for via in ("page", "conversation", "child_pane"):
+            self.assert_take_rejected("E-B5", "i900_lib", "a", via, rid)
+        before = self.lines()
+        self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-U1", before)
+        self.add("withdrawn", {"key": "i900_lib", "reason": "記録だけ"})
+        self.assertTrue(self.unresolved("i900_lib"))  # 最後の key（書き直したカード）はまだ回収していない
+
+    def test_two_stage_rewrite_and_trace(self):
+        self.cj_round("i900_lib")
+        self.rewrite("i900_lib", "i900_lib_v2")
+        rid = self.answered_and_read(cannot_judge=["i900_lib_v2"])
+        self.cj("i900_lib_v2", rid)  # 書き直したカードでも分からない
+        self.rewrite("i900_lib_v2", "i900_lib_v3")
+        self.assertTrue(self.unresolved("i900_lib"))
+        rid = self.answered_and_read()
+        code, out, err = self.take("i900_lib_v3", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        self.add("sent", {"keys": ["i900_lib"], "kind": "answer", "to": "子 #900", "ref": "oe:1"})  # 元の key で送る
+        self.assertEqual(self.run_main("check", self.path)[0], 0)
+        code, out, err = self.run_main("trace", self.path, "--key", "i900_lib")
+        evs = [json.loads(l) for l in out.splitlines()]
+        self.assertIn(("collected", "i900_lib_v3"), [(e["type"], e.get("key")) for e in evs])
+        code, out, err = self.run_main("trace", self.path, "--key", "i900_lib_v3")
+        evs = [json.loads(l) for l in out.splitlines()]
+        self.assertIn(("sent", ["i900_lib"]), [(e["type"], e.get("keys")) for e in evs])
+        self.assertIn(("cannot_judge", "i900_lib"), [(e["type"], e.get("key")) for e in evs])
+
+    def test_two_cards_in_one_round(self):
+        self.cj_round("i900_lib", "i900_add")
+        self.assertTrue(self.unresolved("i900_lib") and self.unresolved("i900_add"))
+        self.assertFalse(self.unresolved("i900_pick"))
+
+    # 承認の記録と渡した記録（DJ-12 の2つ目の守り・H1）
+    def test_approval_needs_an_issue_tag(self):
+        before = self.lines()
+        for keys in (["approve_plan"], ["cockpit_i900_go"], ["sup_engine_i900_go"], ["i900_approve", "approve_plan"]):
+            self.assert_rejected(self.approve(keys, expect=1), "E-U2", before)
+        self.approve(["i900_approve"])
+        self.approve(["billing_i900_approve"])
+        self.add("recorded", {"keys": ["approve_plan"], "kind": "intake", "ref": "https://example.com/c/1"})
+
+    def test_approval_is_held_while_a_question_of_the_work_waits(self):
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        # 承認のカードを、cannot_judge を書く前に回収して止まった（read の組だけがある）
+        code, out, err = self.take("i900_approve", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+        # 承認のカードが別の問いのファイルにあっても、同じ作業なら止まる
+        self.add("asked", dict(self.ASK, keys=["i900_go"], file=".oe/question-900-2.json"))
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_go"], expect=1), "E-U1", before)
+        # ほかのリポジトリの同じ番号の作業は、別の作業として止めない
+        self.approve(["billing_i900_approve"])
+        # 説明を待つ問いの key を渡した記録は止める。同じ作業のほかの問いの答えは渡せる
+        before = self.lines()
+        err = self.add("sent", {"keys": ["i900_lib", "i900_add"], "kind": "answer", "to": "子 #900", "ref": "oe:2"}, expect=1)
+        self.assert_rejected(err, "E-U1", before)
+        self.add("sent", {"keys": ["i900_add"], "kind": "answer", "to": "子 #900", "ref": "oe:3"})
+
+    def test_bundled_file_only_holds_its_own_work(self):
+        self.add("asked", {"keys": ["i901_x", "cockpit_y"], "from": "統括", "file": ".oe/question-cockpit-1.json",
+                           "stops": False, "route": "board"})
+        self.answered_and_read(cannot_judge=["i901_x"])
+        self.approve(["i900_approve"])
+        before = self.lines()
+        self.assert_rejected(self.approve(["i901_ok"], expect=1), "E-U1", before)
+
+    # 問いの種類と書き直しの形（DJ-4・DJ-5）
+    def test_classes_shape(self):
+        before = self.lines()
+        for classes in ("design", {"i900_lib": "Design"}, {"i900_zzz": "design"}, {}):
+            with self.subTest(classes=classes):
+                self.assert_rejected(self.add("asked", dict(self.ASK, keys=["i900_lib"], classes=classes), expect=1), "E-F2", before)
+        self.add("asked", dict(self.ASK, keys=["i900_lib"], classes={"i900_lib": "design_choice"}))
+
+    def test_replaces_rules(self):
+        self.cj_round("i900_lib")
+        cases = [
+            ({"keys": ["i900_lib_v2", "i900_x"], "replaces": {"i900_lib_v2": "i900_lib", "i900_x": "i900_lib"}}, "E-F2"),
+            ({"keys": ["i900_lib"], "replaces": {"i900_lib": "i900_lib"}}, "E-F2"),
+            ({"keys": ["i900_other"], "replaces": {"i900_lib_v2": "i900_lib"}}, "E-R4"),   # 新しい key が keys に無い
+            ({"keys": ["i900_add"], "replaces": {"i900_add": "i900_lib"}}, "E-R4"),        # 前の行に出た key
+            ({"keys": ["i901_lib_v2"], "replaces": {"i901_lib_v2": "i900_lib"}}, "E-R4"),  # 前置き（作業）が違う
+            ({"keys": ["i900_pick_v2"], "replaces": {"i900_pick_v2": "i900_pick"}}, "E-R4"),  # 元の問いが受けていない
+        ]
+        for over, rule in cases:
+            with self.subTest(over=over):
+                before = self.lines()
+                self.assert_rejected(self.add("asked", dict(self.ASK, **over), expect=1), rule, before)
+        self.rewrite("i900_lib", "i900_lib_v2")
+        before = self.lines()
+        err = self.add("asked", dict(self.ASK, keys=["i900_lib_v9"], replaces={"i900_lib_v9": "i900_lib"}), expect=1)
+        self.assert_rejected(err, "E-R4", before)  # 同じ元の key を2つの asked で書き直さない
+
+    def test_rewritten_card_keeps_the_added_mark_until_collected(self):
+        self.cj_round("i900_lib")
+        self.rewrite("i900_lib", "i900_lib_v2")
+        pub = {"url": URL, "version": "2026-12-14 09:00 JST", "open": ["i900_lib_v2", "i900_add"], "held": []}
+        before = self.lines()
+        self.assert_rejected(self.add("published", dict(pub, added=[]), expect=1), "E-R5", before)
+        self.add("published", dict(pub, added=["i900_lib_v2"]))
+        rid = self.answered_and_read()
+        code, out, err = self.take("i900_lib_v2", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        self.add("published", dict(pub, added=[]))
+
+    # 「任せる」（DJ-15）
+    def test_delegate_writes_the_recommendation(self):
+        rid = self.answered_and_read()
+        code, out, err = self.take("i900_lib", "_delegate", "page", rid)
+        self.assertEqual(code, 0, err)
+        ev = json.loads(out)
+        self.assertEqual((ev["type"], ev["choice"], ev["delegated"]), ("collected", {"key": "a", "label": "A を使う"}, True))
+        # 推奨が選択肢の最初でないカードでも、推奨を書く
+        code, out, err = self.take("i900_approve", "_delegate", "child_pane", rid)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["choice"], {"key": "b", "label": "B を使う"})
+        code, out, err = self.take("i900_pick", "_delegate", "conversation", rid, "--rows", "候補1")
+        self.assertEqual(code, 0, err)
+        ev = json.loads(out)
+        self.assertEqual((ev["choice"]["key"], ev["delegated"], [r["no"] for r in ev["rows"]]), ("chosen", True, ["候補1"]))
+        self.assertEqual(self.run_main("check", self.path)[0], 0)
+
+    def test_delegate_rules(self):
+        rid = self.answered_and_read()
+        self.add("announced", {"url": URL, "bulk": ["i900_lib"], "added": []})
+        self.assert_take_rejected("一括の答えで _delegate は書かない", "i900_lib", "_delegate", "bulk", rid)
+        self.assert_take_rejected("E-B2", "i900_pick", "_delegate", "page", rid)  # 選んだ行を求める
+        code, out, err = self.take("i900_lib", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        before = self.lines()
+        self.assert_rejected(self.corrected("i900_lib", rid, choice="b", delegated=True, expect=1), "E-V2", before)
+        self.corrected("i900_lib", rid, choice="a", delegated=True)
+        self.raw({"type": "collected", "round": rid, "key": "i900_add", "no": "Q42", "title": "t",
+                  "recommend": {"key": "short", "label": "短い名前にする", "content": []},
+                  "choice": {"key": "long", "label": "長い名前にする"}, "note": "", "via": "page", "delegated": True})
+        self.assert_check_fails("E-V2")
 
 
 class TraceTest(Base):
