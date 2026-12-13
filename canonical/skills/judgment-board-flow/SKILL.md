@@ -535,7 +535,7 @@ python3 '<このスキルのフォルダ>/merge.py' merge <ワークスペース
 
 ここから下は、このスキルを作ったリポジトリ（ai-development-hub）での具体例である。上の規則は、この節が無くても成り立つ。
 
-- **決めた場所**: この流れは #466 の decision（`projects/orchestration-engine/docs/decisions/2026-10-24-decision-466-page-lifecycle-in-flow.md`）で決まり、#538 の decision（`projects/orchestration-engine/docs/decisions/2026-10-25-decision-538-judgment-board-flow.md`）でこのスキルの形を決めた。
+- **決めた場所**: この流れは #466 の decision（`projects/orchestration-engine/docs/decisions/2026-10-24-decision-466-page-lifecycle-in-flow.md`）で決まり、#538 の decision（`projects/orchestration-engine/docs/decisions/2026-10-25-decision-538-judgment-board-flow.md`）でこのスキルの形を決めた。「判断できない」と「任せる」の回収と聞き直しは、#755 の decision（`projects/orchestration-engine/docs/decisions/2026-12-14-decision-755-cannot-judge-choice.md`）で決めた。
 - **engine の独立**: このスキルは engine の部品で、#537（engine を独立したパッケージにしていく）でファイルを動かす段階で、engine と一緒に動かす対象である。いまのファイルの置き場は `canonical/skills/judgment-board-flow/` で、hub の sync が配る。
 - **統括が複数いるとき**: 置き場と合わせ方は #671 で決めた（engine の `oe register root --name`・`merge.py`）。判断ボードと見取り図の最終の形（1枚に合わせるか、別の仕組みにするか）は #702 で決める。
 - **まだ決めていないこと**: 「動いている作業」の表の中身と更新の決まり・長くなったときの切り替える点は #539、出し忘れと取りこぼしを知らせる道具は #540、SO のまとめをいつ作るかは #329、owner が統括に前もって任せた範囲をまとめるのは #541 で扱う。
