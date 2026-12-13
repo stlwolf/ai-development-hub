@@ -322,14 +322,18 @@ class State:
       受けた位置は、その key が最初に出た行である。
     - unresolved: chain のどれかの key が「判断できない」を受け、chain が終わっていない問い。終わるのは、chain の最後の key に
       withdrawn があるか、最後の key が書き直したカードで（自分は受けていない）collected があるか、最後の key が自分で受けたあとに
-      会話で名指しした collected（via が conversation）があるときだけである。訂正（corrected）では終わらない。"""
+      会話で名指しした collected（via が conversation）があるときだけである。どちらの collected も、その round の answered が
+      待ち始めた位置（書き直したカードの asked・自分で受けた位置）より後で、その回の組にその key が無いものだけを数える。
+      訂正（corrected）では終わらない。"""
 
     def __init__(self):
         self.n = 0
         self.prev = {}        # 新しい key -> 元の key
         self.next = {}        # 元の key -> 新しい key
         self.cj = {}          # key -> 「判断できない」を受けた位置
-        self.collected = {}   # key -> [(位置, via)]
+        self.collected = {}   # key -> [(位置, via, round, その round の answered の位置)]
+        self.asked_at = {}    # 書き直したカードの key -> その asked の位置
+        self.answered_at = {}  # answered の id -> 位置
         self.withdrawn = set()
         self.cj_events = set()  # (round, key)
         self.cj_keys = set()    # cannot_judge の出来事を書いた key
@@ -354,8 +358,10 @@ class State:
             for new, old in (ev.get("replaces") or {}).items():
                 self.prev[new] = old
                 self.next[old] = new
+                self.asked_at[new] = i
         elif t == "answered":
             self.answered.add(ev.get("id"))
+            self.answered_at[ev.get("id")] = i
         elif t == "read":
             self.read_rounds.add(ev.get("round"))
             ks = ev.get("cannot_judge") or []
@@ -367,7 +373,8 @@ class State:
             self.cj_events.add((ev.get("round"), ev.get("key")))
             self.cj_keys.add(ev.get("key"))
         elif t == "collected":
-            self.collected.setdefault(ev.get("key"), []).append((i, ev.get("via")))
+            rnd = ev.get("round")
+            self.collected.setdefault(ev.get("key"), []).append((i, ev.get("via"), rnd, self.answered_at.get(rnd)))
         elif t == "withdrawn":
             self.withdrawn.add(ev.get("key"))
         return self
@@ -384,7 +391,19 @@ class State:
 
     def collected_after_cj(self, key, vias=None):
         at = self.cj.get(key)
-        return any(i > at and (vias is None or via in vias) for i, via in self.collected.get(key, [])) if at is not None else False
+        if at is None:
+            return False
+        return any(i > at and self.after(key, rnd, rp, at) and (vias is None or via in vias)
+                   for i, via, rnd, rp in self.collected.get(key, []))
+
+    def after(self, key, rnd, rp, since):
+        """round（answered の位置 rp）が since より後で、その回の組に key が無いか。"""
+        return rp is not None and rp > since and key not in self.round_cj.get(rnd, set())
+
+    def waiting_since(self, key):
+        """key が答えを待ち始めた位置（書き直したカードの asked と、自分で「判断できない」を受けた位置の遅いほう）。無ければ None。"""
+        at = [p for p in (self.asked_at.get(key), self.cj.get(key)) if p is not None]
+        return max(at) if at else None
 
     def ended(self, chain):
         last = chain[-1]
@@ -392,7 +411,8 @@ class State:
             return True
         if last in self.cj:
             return self.collected_after_cj(last, ("conversation",))
-        return len(chain) > 1 and bool(self.collected.get(last))
+        since = self.asked_at.get(last, -1)
+        return len(chain) > 1 and any(self.after(last, rnd, rp, since) for _i, _via, rnd, rp in self.collected.get(last, []))
 
     def unresolved(self, key):
         c = self.chain(key)
@@ -415,11 +435,8 @@ def state_of(known):
 
 
 def state_of_entries(entries):
-    st = State()
-    for _l, obj, _r in entries:
-        if isinstance(obj, dict):
-            st.add(obj)
-    return st
+    """台帳の検査を通った行だけから State を作る（誤りのある行の形を State に渡さない）。"""
+    return state_of(check_ledger(entries)[1])
 
 
 def check_rules(ev, where, known, errors, warnings=None):
@@ -723,10 +740,13 @@ def check_collect_state(args, st, errors):
             errors.append("E-B5 --choice: %s は、この回の read の「判断できない」の組（cannot_judge）に無い" % key)
         if key in st.cj_keys:
             errors.append("E-B5 --choice: %s の cannot_judge はもう書いてある（書き直したカードを出すまで数え直さない）" % key)
+    elif args.round in st.answered and st.waiting_since(key) is not None and st.answered_at[args.round] < st.waiting_since(key):
+        errors.append("E-B5 --round: この回は、%s が答えを待ち始めた（「判断できない」を受けた・書き直したカードを出した）より前の"
+                      "答えなので、回収しない（説明のあとに名指しされた答えは、そのあとの回で回収する）" % key)
     elif key in st.cj:
         if key in st.round_cj.get(args.round, set()):
             errors.append("E-B5 --round: %s は、この回の「判断できない」の組にあるので、同じ回に答えを書かない"
-                          "（説明のあとに名指しされた答えは、次の回で回収する）" % key)
+                          "（説明のあとに名指しされた答えは、そのあとの回で回収する）" % key)
         elif args.via != "conversation":
             errors.append("E-B5 --via: %s は「判断できない」を受けて説明を待っている。答えは、会話で名指しされたものだけを書く" % key)
     elif len(chain) > 1 and not st.collected.get(key) and args.via == "bulk":
@@ -781,7 +801,10 @@ def build_collected(page, args, entries):
             rows = select_rows(card, tables, page.get("kind"), wanted, errors)
     elif args.rows is not None:
         errors.append("E-B2 --rows: %s は一覧から選ぶカードでない（select が無い）" % args.key)
-    check_collect_state(args, state_of_entries(entries), errors)
+    ledger_errors, known = check_ledger(entries)
+    if ledger_errors:
+        return None, ["台帳に誤りがあるので書き足さない（先に check で直す）"] + ledger_errors
+    check_collect_state(args, state_of(known), errors)
     if errors:
         return None, errors
     head = {"round": args.round, "key": args.key, "no": no, "title": card.get("title", ""),

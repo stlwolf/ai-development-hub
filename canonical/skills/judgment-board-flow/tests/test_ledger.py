@@ -798,6 +798,45 @@ class CannotJudgeTest(Base):
         self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
         self.approve(["i901_approve"])
 
+    def test_answer_of_a_round_before_the_wait_is_refused(self):
+        # 前の回の答えでは、あとで「判断できない」を受けた問いも、書き直したカードも終わらせない（Copilot の指摘）
+        old = self.answered_and_read()
+        self.cj_round("i900_lib")
+        self.assert_take_rejected("E-B5", "i900_lib", "b", "conversation", old)
+        self.rewrite("i900_lib", "i900_lib_v2")
+        self.assert_take_rejected("E-B5", "i900_lib_v2", "a", "page", old)
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+        # 道具を通さずに古い回の答えを書いても、解決したとは数えない
+        self.raw({"type": "collected", "round": old, "key": "i900_lib_v2", "no": "Q44", "title": "t",
+                  "recommend": {"key": "a", "label": "A を使う", "content": []},
+                  "choice": {"key": "a", "label": "A を使う"}, "note": "", "via": "page"})
+        self.assertTrue(self.unresolved("i900_lib"))
+        new = self.answered_and_read()
+        code, out, err = self.take("i900_lib_v2", "a", "page", new)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.unresolved("i900_lib"))
+
+    def test_answer_of_the_round_that_put_the_key_in_its_set_does_not_resolve(self):
+        self.cj_round("i900_lib")
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])  # 次の回もページに「判断できない」が残っている
+        self.raw({"type": "collected", "round": rid, "key": "i900_lib", "no": "Q41", "title": "t",
+                  "recommend": {"key": "a", "label": "A を使う", "content": []},
+                  "choice": {"key": "b", "label": "B を使う"}, "note": "", "via": "conversation"})
+        self.assertTrue(self.unresolved("i900_lib"))
+
+    def test_malformed_row_does_not_crash_collect_or_trace(self):
+        rid = self.answered()  # read の無い回: 状態から決める誤り（E-B4）より先に、台帳の誤りで止まること
+        self.raw({"type": "asked", "keys": ["i900_x"], "from": "x", "file": "f", "stops": True, "route": "board",
+                  "replaces": ["i900_x"]})
+        code, out, err = self.run_main("trace", self.path, "--key", "i900_lib")
+        self.assertEqual(code, 0, err)
+        code, out, err = self.take("i900_lib", "a", "page", rid)
+        self.assertEqual(code, 1, err)
+        self.assertIn("台帳に誤りがある", err)
+        self.assertNotIn("E-B4", err)
+        self.assertNotIn("Traceback", err)
+
     def test_two_cards_in_one_round(self):
         self.cj_round("i900_lib", "i900_add")
         self.assertTrue(self.unresolved("i900_lib") and self.unresolved("i900_add"))
