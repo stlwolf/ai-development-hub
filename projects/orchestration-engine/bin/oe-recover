@@ -4,6 +4,11 @@
 # 設計の正本は projects/orchestration-engine/docs/plans/2026-11-08-plan-355-supervisor-recovery.md（DJ-1〜DJ-11・H1）。
 # 前任が応答できる計画的な交代は oe-handoff の担当で、この verb は前任が応答しない場合だけを扱う。
 #
+# 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え
+# （同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。--board の席の宣言の置き場が付け替えで
+# 閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す。名前が要るワークスペースの名前の無い統括には、名前を
+# 付ける案内を診断として出す（済んでいない工程には入れず、終了コードは変えない）。
+#
 # usage:
 #   oe-recover [-w <workspace>] [--board <path>] [--lease <lease_id> [--owner-confirmed]]
 #   oe-recover hint [-w <workspace>] [--all]
@@ -264,6 +269,30 @@ if ! CUR="$(oe_lease_get "$LID" 2>/dev/null)"; then
   next_ "owner が oe-recover hint -w <workspace> で、いまある lease を確かめます。"
   finish 1
 fi
+# 統括の lease なら、名前を読む前に記録の横のロックを待たずに試して持つ（#727・DJ-3 の「いつまで持つか」。登記を書き終える
+# まで持つ）。付け替えが走っていれば、binding を張り替える前に止まる。途中で止まった付け替えは、binding を張り替えたあと、
+# 席の宣言を扱う段より前で止まる（下の 6-0）。ロックの中で lease を読み直す。
+RN_STATE=""
+if [ "$(printf '%s' "$CUR" | jq -r '.kind')" = "supervisor" ] && declare -F oe_rename_verb_hold >/dev/null 2>&1; then
+  RN_WS="$(printf '%s' "$CUR" | jq -r '.workspace // ""')"
+  rnrc=0; oe_rename_verb_hold "$RN_WS" "$LID" 2>/dev/null || rnrc=$?
+  case "$rnrc" in
+    0)  RN_STATE="$(oe_rename_state "$RN_WS" "$LID")" || RN_STATE="" ;;
+    75) RN_STATE="$(oe_rename_state "$RN_WS" "$LID" busy)" || RN_STATE="" ;;
+    *)  sit "lease ${LID} の統括の名前の付け替えの記録の横のロックを確かめられません（$(oe_supervisor_rename_journal lockfile "$RN_WS" "$LID" 2>/dev/null)）。"
+        notw "何も書いていません。"
+        next_ "統括が、ロックのファイルの置き場（${RN_WS}/.oe/）を読み書きできるかを確かめてから、oe-recover をもう一度打ちます。"
+        finish 1 ;;
+  esac
+  case "${RN_STATE%%$'\037'*}" in
+    running|unknown)
+      while IFS= read -r rnl; do [ -n "$rnl" ] && sit "$rnl"; done <<< "$(oe_rename_state_text "$RN_STATE")"
+      notw "何も書いていません（binding も張り替えていません）。"
+      next_ "統括が、付け替えが終わるのを待つか、記録を確かめてから、oe-recover をもう一度打ちます。"
+      finish 1 ;;
+  esac
+  CUR="$(oe_lease_get "$LID" 2>/dev/null)" || { sit "lease ${LID} の記録を読み直せません。"; notw "何も書いていません。"; finish 1; }
+fi
 KIND="$(printf '%s' "$CUR" | jq -r '.kind')"; LABEL="$(printf '%s' "$CUR" | jq -r '.label')"
 # 登記に書く label は、名前のある統括なら `<label> <統括の名前>`（#671 DJ-8・実装SO の指摘。lease の label は変えない）。
 REGLABEL="$LABEL"; SNAME="$(printf '%s' "$CUR" | jq -r '.supervisor_name // ""')"
@@ -298,6 +327,15 @@ if [ "$SRC" != "session_id の照合" ]; then
   fi
 fi
 sit "自分の lease は ${LID}（${KIND}・${LABEL}・generation ${GEN}）です（${SRC}で決めました）。"
+# 名前が要るワークスペース（#727・DJ-1）の名前の無い統括には、名前を付ける案内を診断として出す。済んでいない工程には入れない
+# （入れると exit 1 になる）。復帰は止めない。
+if [ "$KIND" = "supervisor" ] && [ -z "$SNAME" ] && declare -F oe_lease_name_required >/dev/null 2>&1 \
+   && NREQ="$(oe_lease_name_required "$LWS" 2>/dev/null)"; then
+  sit "診断: $(oe_lease_name_required_hint "$LWS" "$NREQ")。"
+fi
+if [ "${RN_STATE%%$'\037'*}" = "closed" ]; then
+  while IFS= read -r rnl; do [ -n "$rnl" ] && sit "$rnl"; done <<< "$(oe_rename_state_text "$RN_STATE")"
+fi
 
 # --- 3 復帰のロック（同じ lease の復帰を同時に2つ走らせない・S-3）---
 # 取り方と、置き去りのロックの引き取り方は lib/lease.sh の _oe_lease_lock と同じにする（持ち主が死んだロックと、
@@ -423,12 +461,38 @@ emit_and_finish() {
   finish 1
 }
 
+# --- 6-0 途中で止まった統括の名前の付け替え（#727・DJ-3）---
+# binding は張り替えたので、同じ会話で付け替えを打ち直せる。席の宣言と登記は、付け替えを戻すか終えるまで書かない。
+if [ "${RN_STATE%%$'\037'*}" = "stopped" ]; then
+  while IFS= read -r rnl; do [ -n "$rnl" ] && sit "$rnl"; done <<< "$(oe_rename_state_text "$RN_STATE")"
+  notw "board と registry（統括の名前の付け替えが途中なので書かない）。"
+  next_ "統括が付け替えを戻すか終えたあと、出たパスの席の宣言を --board に渡して oe-recover をもう一度打ちます。"
+  undone "rename"
+  emit_and_finish
+fi
+
 # --- 6-1 board の現統括の表示（統括の lease のときだけ）---
 if [ "$KIND" = "supervisor" ]; then
+  RN_MOVED=""
+  if [ -n "$BOARD" ] && declare -F oe_supervisor_moved_path >/dev/null 2>&1; then
+    RN_MOVED="$(oe_supervisor_moved_path "$BOARD" 2>/dev/null && printf x)" || RN_MOVED=""
+  fi
   if [ -z "$BOARD" ]; then
     sit "board の場所が分からないので、現統括の表示を書き換えていません。"
     notw "board（場所が分からない）。"
     next_ "統括が oe-recover --board <board のパス> をもう一度打ちます（OE_BOARD_FILE でも渡せます）。"
+    undone "board"
+  elif [ -n "$RN_MOVED" ]; then
+    # 付け替えで閉じた置き場の席の宣言（#727・DJ-10）。在っても無くても書き換えない（古いパスに作り直された形も止める）。
+    RN_MOVED="${RN_MOVED%x}"; RN_MOVED="${RN_MOVED%$'\n'}"
+    if [ -n "$RN_MOVED" ]; then
+      sit "board（${BOARD}）は、統括の名前の付け替えで移りました。新しい席の宣言は ${RN_MOVED} です。"
+      next_ "統括が oe-recover --board ${RN_MOVED} をもう一度打ちます。"
+    else
+      sit "board（${BOARD}）の置き場は、統括の名前の付け替えで閉じています。新しい席の宣言のパスは、閉じた印から読めませんでした。"
+      next_ "統括が .oe/supervisors/<新しい名前>/ の席の宣言を --board に渡して、oe-recover をもう一度打ちます。"
+    fi
+    notw "board（付け替えで閉じた置き場なので書き換えない）。"
     undone "board"
   elif [ ! -r "$BOARD" ] || [ ! -w "$BOARD" ]; then
     sit "board（${BOARD}）を読めないか書けません。"
@@ -533,6 +597,9 @@ else
     fi
   done
 fi
+
+# 記録の横のロックは、登記を書き終えたので外す（#727・持っていなければ何もしない）。
+if declare -F oe_rename_jlock_release >/dev/null 2>&1; then oe_rename_jlock_release; fi
 
 # --- 6-3 古い子（registry にだけ居て lease の記録に居ない子）の一覧（DJ-5）---
 if [ -n "$SPID" ] && [ -n "${OE_DELEGATE_STATE_DIR:-}" ] && [ -d "$OE_DELEGATE_STATE_DIR" ]; then

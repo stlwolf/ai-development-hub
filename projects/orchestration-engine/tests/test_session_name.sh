@@ -237,6 +237,36 @@ expect B "T11 制御文字を除く" "cockpit[31m myrepo"
 # 要求の書き手は、足りない引数で書かない
 if req "" "X:1" "n"; then ng B "書き手: session_id が空なら書かない" "rc=0"; else ok B "書き手: session_id が空なら書かない"; fi
 
+# #727（DJ-7）: 要求の ID に統括の名前を足す。古い形の ID の要求は、名前が全文で一致するときだけ「ある」と扱う
+same B "ID: 名前があれば lease:generation:名前" "LZ:3:alpha" "$(oe_session_title_request_id LZ 3 alpha)"
+same B "ID: 名前が無ければいままでと同じ lease:generation" "LZ:3" "$(oe_session_title_request_id LZ 3)"
+if oe_session_title_request_id LZ "" >/dev/null 2>&1; then ng B "ID: generation が空なら rc 2" "rc=0"; else ok B "ID: generation が空なら rc 2"; fi
+hasr() { if OE_SESSION_TITLE_DIR="$H/.claude/state/session-title" oe_session_title_has_request "$@"; then echo yes; else echo no; fi; }
+req sid-r1 "LZ:3:alpha" "cockpit myrepo alpha gen3"
+same B "has: 同じ ID はある" "yes" "$(hasr sid-r1 "LZ:3:alpha")"
+same B "has: 名前の違う ID は無い" "no" "$(hasr sid-r1 "LZ:3:beta")"
+req sid-r2 "LZ:3" "cockpit myrepo alpha gen3"
+same B "has: 受け付ける名前を渡さなければ古い形の ID はいままでどおり別の要求" "no" "$(hasr sid-r2 "LZ:3:alpha")"
+same B "has: 古い形の ID で名前が全文で一致すればある（代つき）" "yes" "$(hasr sid-r2 "LZ:3:alpha" "cockpit myrepo alpha gen3" "cockpit myrepo alpha")"
+req sid-r3 "LZ:3" "cockpit myrepo alpha"
+same B "has: 古い形の ID で名前が全文で一致すればある（代なし）" "yes" "$(hasr sid-r3 "LZ:3:alpha" "cockpit myrepo alpha gen3" "cockpit myrepo alpha")"
+req sid-r4 "LZ:3" "cockpit alpha gen3"
+same B "has: リポジトリ名と統括の名前が同じ語でも、名前の無いころの要求を取り違えない" "no" "$(hasr sid-r4 "LZ:3:alpha" "cockpit alpha alpha gen3" "cockpit alpha alpha")"
+req sid-r5 "LZ:2" "cockpit myrepo alpha gen2"
+same B "has: generation が違う古い形の ID は無い" "no" "$(hasr sid-r5 "LZ:3:alpha" "cockpit myrepo alpha gen2" "cockpit myrepo alpha")"
+req sid-r6 "LY:3" "cockpit myrepo alpha gen3"
+same B "has: lease が違う古い形の ID は無い" "no" "$(hasr sid-r6 "LZ:3:alpha" "cockpit myrepo alpha gen3")"
+same B "has: 古い形の ID を渡したときは、受け付ける名前があっても前の形の判定だけ" "no" "$(hasr sid-r2 "LZ:4" "cockpit myrepo alpha gen3")"
+printf '{"format":1,"request_id":"LZ:3","name":""}' > "$H/.claude/state/session-title/sid_r7.json"
+same B "has: name が空の古い形の要求は無い（hook が無視する）" "no" "$(hasr sid-r7 "LZ:3:alpha" "")"
+# 名前を付け替えると ID が変わるので、hook は次のプロンプトで名前を付け直す
+req sid-r8 "LZ:3" "cockpit myrepo gen3"
+run sid-r8 "$REPO" ""
+expect B "付け替えの前: 名前の無い統括の要求の名前" "cockpit myrepo gen3"
+req sid-r8 "$(oe_session_title_request_id LZ 3 alpha)" "$(oe_session_title_supervisor_name "$REPO" 3 alpha)"
+run sid-r8 "$REPO" "cockpit myrepo gen3"
+expect B "付け替えのあと: ID が変わったので hook が名前を付け直す" "cockpit myrepo alpha gen3"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 i=0
 while (( i < 2 )); do

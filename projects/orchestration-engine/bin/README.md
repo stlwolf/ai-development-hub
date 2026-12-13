@@ -215,10 +215,17 @@ oe-list
 ```bash
 oe-register root [--label <#N|name>] [--name <supervisor_name>] [-w WORKSPACE] [--force]
 oe-register link <%N> [--label <#N|name>] [-w WORKSPACE] [--force]
+oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE] [--dry-run]
 ```
 
 - `root` … 自ペイン（`$TMUX_PANE`）を `parent_pane=""` の root entry として登記（手動起動の統括を可視化）
-- `--name`（#671）… 統括の名前（`supervisor_name`）。同じリポジトリに統括が複数いるとき、2人目以降に付ける。登記を書く前に名前つきの lease を確保し、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば、登記も lease も書かずに exit 1 で止まる。登記の label は `cockpit <名前>`、セッション名は `cockpit <リポジトリ名> <名前>` になり、lease の label は `cockpit` のまま。`--name` を省いた再登記は自分の lease の名前を引き継ぎ、名前の付け替えはしない。名前の無い統括が同じワークスペースに2人目として席を取ると、止めずに警告だけ出す（文書の置き場が重なる）
+- `--name`（#671）… 統括の名前（`supervisor_name`）。同じリポジトリに統括が複数いるとき、2人目以降に付ける。登記を書く前に名前つきの lease を確保し、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば、登記も lease も書かずに exit 1 で止まる。登記の label は `cockpit <名前>`、セッション名は `cockpit <リポジトリ名> <名前>` になり、lease の label は `cockpit` のまま。`--name` を省いた再登記は自分の lease の名前を引き継ぎ、名前の付け替えはしない。名前の無い統括が同じワークスペースに2人目として席を取ると、止めずに警告だけ出す（文書の置き場が重なる）。**#727 から**、名前の無い `root` も、lease を作れる環境（`CLAUDE_PID` と `CLAUDE_CODE_SESSION_ID` がある）では登記の前に lease を作る。名前が要るワークスペース（名前のある開いた統括がいる・名前の無い置き場を付け替えで閉じた・名前の無い統括の付け替えの途中）では、名前の無い lease を作らず、登記も書かずに exit 1 で止まり、目的ごとに打つものを出す（交代の後継なら `oe-handoff take`、新しく立てるなら `--name`、いまいる統括に名前を付けるなら `oe-register rename`）。`.oe/supervisors/` があるかは判定に使わない（統括をやめたあともフォルダは残るので、使うと、一度2人目がいたリポジトリが名前の無い1人に戻れなくなる）。lease のある名前の無い統括が打ち直したときは止めずに、名前を付ける案内を出す
+- `rename`（#727）… 統括の名前を付ける・付け替える。**統括本人が自分の Bash から打ち、終わるまで待つ**（打っているあいだ、判断ボードのファイルや引き継ぎ文書をほかのツールで並べて書かない。手の書き込みはロックを取らないので、閉じた側に残りうる）。`--board` にはいまの席の宣言を渡す。本人であること（binding・ペインのフォアグラウンド・ワークスペース）と、断る条件（交代の途中・席の宣言が自分のペインを指していない・名前が重なるか予約されている・同じワークスペースにほかの名前の無い開いた統括がいる・移すファイルをほかの統括の退任の申告が指している）を確かめてから、付け替えの記録（`.oe/.supervisor-rename-<lease_id>.json`）を置き、統括の作業層のファイルを作業用のフォルダへ写し、名前のロックの中で新しい置き場（`.oe/supervisors/<新しい名前>/`）へ一度に移して、lease の名前を書き換える（**ここが境**）。境のあとで、元のファイルを閉じた名前（`<ファイル名>.renamed-to-<新しい名前>`）に変え、元の置き場に閉じた印（`.renamed-to`）を書き、セッション名の要求と登記の label を新しい名前にする
+  - 移すのは、決まった名前の通常のファイル（席の宣言・引き継ぎ文書・判断ボードのデータと台帳・見取り図など。集合は `lib/supervisor-dir.sh` の `oe_supervisor_owned_files`）だけである。子への書面・報告・問い・承認の記録と、写し（`*.bak-*`）は元の置き場に残る。カードの key と番号は変えない
+  - 境の前で失敗するか落ちたら、同じコマンドの打ち直しがこの回の作ったものを消して、もとの名前に戻す。境のあとで止まったら、打ち直しが残りを終える。止まっているあいだは、同じワークスペースの判断ボードの合わせ直しと、その統括の `oe-handoff`・`oe-recover`・`oe-lease close` が止まり、誰が何を打てば解けるかを出す。`--dry-run` は確かめた結果と移す一覧と、途中の記録があればその状態を出し、何も書かない
+  - 終わったら、新しい置き場のパスと、生きた子と、子に伝える1行の案を出す。判断ボードを公開しているなら、付け替えのあとの最初の公開は URL を渡す（ページのファイルのパスが変わるため・`judgment-board-flow` の12節）
+  - 名前のある統括を付け替えても、古い名前のフォルダは閉じた印とともに残るので、古い名前は予約されたままで使えない
+  - exit: 0 付け替えた（表示の反映まで済んだ）/ 1 止まった（断った・戻した・境のあとで止まった・ほかの付け替えが走っている。どれかを出力に書く）/ 2 呼び方の誤り。手順の番号と試験用の差し替えは `lib/supervisor-rename.sh` の冒頭にある
 - `link <%N>` … 相手 %N を自分の下の子として登記（spawn を経ない委譲関係の登記）
 - guard（verb 側・横取り/事故防止）: `link` は target 非生存 / `%self`（self-cycle）/ 生存する別親の子 → 拒否（`--force` で reparent）・orphan は引き取り可・既に自分の子は冪等。`root` は生きた親を持つ委譲子の自己 root 化を拒否（`--force` で明示 re-root）
 - `--label` は LF/CR を fail-fast 拒否。tmux 内必須（`TMUX_PANE`）・jq 必須
@@ -300,6 +307,8 @@ oe-handoff retire  [-w WORKSPACE] [--board <path>] [--handoff <path>] [--execute
 
 **統括が複数いるとき（#671）**: 名前のある統括（`oe-register root --name`）の引き継ぎ文書の既定は `<workspace>/.oe/supervisors/<名前>/handoff.md` で、名前の無い統括はいまの `<workspace>/.oe/handoff.md` のまま。名前は verb が扱う lease から取る（start・retire は自分の lease、prepare は自分のプロセスを binding に持つ lease・#710）。take は既定を使わず、`--handoff` を必須にする（#710）。名前のある統括がいるワークスペースで lease を確かめられないときは、旧い既定に落とさずに止まる（`--handoff` で渡す）。take・retire は、席の宣言（board）の置き場と lease の統括の名前が合わなければ何も書かずに止まる（名前のある統括の席の宣言は `.oe/supervisors/<名前>/` に置く）。名前のある統括の自己登記と交代のイベントの label は `cockpit <名前>`。自己申告の処分の語に `担当外`（同じリポジトリのほかの統括の PR と worktree）がある。lib: `supervisor-dir.sh`。
 
+**統括の名前の付け替え（#727）**: 4つの工程はどれも、lease を決めた直後で最初の書き込みより前に、その lease の付け替えの記録を見る。付け替えが走っているか途中で止まっていれば何も書かずに止まり、誰が何を打てば解けるかを出す（`take` は、後継が前任の付け替えを打てないので、前任に打ってもらうか、前任が終わっていれば owner に確かめてから `oe-lease bind --owner-confirmed` で lease を自分に結んで打つ案内を出す）。段が `closed`（付け替えは済み、表示の反映が残っている）なら診断を出して続ける（`retire` は「後継が引き受けるもの」の節に出す）。`prepare` と `start` は、引き継ぎ文書の名前が `.` で始まるときと、付け替えで閉じた置き場の閉じた名前のときに止まり、新しいパスを出す。名前のある統括の後継が `take` で書くセッション名の要求の ID は `<lease_id>:<generation>:<名前>` である。名前が要るワークスペースで名前の無い統括の後継が `take` を打つと、名前を付ける案内を診断として出す（止めない）。
+
 関連 lib: `seat.sh`（席の解決・張替・検算）/ `handoff-state.sh`（機械で取れる状態の収集・read-only）/ `delegate-registry.sh`（登記）/ `event-bus.sh`（交代イベント）。テンプレート: `../templates/handoff.md.template`。
 
 ---
@@ -322,13 +331,14 @@ oe-lease adopt [--dry-run]
 
 - 言葉: **lease** は人が入れ替わっても続く持ち場（統括の lease・委譲1件の lease）。**generation** はその lease に座った1つの会話で、交代でだけ進む（resume では進まない）。**binding** は generation と、いまその会話を動かしているプロセス（pid・開始時刻・コマンド名）の結び付き
 - `create --root` … 手で立てた統括が自分の Bash から打つ。lease を作り、自分（`CLAUDE_PID`）を binding に書き、自分の `CLAUDE_CODE_SESSION_ID` を登録する
-- `--name`（#671・`create --root` だけ）… 統括の名前（`supervisor_name`）を lease に付ける。名前の確かめから作成までを全 lease に共通のロック（`.names.lock`）で囲み、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば作らずに exit 11 で止まる。自分の lease がもうあって名前が違えば付け替えずに exit 11。名前の形は `lib/supervisor-dir.sh`（英小文字で始まり英小文字・数字・`-` の24文字まで・`cockpit` と `i<数字>` は断る）
+- `--name`（#671・`create --root` だけ）… 統括の名前（`supervisor_name`）を lease に付ける。名前を確かめてから作るまでを全 lease に共通のロック（`.names.lock`）で囲み、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば作らずに exit 11 で止まる。自分の lease がもうあって名前が違えば付け替えずに exit 11。名前の形は `lib/supervisor-dir.sh`（英小文字で始まり英小文字・数字・`-` の24文字まで・`cockpit` と `i<数字>` は断る）。**#727 から**、`--name` の無い統括の lease も同じロックの中で作り、名前が要るワークスペース（`oe-register` の節）では作らずに exit 11 で止まる。名前が違って止まるときは、`oe-register rename` の打ち方を出す
 - `bind` … 本人が自分の Bash から打つ。いまの generation の binding を自分に張り替え（前の binding が生きていないと確かめられたときか、もう自分のときだけ）、session_id を登録する。統括の lease を会話の記録の lease_id で名乗るときは `--owner-confirmed` を求める
 - `whoami` … `OE_LEASE_ID`・`OE_GENERATION` か、自分の `CLAUDE_CODE_SESSION_ID` で自分の lease を出す
 - `resolve` … いまの generation の binding と照らしたペインを出す（照らせなければ出さない）
+- `close` … lease を閉じる。統括の lease に付け替えの記録があれば（#727）、付け替えが走っているか途中で止まっているあいだは閉じずに exit 13 で止まる。段が `closed` なら、閉じたあとで記録を消す
 - `gc` … 閉じた lease と古い heartbeat の sidecar を消す（`.hb.*` は触らない・既定 30 日）
 - `adopt` … 一度だけの取り込み。いまの tmux server の registry の記録ごとに lease を作り、registry の親子から親を書く。2回走らせても増えない
-- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う）
+- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner に確かめる） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
 - **退任の申告**（`retire_declaration`・#710）は、統括が交代のために席を空けるとき、いまの generation に書く記録である（書いた時刻・期限・binding の pid と開始時刻・引き継ぎ文書の絶対パス）。書くのは `oe handoff prepare` で、書けるのは binding 本人だけである。`oe handoff take` はこれを確かめてから generation を進め、lib の `oe_lease_advance` の planned は、有効な退任の申告が無いか文書が違えば 12 を返して何も書かない。退任した generation の退任の申告は記録に残る
 - 記録の検証は `scripts/validate-lease.sh`（`schemas/oe-lease.schema.json`）
 
@@ -358,6 +368,7 @@ verb がすること:
 - 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。
 - 最後に `supervisor_recovery` の event を1行書く。`complete: false` の行は「復帰の変換が終わっていない」である。
 - 止まったとき（前の claude が生きている・lease が決まらない・退任している など）は、「いまの状況」「書いたもの・書かなかったもの」「次にやること」の3つを出す。前の claude が生きているときは閉じない。どのペインのフォアグラウンドにいるかを確かめられたときだけ `tmux kill-pane -t %N` を案内し、閉じるのは owner である。
+- 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え（同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。`--board` の席の宣言の置き場が付け替えで閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す（そのパスを `--board` に渡して打ち直す）。名前が要るワークスペースの名前の無い統括には、名前を付ける案内を診断として出す（済んでいない工程には入れない）。
 - exit: 0 復帰が済んだ / 1 止まった・済んでいない工程が残った / 2 呼び方の誤り・前提の不足。何度打っても同じ結果になるので、止まったら直してからもう一度打つ。
 
 関連 lib: `lease.sh`（`oe_lease_claim` と `rebinds`）・`seat.sh`（`oe_seat_rewrite` の註の種類 `recover`）・`delegate-registry.sh`（`oe_reg_record`）・`event-bus.sh`（`supervisor_recovery`・`delivery_held`）

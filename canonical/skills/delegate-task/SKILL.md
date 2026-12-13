@@ -223,6 +223,7 @@ oe register link "%37" --label "#150"
 
 - `link` の guard: target 非生存 / `%self` / 生存する別親の子 → 拒否（他人の子の横取り防止・`--force` で reparent）。orphan（親 gone）は引き取り可・既に自分の子は冪等
 - `root` の guard: 生きた親を持つ委譲子の自己 root 化（cold-start 手順の誤実行など）は拒否（detach 防止・`--force` で明示 re-root）
+- `root` は統括の lease も作る（#727）。同じリポジトリに名前のある統括が開いているか、名前の無い置き場を統括の名前の付け替えで閉じたリポジトリでは、名前の無い `root` は登記も lease も書かずに止まる。そのときは `--name <統括の名前>` を付けて打つ（例: `oe register root --label "#N" --name <名前>`。名前は英小文字で始まり、英小文字・数字・`-` の24文字まで）。付けた名前のフォルダ（`.oe/supervisors/<名前>/`）は、統括をやめたあとも名前の予約として残る。名前の決まりは `doc-flow-guardrail` の③の手順4 にある
 - 登記後は `oe send "#N"` / `oe-list` / `oe-tree` が通常どおり解決する（registry の record を書くだけ・既存挙動は不変）
 
 ---
