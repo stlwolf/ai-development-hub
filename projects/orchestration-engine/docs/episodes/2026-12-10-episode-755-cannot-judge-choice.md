@@ -150,3 +150,29 @@ owner が判断ボードで答え、統括が答えを送ってきた。plan の
 昇格の印: owner が推奨と違う案を選んだとき、SO の周で足した細部（今回は `siblings` と `blocked`）のどれが「選ばれなかった案の部品」で、どれが「どの案でも要る部品」（今回は `read` の組）かを、plan の段階で分けて書いておくと、答えを入れる直しが小さくなる
 
 統括は、H2 のボタンの並びと色を変更と判定し、owner の再承認を判断ボードで求めた。私は「判断できないと同じしくみ」から導けるとして補正に置いたが、申告に「owner に見える細部」と書いた所がそのまま変更の理由になった。級の決まりの「迷ったら重い側に置く」に照らすと、自分で owner に見えると書いた細部は、はじめから変更として申告するほうがよかった。
+
+## GATE I0: PR #759 のあとに rebase し、変更の前の件数を残す（2026-12-14）
+
+PR #759 は 2026-12-13T18:37Z にマージされた（master `9745f9a`）。2つのスキルで PR #759 が変えたのは、`judgment-board-flow` の `ledger.py`（`cmd_add` と `cmd_collect` の本体を判断ボードの書き込みのロックの中に入れる `guard`）・`merge.py`・新しい `boardlock.py`・`SKILL.md` とテストで、`html-one-pager` は変えていない。plan が前提にしていた形と同じである。`build_collected` はロックの中で呼ばれるので、I3 で足す回収の決まりも、そのままロックの中で動く。
+
+ブランチを `origin/master` に rebase し、`--force-with-lease` で push した。commit の SHA は `b763176` → `7947bcd`・`6346293` → `04b2cbf`・`803c42d` → `ab06a67` に変わった。plan と episode の中身は、どの組でも `git diff` が0行で、同じである。承認の記録が指す `b763176` は、PR #770 の記録に残る。
+
+変更の前の件数（master `9745f9a` の上・どれも通った）:
+
+| 検査 | 件数 |
+|---|---|
+| `canonical/skills/html-one-pager/tests/test_build.py` | 553 |
+| `canonical/skills/judgment-board-flow/tests/test_ledger.py` | 67 |
+| `canonical/skills/judgment-board-flow/tests/test_merge.py` | 55 |
+| `canonical/skills/judgment-board-flow/tests/test_boardlock.py` | 18 |
+
+受入 A5 の変更の前の結果として、本物の台帳と判断ボードのデータの写し（2026-12-14 の時点・統括 engine と統括 artifact-viewer の分）に、いまの道具を当てた。統括の名前の付け替えで、名前の無い統括の台帳は統括 engine の置き場に移っている。
+
+| 写し | 検査 | 結果 |
+|---|---|---|
+| 統括 engine の台帳（出来事 709 件） | `ledger.py check` | 誤りは無い |
+| 統括 artifact-viewer の台帳（出来事 105 件） | `ledger.py check` | 誤りは無い |
+| 統括 engine の判断ボードのデータ | `build.py check` | 誤りは無い |
+| 統括 artifact-viewer の判断ボードのデータ | `build.py check` | 誤りは無い |
+
+H2 のボタンの並びと色は、owner が判断ボードで再承認した（見本の表示で進める・補足なし）。I1 に入る。
