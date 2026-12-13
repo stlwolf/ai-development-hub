@@ -685,10 +685,15 @@ class CannotJudgeTest(Base):
         before = self.lines()
         for key in ("_cannot_judge", "_delegate"):
             self.assert_rejected(self.corrected("i900_lib", rid, choice=key, expect=1), "E-V2", before)
-        self.raw({"type": "collected", "round": rid, "key": "i900_lib", "no": "Q41", "title": "t",
-                  "recommend": {"key": "a", "label": "A", "content": []}, "choice": {"key": "_cannot_judge", "label": "x"},
-                  "note": "", "via": "page"})
-        self.assert_check_fails("E-V2")
+        for key in ("_cannot_judge", "_delegate"):
+            with self.subTest(collected_choice=key):
+                self.fresh()
+                rid = self.answered_and_read()
+                self.raw({"type": "collected", "round": rid, "key": "i900_lib", "no": "Q41", "title": "t",
+                          "recommend": {"key": "a", "label": "A", "content": []}, "choice": {"key": key, "label": "x"},
+                          "note": "", "via": "page"})
+                self.assert_check_fails("E-V2 ")
+                self.assert_check_fails("%s は choice に書かない" % key)
 
     def test_read_set_shape(self):
         rid = self.answered()
@@ -720,6 +725,17 @@ class CannotJudgeTest(Base):
         self.assertEqual(code, 0, err)
         self.assertFalse(self.unresolved("i900_lib"))
         self.approve(["i900_approve"])
+
+    def test_key_that_received_cannot_judge_itself_ends_by_withdrawn(self):
+        # 表の「自分で判断できないを受けた」欄の withdrawn: 受け付けて、終わり方2 で説明待ちが終わる
+        self.cj_round("i900_lib")
+        self.assertTrue(self.unresolved("i900_lib"))
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+        self.add("withdrawn", {"key": "i900_lib", "reason": "子の作業が取り消された"})
+        self.assertFalse(self.unresolved("i900_lib"))
+        self.approve(["i900_approve"])
+        self.assertEqual(self.run_main("check", self.path)[0], 0)
 
     def test_same_round_page_answer_after_the_read_is_refused(self):
         # 同じ回: read の組に入った key には、cannot_judge を書く前でも、ページ・一括の答えを書かない
@@ -755,6 +771,11 @@ class CannotJudgeTest(Base):
         self.assert_take_rejected("E-B5", "i900_lib", "_cannot_judge", "page", rid)
         for via in ("page", "conversation", "child_pane"):
             self.assert_take_rejected("E-B5", "i900_lib", "a", via, rid)
+        # 一括の答え: 表の「書き直された元の key」の欄で断る（元の key は自分でも「判断できない」を受けているので、
+        # 別の欄の決まりでも止まる。この欄の決まりで止まったことを、誤りの文で見る）
+        rid_bulk = self.answered_and_read()
+        self.add("announced", {"url": URL, "bulk": ["i900_lib"], "added": []})
+        self.assert_take_rejected("E-B5 --key: i900_lib は書き直された問い", "i900_lib", "a", "bulk", rid_bulk)
         before = self.lines()
         self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-R4", before)
         self.add("withdrawn", {"key": "i900_lib", "reason": "記録だけ"})
