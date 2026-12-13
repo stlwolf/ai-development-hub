@@ -338,6 +338,293 @@ ck  "(12) A の後継の take は 0 で終わる" "0" "$rc"
 ckc "(12) A の退任の申告を確かめた" "$out12" "前任（lease ${LA} の generation ${la_gen}）の退任の申告を確かめた"
 ck  "(12) A の lease を進めた" "$((la_gen + 1))" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LA.json")"
 
+echo "=== (13) #727: 名前が要るワークスペースの、名前の無い統括 ==="
+# この時点で WS には名前のある開いた統括の lease（eta・theta）があるので、名前が要る。
+ckc "(13) (12) の A の後継の take は、名前を付ける案内を診断として出す" "$out12" "--- 診断 ---"
+ckc "(13) 診断は oe register rename を案内する" "$out12" "oe register rename --name"
+for p in 950 951 952; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+fake_pane_add %50 /dev/ttys950; fake_pane_add %51 /dev/ttys951; fake_pane_add %52 /dev/ttys952
+reg_has() { [ -f "$OE_DELEGATE_STATE_DIR/4242__${1#%}.json" ] && echo yes || echo no; }
+n0="$(n_leases)"
+rc=0; out13="$(CLAUDE_PID=950 CLAUDE_CODE_SESSION_ID=sid-n1 TMUX_PANE=%50 bash "$BIN/oe-register" root --label cockpit -w "$WS" 2>&1)" || rc=$?
+ck  "(13) 新しく席を取る名前の無い root は exit 1" "1" "$rc"
+ck  "(13) 断った root は登記を書かない" "no" "$(reg_has %50)"
+ck  "(13) 断った root は lease を作らない" "$n0" "$(n_leases)"
+ckc "(13) 交代の後継には take を先に案内する" "$out13" "oe handoff take"
+ckc "(13) 新しく立てるなら --name を案内する" "$out13" "oe register root --name"
+ckc "(13) 登記もしていないと出す" "$out13" "登記もしていません"
+rc=0; out13b="$(env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID TMUX_PANE=%51 bash "$BIN/oe-register" root --label cockpit -w "$WS" 2>&1)" || rc=$?
+ck  "(13) lease を作れない環境では、いままでどおり登記だけで続ける" "0" "$rc"
+ck  "(13) lease を作れない環境の root は登記を書く" "yes" "$(reg_has %51)"
+ckc "(13) lease を作れない環境でも、名前が要るワークスペースでは警告する" "$out13b" "警告"
+ck  "(13) lease を作れない環境の root は lease を作らない" "$n0" "$(n_leases)"
+rc=0; out13e="$(CLAUDE_PID=940 CLAUDE_CODE_SESSION_ID=sid-a2 TMUX_PANE=%40 bash "$BIN/oe-register" root --label cockpit -w "$WS" --force 2>&1)" || rc=$?
+ck  "(13) lease のある名前の無い統括が root を打ち直しても止まらない" "0" "$rc"
+ckc "(13) 打ち直しには名前を付ける案内を診断として出す" "$out13e" "診断: このワークスペースでは統括に名前が要ります"
+nck "(13) 名前が要るワークスペースでは、前の「2人目は --name」の警告を出さない" "$out13e" "2人目は --name を付けて"
+WS13="$_TMP_DIR/ws13"; mkdir -p "$WS13/.oe"
+mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
+rc=0; out13c="$(OE_LEASE_LOCK_RETRY=2 CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
+ck  "(13) 名前のロックが取れなければ、名前が要らないワークスペースでも exit 1" "1" "$rc"
+ck  "(13) ロックが取れなかった root は登記を書かない" "no" "$(reg_has %52)"
+ckc "(13) ロックが取れなければ、もう一度打つように出す" "$out13c" "もう一度打って"
+rm -rf "$OE_LEASE_DIR/.names.lock"
+rc=0; out13d="$(CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
+ck  "(13) 名前が要らないワークスペースでは、名前の無い root が通る" "0" "$rc"
+ck  "(13) 名前の無い root も登記を書く" "yes" "$(reg_has %52)"
+ckc "(13) 名前の無い root は登記の前に lease を作る" "$out13d" "を自分の lease にしました（root）"
+ck  "(13) 作った lease はこのワークスペースの名前の無い統括の lease" "supervisor/" "$(CLAUDE_CODE_SESSION_ID=sid-n3 bash "$BIN/oe-lease" whoami 2>/dev/null | jq -r '[.kind, (.supervisor_name // "")] | join("/")')"
+ck  "(13) lease を作ったのは登記より前（登記の出力より前に lease の行がある）" "lease-first" "$(printf '%s\n' "$out13d" | awk '/を自分の lease にしました/ && !r {print "lease-first"; exit} /registered .* as root/ {r=1}')"
+
+echo "=== (14) #727 I1-3: 付け替えの途中と、付け替えで閉じた置き場に気付く（root・prepare・start・take・retire） ==="
+# 付け替えの記録と閉じた印は lib の関数で直に置く（書き込む verb は I1-4 で入る）。別のワークスペースで、名前 rho の統括
+# （ペイン %60・pid 960）と、その後継（ペイン %61・pid 961）を使う。PR は無いことにする（retire の処分の検査を通すため）。
+W14="$_TMP_DIR/ws14"; mkdir -p "$W14/.oe"
+git -C "$W14" init -q
+git -C "$W14" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'chore: init'
+W14P="$(cd -P "$W14" && pwd -P)"
+for p in 960 961; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+fake_pane_add %60 /dev/ttys960; fake_pane_add %61 /dev/ttys961
+as_r()  { GH_PRS="" CLAUDE_PID=960 CLAUDE_CODE_SESSION_ID=sid-r  TMUX_PANE=%60 "$@"; }
+as_r2() { GH_PRS="" CLAUDE_PID=961 CLAUDE_CODE_SESSION_ID=sid-r2 TMUX_PANE=%61 "$@"; }
+lib_sd() { ( set +e
+  # shellcheck source=../lib/supervisor-dir.sh
+  . "$PROJECT_DIR/lib/supervisor-dir.sh"; "$@" ); }
+rc=0; as_r bash "$BIN/oe-register" root --name rho -w "$W14" >/dev/null 2>&1 || rc=$?
+ck  "(14) 前置き: rho が席を取る" "0" "$rc"
+LR="$(lease_of sid-r)"
+RD="$W14/.oe/supervisors/rho"; mkdir -p "$RD"; RDP="$W14P/.oe/supervisors/rho"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%60`（統括1代目・2026-12-04 着任）\n' > "$RD/START-HERE.md"
+RJ="$W14/.oe/.supervisor-rename-$LR.json"
+rj() { # <段> — rho の lease の付け替えの記録を置く（前の記録は消す）
+  rm -f "$RJ"
+  lib_sd oe_supervisor_rename_journal create "$W14" "$LR" "$(jq -cn --arg l "$LR" --arg p "$1" --arg b "$RD/START-HERE.md" \
+    '{lease_id:$l, generation:1, nonce:"n14", pid:999999, old_name:"rho", new_name:"sigma", board:$b, files:["START-HERE.md"], phase:$p}')" >/dev/null; }
+hold14() { # rho の lease の記録の横のロックを、別のプロセスで持つ
+  rm -f "$_TMP_DIR/h14.ready"
+  bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_hold "$2" "$3" 0 || exit 9; : > "$4"; exec sleep 30' _ "$PROJECT_DIR" "$W14" "$LR" "$_TMP_DIR/h14.ready" &
+  H14=$!
+  for _ in $(seq 1 50); do [ -e "$_TMP_DIR/h14.ready" ] && break; sleep 0.1; done; }
+unhold14() { kill "$H14" 2>/dev/null || true; wait "$H14" 2>/dev/null || true; }
+yn() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+echo "  -- oe register root --"
+REG60="$OE_DELEGATE_STATE_DIR/4242__60.json"; R0="$(sha "$REG60")"
+rj copying
+rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
+ck  "(14) root: 途中で止まった付け替えがあれば exit 1" "1" "$rc"
+ckc "(14) root: 途中で止まっていると出す" "$o" "統括の名前の付け替え（rho から sigma へ）が途中で止まっています"
+ckc "(14) root: 戻すか終えるコマンドを出す" "$o" "oe register rename --name sigma --board $RD/START-HERE.md を打つと"
+ckc "(14) root: lease も登記も書いていないと出す" "$o" "lease も登記も書いていません"
+ck  "(14) root: 登記を書き換えない" "$R0" "$(sha "$REG60")"
+rm -f "$RJ"; hold14
+rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
+ck  "(14) root: 記録がまだ無くても、ロックをほかが持っていれば exit 1" "1" "$rc"
+ckc "(14) root: 記録がまだ無いので、ロックをほかの処理が持っていると出す" "$o" "lease ${LR} の付け替えの記録の横のロックを、ほかの処理が持っています"
+unhold14
+rj closed
+rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
+ck  "(14) root: 段が closed なら止まらない" "0" "$rc"
+ckc "(14) root: 表示の反映が済んでいないと診断を出す" "$o" "診断: 統括の名前の付け替え（rho から sigma へ）のあと、表示の反映"
+rm -f "$RJ"
+
+echo "  -- oe handoff prepare --"
+rj copying
+rc=0; o="$(as_r bash "$BIN/oe-handoff" prepare -w "$W14" 2>&1)" || rc=$?
+ck  "(14) prepare: 途中で止まった付け替えがあれば exit 1" "1" "$rc"
+ckc "(14) prepare: 途中で止まっていると出す" "$o" "途中で止まっています（lease ${LR}・段 copying）"
+ckc "(14) prepare: 何も書いていないと出す" "$o" "prepare は何も書いていません"
+ck  "(14) prepare: 引き継ぎ文書を書かない" "no" "$(yn "$RD/handoff.md")"
+ck  "(14) prepare: 退任の申告を書かない" "" "$(decl_of "$LR")"
+rj closed
+rc=0; o="$(as_r bash "$BIN/oe-handoff" prepare -w "$W14" 2>&1)" || rc=$?
+ck  "(14) prepare: 段が closed なら止まらない" "0" "$rc"
+ckc "(14) prepare: 段が closed なら診断を出す" "$o" "表示の反映（セッション名と登記の label）が済んでいません"
+ck  "(14) prepare: 段が closed なら引き継ぎ文書を書く" "yes" "$(yn "$RD/handoff.md")"
+rm -f "$RJ"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" prepare -w "$W14" --out "$RD/.x.md" 2>&1)" || rc=$?
+ck  "(14) prepare: 統括のフォルダの . で始まる名前の出力先は exit 1" "1" "$rc"
+ckc "(14) prepare: . で始まる名前は使えないと出す" "$o" "引き継ぎ文書の名前（.x.md）が . で始まります"
+ck  "(14) prepare: . で始まる名前のファイルを作らない" "no" "$(yn "$RD/.x.md")"
+lib_sd oe_supervisor_closed_write "$W14/.oe" "$(jq -cn --arg l "$LR" '{new_name:"rho", lease_id:$l, closed:["START-HERE.md","handoff.md"]}')"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" prepare -w "$W14" --out "$W14/.oe/handoff.md" 2>&1)" || rc=$?
+ck  "(14) prepare: 付け替えで閉じた置き場の文書には exit 1" "1" "$rc"
+ckc "(14) prepare: 閉じた置き場の新しいパスを出す" "$o" "新しいパスは $RDP/handoff.md です。"
+ck  "(14) prepare: 閉じた置き場に文書を作らない" "no" "$(yn "$W14/.oe/handoff.md")"
+
+echo "  -- oe handoff start --"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" start -w "$W14" --handoff "$W14/.oe/handoff.md" --dry-run 2>&1)" || rc=$?
+ck  "(14) start: 閉じた置き場の古いパス（ファイルが無い）は exit 1" "1" "$rc"
+ckc "(14) start: 古いパスが無くても新しいパスを出す" "$o" "新しいパスは $RDP/handoff.md です。"
+: > "$W14/.oe/handoff.md"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" start -w "$W14" --handoff "$W14/.oe/handoff.md" --dry-run 2>&1)" || rc=$?
+ck  "(14) start: 古いパスに作り直された文書も exit 1" "1" "$rc"
+ckc "(14) start: 作り直された文書でも新しいパスを出す" "$o" "新しいパスは $RDP/handoff.md です。"
+rm -f "$W14/.oe/handoff.md" "$W14/.oe/.renamed-to"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" start -w "$W14" --handoff "$RD/.x.md" --dry-run 2>&1)" || rc=$?
+ck  "(14) start: . で始まる名前の文書は exit 1" "1" "$rc"
+ckc "(14) start: . で始まる名前は使えないと出す" "$o" "が . で始まります"
+rj copying
+rc=0; o="$(as_r bash "$BIN/oe-handoff" start -w "$W14" --dry-run 2>&1)" || rc=$?
+ck  "(14) start: 自分の lease の付け替えが途中で止まっていれば exit 1" "1" "$rc"
+ckc "(14) start: 途中で止まっていると出す" "$o" "途中で止まっています（lease ${LR}・段 copying）"
+rm -f "$RJ"
+rc=0; o="$(as_r bash "$BIN/oe-handoff" start -w "$W14" --dry-run 2>&1)" || rc=$?
+ck  "(14) start: 陽性対照: 記録も閉じた印も無ければ送る" "0" "$rc"
+ckc "(14) start: 陽性対照: 自分の引き継ぎ文書を送る" "$o" "$RDP/handoff.md を読んで進めて。"
+
+echo "  -- oe handoff take --"
+G0="$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"; S0="$(sha "$RD/START-HERE.md")"
+REG61="$OE_DELEGATE_STATE_DIR/4242__61.json"
+rj copying
+rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?
+ck  "(14) take: 前任の lease の付け替えが途中で止まっていれば exit 1" "1" "$rc"
+ck  "(14) take: lease を進めない" "$G0" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"
+ck  "(14) take: 席の宣言を書き換えない" "$S0" "$(sha "$RD/START-HERE.md")"
+ck  "(14) take: 登記を書かない" "no" "$(yn "$REG61")"
+ckc "(14) take: 後継は付け替えを打てないので、前任に打ってもらうよう出す" "$o" "後継はこの付け替えを打てません。前任に oe register rename --name sigma"
+ckc "(14) take: owner に確かめて lease を自分に結ぶ道を出す" "$o" "oe-lease bind --owner-confirmed ${LR}"
+rm -f "$RJ"; hold14
+rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?
+ck  "(14) take: ロックをほかが持っていれば exit 1 で lease を進めない" "1:$G0" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"
+ckc "(14) take: 記録がまだ無いので、ロックをほかの処理が持っていると出す" "$o" "lease ${LR} の付け替えの記録の横のロックを、ほかの処理が持っています"
+unhold14
+rj closed
+rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?
+ck  "(14) take: 段が closed なら進める" "0:$((G0 + 1))" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"
+ckc "(14) take: 段が closed なら診断を出す" "$o" "表示の反映（セッション名と登記の label）が済んでいません"
+ckc "(14) take: 中で起こす oe-register は、take が持つロックを受け継いで止まらない" "$o" "自分を root として登記した（label cockpit rho）"
+ck  "(14) take: 後継を登記した" "cockpit rho" "$(jq -r '.label' "$REG61" 2>/dev/null)"
+
+echo "  -- oe handoff retire --"
+rj copying
+rc=0; o="$(as_r2 bash "$BIN/oe-handoff" retire -w "$W14" --board "$RD/START-HERE.md" 2>&1)" || rc=$?
+ck  "(14) retire: 途中で止まった付け替えがあれば exit 1" "1" "$rc"
+ckc "(14) retire: 閉じられない理由に出す" "$(printf '%s\n' "$o" | sed -n '/--- 閉じられない理由 ---/,/--- 申告と機械の検査の食い違い ---/p')" "途中で止まっています（lease ${LR}・段 copying）"
+rj closed
+rc=0; o="$(as_r2 bash "$BIN/oe-handoff" retire -w "$W14" --board "$RD/START-HERE.md" 2>&1)" || rc=$?
+# 下見の終了コードは、引き継ぎ文書の自己申告の表（この節では書いていない）でも決まるので、付け替えの行だけを見る。
+nck "(14) retire: 段が closed なら、閉じられない理由に付け替えを入れない" "$(printf '%s\n' "$o" | sed -n '/--- 閉じられない理由 ---/,/--- 申告と機械の検査の食い違い ---/p')" "統括の名前の付け替え"
+ckc "(14) retire: 段が closed なら、後継が引き受けるものの節に診断を出す" "$(printf '%s\n' "$o" | sed -n '/--- 後継が引き受けるもの/,/--- 閉じられない理由 ---/p')" "表示の反映（セッション名と登記の label）が済んでいません"
+rm -f "$RJ"
+
+echo "=== (15) #727 M9: 名前の無い統括に名前 alpha を付けたあと、ふだんの操作が新しい置き場で通る ==="
+# 別のワークスペースで、名前の無い統括 P（ペイン %70・pid 970）と名前 beta の統括 Q（%80・980）を立て、P に名前を付ける。
+# P の子（lease のある子 %72・972 と、登記だけの子 %73・973）、P の後継（%71・971）、後継が別のペインで復帰した形（%74・974）
+# を使う。PR は無いことにする。確かめる順は (c)(d)(b)(e)(a)(f)（交代の前に、P のペインで決まるものを見る）。
+W15="$_TMP_DIR/ws15"; mkdir -p "$W15/.oe"
+git -C "$W15" init -q
+git -C "$W15" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'chore: init'
+W15P="$(cd -P "$W15" && pwd -P)"
+for p in 970 971 972 973 974 980; do fake_proc_add "$p" "$ST" claude "ttys${p}" "$p"; done
+for p in 70 71 72 73 74 80; do fake_pane_add "%$p" "/dev/ttys9$p"; done
+as_p()  { GH_PRS="" CLAUDE_PID=970 CLAUDE_CODE_SESSION_ID=sid-p  TMUX_PANE=%70 "$@"; }
+as_p2() { GH_PRS="" CLAUDE_PID=971 CLAUDE_CODE_SESSION_ID=sid-p2 TMUX_PANE=%71 "$@"; }
+as_q()  { GH_PRS="" CLAUDE_PID=980 CLAUDE_CODE_SESSION_ID=sid-q  TMUX_PANE=%80 "$@"; }
+rc=0; as_p bash "$BIN/oe-register" root --label cockpit -w "$W15" >/dev/null 2>&1 || rc=$?
+ck  "(15) 前置き: P（名前なし）が席を取る" "0" "$rc"
+rc=0; as_q bash "$BIN/oe-register" root --name beta -w "$W15" >/dev/null 2>&1 || rc=$?
+ck  "(15) 前置き: Q（beta）が席を取る" "0" "$rc"
+LP="$(lease_of sid-p)"; LQ="$(lease_of sid-q)"
+QD="$W15/.oe/supervisors/beta"; mkdir -p "$QD"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%70`（統括1代目・2026-12-04 着任）\n' > "$W15/.oe/START-HERE.md"
+# shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
+printf '# START HERE\n\n鮮度: 2026-12-04 / 現統括: pane `%%80`（統括1代目・2026-12-04 着任）\n' > "$QD/START-HERE.md"
+QP="$(python3 "$MERGE_PY" next-number "$W15")"
+board_data "$W15/.oe/board.json" "i915_" "$QP"; ledger_asked "$W15/.oe/board-ledger.jsonl" "i915_rollback_window"
+QQ="$(python3 "$MERGE_PY" next-number "$W15")"
+board_data "$QD/board.json" "sup_beta_" "$QQ"; ledger_asked "$QD/board-ledger.jsonl" "sup_beta_rollback_window"
+CARDS0="$(jq -r '[.sections[].cards[]? | .key + ":" + .tag] | join(",")' "$W15/.oe/board.json")"
+CL15="$(lib oe_lease_create delegation "#915" "$W15" "$LP" 1)"
+lib oe_lease_claim "$CL15" 0 972 "$ST" claude sid-c15 >/dev/null 2>&1 || true
+# shellcheck source=../lib/delegate-registry.sh
+( . "$PROJECT_DIR/lib/delegate-registry.sh"; oe_reg_record %73 "#916" "$W15" %70 ) >/dev/null 2>&1 || true
+rc=0; o="$(as_p bash "$BIN/oe-register" rename --name alpha --board "$W15/.oe/START-HERE.md" -w "$W15" 2>&1)" || rc=$?
+ck  "(15) P が名前 alpha を付ける" "0" "$rc"
+ck  "(15) Q の lease の名前は beta のまま" "beta" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LQ.json")"
+PD="$W15/.oe/supervisors/alpha"; PDP="$W15P/.oe/supervisors/alpha"
+ck  "(15) 席の宣言と判断ボードのデータは新しい置き場にある" "yes:yes:no" "$(yn "$PD/START-HERE.md"):$(yn "$PD/board.json"):$(yn "$W15/.oe/board.json")"
+
+echo "  -- (c) 合わせ直し --"
+rc=0; python3 "$MERGE_PY" merge "$W15" --header alpha >"$_TMP_DIR/m15.out" 2>"$_TMP_DIR/m15.err" || rc=$?
+ck  "(15c) merge --header alpha は通る（合わせたページは build.py check を通る）" "0" "$rc"
+M15="$PD/board-merged.json"
+ck  "(15c) タブは alpha と beta" "salpha,sbeta" "$(jq -r '[.tabs[].key] | sort | join(",")' "$M15" 2>/dev/null)"
+ck  "(15c) alpha のタブのカードの key と番号は付け替えの前と同じ" "$CARDS0" "$(jq -r '[.sections[] | select(.tab=="salpha") | .cards[]? | .key + ":" + .tag] | join(",")' "$M15" 2>/dev/null)"
+
+echo "  -- (d) 付け替えの前に案内したカードの答えの回収 --"
+python3 "$LEDGER_PY" add "$PD/board-ledger.jsonl" answered --data '{"where":"conversation","words":"","keys":[]}' >/dev/null
+RID15="$(tail -1 "$PD/board-ledger.jsonl" | jq -r '.id')"
+rc=0; python3 "$LEDGER_PY" collect "$PD/board-ledger.jsonl" --board "$PD/board.json" --key i915_rollback_window --choice week --via conversation --round "$RID15" >/dev/null 2>&1 || rc=$?
+ck  "(15d) 同じ key で、新しい置き場の台帳へ回収できる" "0" "$rc"
+ck  "(15d) 新しい置き場の台帳に collected が1件" "1" "$(grep -c '"type": *"collected"' "$PD/board-ledger.jsonl" || true)"
+
+echo "  -- (b) 子から親へ送る宛先 --"
+STUB15="$_TMP_DIR/stub15"; mkdir -p "$STUB15"; SENT15="$_TMP_DIR/sent15.log"; : > "$SENT15"
+cat > "$STUB15/tmux" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = send-keys ]; then printf '%s\n' "\$*" >> "$SENT15"; exit 0; fi
+exec bash "$STUB/tmux" "\$@"
+EOF
+WEZ15="$_TMP_DIR/wez15.log"; : > "$WEZ15"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$WEZ15" > "$STUB15/wez"
+chmod +x "$STUB15/tmux" "$STUB15/wez"
+sent_to15() { awk '{for (i=1;i<=NF;i++) if ($i=="-t") {print $(i+1); exit}}' <(grep -- '-l' "$SENT15" | tail -1); }
+NOW15="$(date +%s)"
+jq -cn --arg p %70 --argjson t "$NOW15" '{ts:$t, context_pct:10, pane:$p, server_pid:"4242"}' > "$OE_HEARTBEAT_DIR/sid-p.json"
+: > "$SENT15"; rc=0; o="$(PATH="$STUB15:$PATH" OE_SEND_FINALIZE=0 OE_SEND_ENTER_DELAY=0 OE_LEASE_ID="$CL15" OE_GENERATION=1 TMUX_PANE=%72 bash "$BIN/oe-send" --to-parent "report" 2>&1)" || rc=$?
+ck  "(15b) OE_LEASE_ID を持つ子の --to-parent は P のペインへ送る" "0:%70" "$rc:$(sent_to15)"
+: > "$SENT15"; rc=0; o="$(PATH="$STUB15:$PATH" OE_SEND_FINALIZE=0 OE_SEND_ENTER_DELAY=0 PARENT_TMUX_PANE=%70 TMUX_PANE=%73 bash "$BIN/oe-send" --to-parent "report" 2>&1)" || rc=$?
+ck  "(15b) 登記だけの子の --to-parent も P のペインへ送る" "0:%70" "$rc:$(sent_to15)"
+
+echo "  -- (e) 見張りの表示と、知らせの重なりの key --"
+vall15() { PATH="$STUB15:$PATH" OE_VITALS_NOW_EPOCH="$NOW15" bash "$BIN/oe-vitals" --all 2>&1; }
+o="$(vall15)"
+ckc "(15e) 見張りの表示は <ワークスペース>/alpha" "$o" "ws15/alpha"
+nck "(15e) 見張りの表示に P の名前なしの行は出ない" "$o" "ws15/名前なし"
+fake_proc_del 970
+: > "$WEZ15"; o="$(vall15)"
+ck  "(15e) P が死んだら1回知らせる" "1" "$(grep -c 'ws15/alpha' "$WEZ15" || true)"
+ckc "(15e) 知らせの重なりの key は lease・generation・binding で、名前を含まない（付け替えの前と同じ形）" "$(cat "$OE_EVENT_DIR/oe-vitals/seen" 2>/dev/null)" "death|${LP}|1|970|$(printf '%s' "$ST" | tr -s ' ')"
+: > "$WEZ15"; o="$(vall15)"
+ck  "(15e) 同じ死は二度知らせない" "0" "$(grep -c 'ws15/alpha' "$WEZ15" || true)"
+fake_proc_add 970 "$ST" claude ttys970 970
+
+echo "  -- (a) 交代（prepare・start・take・retire） --"
+rc=0; o="$(as_p bash "$BIN/oe-handoff" prepare -w "$W15" 2>&1)" || rc=$?
+ck  "(15a) P の prepare は通る" "0" "$rc"
+ck  "(15a) 引き継ぎ文書は新しい置き場に書く" "yes:no" "$(yn "$PD/handoff.md"):$(yn "$W15/.oe/handoff.md")"
+ck  "(15a) 退任の申告は新しい置き場の文書を指す" "$PDP/handoff.md" "$(decl_of "$LP")"
+# 自己申告の表に1行書く（retire は表に項目が無いと通さない。(6) と同じ）
+python3 - "$PD/handoff.md" <<'PY15'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s = s.replace("|  |  |  |\n", "| 判断ボードの未回収のカード | 引き継ぐ | 新しい置き場の台帳で回収する |\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PY15
+o="$(as_p bash "$BIN/oe-handoff" start -w "$W15" --dry-run 2>&1)" || true
+ckc "(15a) start は新しい置き場の文書を送る" "$o" "${PDP}/handoff.md を読んで進めて。"
+rc=0; o="$(as_p2 bash "$BIN/oe-handoff" take -w "$W15" --board "$PD/START-HERE.md" --handoff "$PDP/handoff.md" 2>&1)" || rc=$?
+ck  "(15a) 後継の take は通る" "0" "$rc"
+ck  "(15a) lease を進めた" "2" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LP.json")"
+ck  "(15a) 後継のセッション名と要求の ID（名前つき）" "cockpit ws15 alpha gen2|$LP:2:alpha" "$(jq -r '"\(.name)|\(.request_id)"' "$HOME/.claude/state/session-title/sid_p2.json" 2>/dev/null)"
+ckc "(15a) 後継は cockpit alpha として登記した" "$o" "自分を root として登記した（label cockpit alpha）"
+rc=0; o="$(as_p2 bash "$BIN/oe-handoff" retire -w "$W15" --board "$PD/START-HERE.md" 2>&1)" || rc=$?
+ck  "(15a) 後継の retire の下見は通る" "0" "$rc"
+[ "$rc" -eq 0 ] || printf '%s\n' "$o" | sed -n '/--- 閉じられない理由 ---/,/--- 申告と機械の検査の食い違い ---/p' | head -12 | sed 's/^/      got| /'
+nck "(15a) retire は付け替えを止まる理由にしない" "$o" "統括の名前の付け替え"
+
+echo "  -- (f) 後継が別のペインで復帰する --"
+fake_proc_del 971
+rc=0; o="$(GH_PRS="" CLAUDE_PID=974 CLAUDE_CODE_SESSION_ID=sid-p2 TMUX_PANE=%74 bash "$BIN/oe-recover" -w "$W15" --board "$PD/START-HERE.md" 2>&1)" || rc=$?
+ck  "(15f) oe recover --board <新しい置き場の席の宣言> は通る" "0" "$rc"
+ck  "(15f) binding は復帰したプロセス" "974" "$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .binding.pid' "$OE_LEASE_DIR/$LP.json")"
+ck  "(15f) 名前は alpha のまま" "alpha" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$LP.json")"
+
 echo "=== 本物に届く経路が無い ==="
 if [ -n "$REAL_HOME" ]; then
   ck "本物の lease の置き場は、この試験で書き換わっていない" "0" "$(find "$REAL_HOME/.claude/state/oe-lease" -newer "$START_MARK" 2>/dev/null | grep -c . || true)"

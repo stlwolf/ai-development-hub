@@ -16,6 +16,12 @@
 # 応答しない前任からの復帰は本 verb の担当ではない（#355 の別 verb）。分かれ目は前任が
 # 自分の状態を申告できるかどうかの1点である。
 #
+# 統括の名前の付け替え（#727）: どの工程も、lease を決めた直後で最初の書き込みより前に、その lease の付け替えの記録を
+# 見る。付け替えが走っているか途中で止まっていれば何も書かずに止まり、誰が何を打てば解けるかを出す。段が closed なら
+# 診断を出して続ける（retire は「後継が引き受けるもの」の節に出す）。prepare と start は、引き継ぎ文書の名前が . で
+# 始まるときと、付け替えで閉じた置き場の閉じた名前のときに止まり、新しいパスを出す。take は、名前のある統括の後継の
+# セッション名の要求の ID を <lease_id>:<generation>:<名前> にする。
+#
 # usage:
 #   oe-handoff prepare [-w <workspace>] [--out <path>] [--predecessor <%pane>]
 #   oe-handoff start   [-w <workspace>] [--handoff <path>] [--dry-run]
@@ -165,6 +171,45 @@ _handoff_matches_lease() { # <引き継ぎ文書> <lease の記録の JSON>
 }
 # 登記と交代のイベントの label（DJ-8）。名前の無い統括は cockpit、名前のある統括は cockpit <名前>。
 _cockpit_label() { if [ -n "${1:-}" ]; then printf 'cockpit %s' "$1"; else printf 'cockpit'; fi; }
+
+# _rename_state_of <lease_id> — その lease の統括の名前の付け替えの状態の行を出す（#727・lib の oe_rename_state）。統括の lease で
+# なければ、記録を見ずに何も出さない。
+_rename_state_of() {
+  declare -F oe_rename_state >/dev/null 2>&1 || return 0
+  local c w
+  c="$(oe_lease_get "${1:-}" 2>/dev/null)" || return 0
+  [ "$(printf '%s' "$c" | jq -r '.kind // ""' 2>/dev/null)" = "supervisor" ] || return 0
+  w="$(printf '%s' "$c" | jq -r '.workspace // ""' 2>/dev/null)" || w=""
+  [ -n "$w" ] || return 0
+  oe_rename_state "$w" "$1" 2>/dev/null || true
+}
+
+# _rename_gate_stop <lease_id> <verb> — prepare・start が、自分の lease の付け替えの記録を見る（#727・DJ-3）。走っているか途中で
+# 止まっていれば、何も書かずに理由を出して exit 1。段が closed なら診断を出して続ける。これらの verb は記録の横のロックを持たない
+# （試して記録を読んだら外す）。
+_rename_gate_stop() {
+  local st l
+  st="$(_rename_state_of "${1:-}")"
+  case "${st%%$'\037'*}" in
+    ''|none) return 0 ;;
+    closed) while IFS= read -r l; do [ -n "$l" ] && err "$l"; done <<< "$(oe_rename_state_text "$st")"; return 0 ;;
+  esac
+  while IFS= read -r l; do [ -n "$l" ] && err "$l"; done <<< "$(oe_rename_state_text "$st")"
+  err "${2:-この verb} は何も書いていません"
+  exit 1
+}
+
+# _handoff_gate_stop <引き継ぎ文書の正規化した絶対パス> <verb> [<渡されたパス>] — prepare と start が、引き継ぎ文書の置き場を
+# 確かめる（#727・DJ-10）。付け替えで閉じた置き場の閉じた名前か、作業層の中で . で始まる名前なら、何も書かずに理由（と新しい
+# パス）を出して exit 1。渡されたパスは、作業層の .oe 自体が symlink の形で置き場を見つける手掛かりに使う（実装SO の2回目の指摘）。
+_handoff_gate_stop() {
+  declare -F oe_supervisor_handoff_gate >/dev/null 2>&1 || return 0
+  local out l
+  out="$(oe_supervisor_handoff_gate "${1:-}" "${3:-}")" && return 0
+  while IFS= read -r l; do [ -n "$l" ] && err "$l"; done <<< "$out"
+  err "${2:-この verb} は何も書いていません"
+  exit 1
+}
 
 usage() {
   cat <<'EOF'
@@ -359,6 +404,8 @@ cmd_prepare() {
     err "-w に統括のワークスペースを渡してください（-w が無いと、Bash の cwd のリポジトリになります）"
     exit 1
   fi
+  # 自分の lease の統括の名前の付け替えが走っているか途中で止まっていれば、何も書かずに止まる（#727・DJ-3）。
+  _rename_gate_stop "$me_lid" "prepare"
   if [ -z "$OUT" ]; then
     me_name="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.supervisor_name // ""' 2>/dev/null)" \
       || { err "自分の lease（${me_lid}）を読めません。何も書いていません"; exit 1; }
@@ -378,6 +425,8 @@ cmd_prepare() {
   HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
     err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れないか、ファイルのパスではありません）。何も書いていません"
     exit 2; }
+  # 付け替えで閉じた置き場の文書と、作業層の中の . で始まる名前の文書には書かない（#727・DJ-10）。
+  _handoff_gate_stop "$HANDOFF_ABS" "prepare" "$OUT"
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
     err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。何も書いていません"
@@ -523,6 +572,9 @@ cmd_prepare() {
   HANDOFF_ABS="$(oe_handoff_path_abs "$OUT")" || {
     err "引き継ぎ文書のパス（${OUT}）を正規化できません（たどった先の実のパスに改行があるか、親のディレクトリに入れません）。文書は書いていません"
     exit 2; }
+  # . で始まる名前と閉じた置き場も、親を作ったあとの実のパスでもう一度照らす（#727・実装SO の4回目の指摘）。親を作る前の
+  # 正規化は、無い部分の `..` を文字の上で畳むので、symlink の先で `..` をたどるパスでは、書く先と違う場所を照らしている。
+  _handoff_gate_stop "$HANDOFF_ABS" "prepare" "$OUT"
   others="$(oe_lease_declarations_for "$HANDOFF_ABS" 2>/dev/null | grep -vxF -- "$me_lid")" || others=""
   if [ -n "$others" ]; then
     err "別の統括（lease $(printf '%s' "$others" | tr '\n' ' ' | sed 's/ $//')）の有効な退任の申告が、この文書（${HANDOFF_ABS}）を指しています。文書は書いていません"
@@ -633,7 +685,7 @@ cmd_prepare() {
     err "別の置き場を --out で渡して prepare を打ち直してください"
     exit 1
   fi
-  drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" || drc=$?
+  drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" "$OUT" || drc=$?
   if [ "$drc" -ne 0 ]; then
     err "引き継ぎ文書は書きましたが、退任の申告を lease ${me_lid} に書けませんでした（rc ${drc}）"
     err "退任の申告は無いので、後継の take は止まります。prepare を打ち直してください"
@@ -697,6 +749,14 @@ cmd_start() {
   handoff="${HANDOFF:-${OE_HANDOFF_FILE:-}}"
   if [ -z "$handoff" ]; then handoff="$(_handoff_default)" || exit 1; fi
   _path_no_newline "$handoff" || { err "引き継ぎ文書のパスに改行があります（改行の無いパスを --handoff で渡してください）"; exit 2; }
+  # 付け替えで閉じた置き場の文書と、作業層の中の . で始まる名前の文書は送らない。古いパスが無いときも、作り直されたときも同じに
+  # 止まる（#727・DJ-10）。自分の lease の統括の名前の付け替えが走っているか途中で止まっていても止まる（DJ-3）。
+  local start_abs start_me start_lid
+  if start_abs="$(oe_handoff_path_abs "$handoff")"; then _handoff_gate_stop "$start_abs" "start" "$handoff"; fi
+  if start_me="$(oe_lease_whoami 2>/dev/null)"; then
+    start_lid="$(printf '%s' "$start_me" | jq -r '.lease_id // ""' 2>/dev/null)" || start_lid=""
+    [ -z "$start_lid" ] || _rename_gate_stop "$start_lid" "start"
+  fi
   [ -f "$handoff" ] || {
     err "引き継ぎ文書がありません: ${handoff}（先に oe-handoff prepare を走らせてください）"
     exit 1; }
@@ -798,6 +858,19 @@ cmd_take() {
       note_undone "見張りの job（oe-vitals）を登録し直せていない（rc=${vrc}・${line:-出力なし}）。席は取った。直したら oe vitals --install を打つ"
     fi
   }
+  # 名前が要るワークスペース（#727・DJ-1）で、名前の無い統括が席を取ったら、名前を付ける案内を診断として出す。席の取り方も
+  # 終了コードも変えない（済んでいないことに入れない）。自分の lease は session_id か環境変数で引く（早く終了する経路にも効く）。
+  take_name_diag() {
+    declare -F oe_lease_name_required >/dev/null 2>&1 || return 0
+    local me mlid mcur why
+    me="$(oe_lease_whoami 2>/dev/null)" || return 0
+    mlid="$(printf '%s' "$me" | jq -r '.lease_id // ""' 2>/dev/null)" || return 0
+    mcur="$(oe_lease_get "$mlid" 2>/dev/null)" || return 0
+    [ "$(printf '%s' "$mcur" | jq -r '[.kind, (.supervisor_name // "")] | join("/")' 2>/dev/null)" = "supervisor/" ] || return 0
+    why="$(oe_lease_name_required "$(printf '%s' "$mcur" | jq -r '.workspace // ""')" 2>/dev/null)" || return 0
+    printf '%s\n' '--- 診断 ---'
+    printf '  - %s\n' "$(oe_lease_name_required_hint "" "$why")"
+  }
   report_and_exit() { # <rc>
     if [ "${1:-0}" -eq 0 ]; then place_vitals_job; fi
     # format が '-' で始まると bash の printf が option と解釈して落ちる（実機で確認）。
@@ -806,10 +879,70 @@ cmd_take() {
     if [ "${#done_items[@]}" -eq 0 ]; then printf '  （なし）\n'; else printf '  - %s\n' "${done_items[@]}"; fi
     printf '%s\n' '--- 済んでいないこと ---'
     if [ "${#undone_items[@]}" -eq 0 ]; then printf '  （なし）\n'; else printf '  - %s\n' "${undone_items[@]}"; fi
+    if [ "${1:-0}" -eq 0 ]; then take_name_diag || true; fi
     if [ "${1:-0}" -ne 0 ]; then
       printf '\n直したうえで oe-handoff take をもう一度走らせてください（済んだところは飛ばします）。\n'
     fi
     exit "${1:-0}"
+  }
+
+  # 進める lease の統括の名前の付け替えの記録を見る（#727・DJ-3）。名前を読む前に記録の横のロックを待たずに試して持ち、登記と
+  # セッション名の要求を書き終えるまで持つ（中で起こす oe-register は fd を受け継ぐ）。走っているか途中で止まっていれば、何も
+  # 書かずに止まる。段が closed なら診断を出して続ける。
+  take_rename_gate() { # <lease_id>
+    declare -F oe_rename_verb_hold >/dev/null 2>&1 || return 0
+    local tlid="$1" tcur tws trc tst tl
+    tcur="$(oe_lease_get "$tlid" 2>/dev/null)" || return 0
+    [ "$(printf '%s' "$tcur" | jq -r '.kind // ""')" = "supervisor" ] || return 0
+    tws="$(printf '%s' "$tcur" | jq -r '.workspace // ""')"
+    [ -n "$tws" ] || return 0
+    trc=0; oe_rename_verb_hold "$tws" "$tlid" 2>/dev/null || trc=$?
+    case "$trc" in
+      0)  tst="$(oe_rename_state "$tws" "$tlid")" || tst="" ;;
+      75) tst="$(oe_rename_state "$tws" "$tlid" busy)" || tst="" ;;
+      *)  err "lease ${tlid} の統括の名前の付け替えの記録の横のロックを確かめられません（$(oe_supervisor_rename_journal lockfile "$tws" "$tlid" 2>/dev/null)）"
+          note_undone "付け替えの記録の横のロックを確かめられないので、lease の記録も席も動かしていない"
+          report_and_exit 1 ;;
+    esac
+    case "${tst%%$'\037'*}" in
+      ''|none) return 0 ;;
+      closed) while IFS= read -r tl; do [ -n "$tl" ] && printf '%s\n' "$tl"; done <<< "$(oe_rename_state_text "$tst")"; return 0 ;;
+    esac
+    while IFS= read -r tl; do [ -n "$tl" ] && err "$tl"; done <<< "$(oe_rename_state_text "$tst" take)"
+    note_undone "統括の名前の付け替えが走っているか途中で止まっているので、lease の記録も席も動かしていない"
+    report_and_exit 1
+  }
+
+  # このワークスペースの統括の lease だけを、渡された順に出す（take_self_lease が候補を絞るのに使う）。
+  take_mine_of() {
+    local x xc
+    while IFS= read -r x; do
+      [ -n "$x" ] || continue
+      xc="$(oe_lease_get "$x" 2>/dev/null)" || continue
+      [ "$(printf '%s' "$xc" | jq -r '.kind // ""')" = supervisor ] || continue
+      _same_dir "$(printf '%s' "$xc" | jq -r '.workspace // ""')" "$WORKSPACE" || continue
+      printf '%s\n' "$x"
+    done <<< "${1:-}"
+  }
+
+  # 自分の統括の lease の ID を出す（決まらなければ何も出さない）。lease を進める前の「席は既に自分」の分岐で使う。
+  # 候補は、このワークスペースの統括の lease に絞る（ほかのワークスペースの付け替えで止まらず、そこにロックのファイルを作らない・
+  # 実装SO の3回目と4回目の指摘）。絞った binding の候補が1件なら、それだけを出す。そうでなければ、binding の候補と whoami の
+  # lease を絞ってすべて出す（呼ぶ側はすべてを確かめる。whoami だけを見ると、環境変数や会話の ID が別の lease を指したとき、
+  # 自分の lease の付け替えを見落とす・実装SO の2回目の指摘）。絞って1件も残らなければ（worktree の中で -w を付けずに打つと、
+  # lease のワークスペースと違う）、絞らずにすべて出す。
+  take_self_lease() {
+    local sp ss sl="" w bm all m
+    sp="${CLAUDE_PID:-}"
+    if [ -n "$sp" ] && ss="$(oe_tpi_proc_started "$sp" 2>/dev/null)"; then
+      sl="$(oe_lease_find_by_binding "$sp" "$ss" 2>/dev/null)" || sl=""
+      bm="$(take_mine_of "$sl")"
+      if [ "$(printf '%s\n' "$bm" | grep -c .)" -eq 1 ]; then printf '%s\n' "$bm"; return 0; fi
+    fi
+    w="$(oe_lease_whoami 2>/dev/null | jq -r '.lease_id // ""' 2>/dev/null)" || w=""
+    all="$(printf '%s\n%s\n' "$sl" "$w" | awk 'NF && !seen[$0]++')"
+    m="$(take_mine_of "$all")"
+    if [ -n "$m" ]; then printf '%s\n' "$m"; else printf '%s\n' "$all"; fi
   }
 
   printf '=== oe-handoff take ===\n'
@@ -844,7 +977,7 @@ cmd_take() {
     report_and_exit 2
   fi
 
-  local declared
+  local declared tsl tsx
   declared="$(oe_seat_resolve "$board")"
   if [ -n "$PREDECESSOR" ]; then
     # **渡された前任が board の宣言と食い違っていたら進まない。**
@@ -871,6 +1004,15 @@ cmd_take() {
     # 既に席に居て、前任も明示されていない。**ここで成功として終える。**
     # この先の検査は「前任」に対するもので、前任が自分になると意味が変わる
     # （自分の session_id を前任として確かめ、self → self の偽の交代イベントを書く）。
+    # ただし自分の統括の名前の付け替えが走っているか途中で止まっていれば、成功で終えずに止まる（#727・実装SO の1回目の指摘）。
+    # 成功で終える経路は見張りの job を登録し直すので、付け替えのあいだに書く verb を止める決まりから漏らさない。
+    # 候補が複数なら1つずつ確かめる（記録の横のロックは1つしか持てないので、次を確かめる前に外す。持ち続けるのは最後の候補）。
+    tsl="$(take_self_lease)" || tsl=""
+    while IFS= read -r tsx; do
+      [ -n "$tsx" ] || continue
+      oe_rename_jlock_release 2>/dev/null || true
+      take_rename_gate "$tsx"
+    done <<< "$tsl"
     printf '席は既に自分（%s）を指しています。何もしていません。\n' "$self"
     note_done "board の宣言は既に自分を指している（書き換えていない）"
     # **server_pid を渡す。** 渡さないと、別 server の時代に同じ番号だった pane 宛ての
@@ -1028,6 +1170,7 @@ cmd_take() {
       note_undone "統括の lease に座っていないので席を動かしていない"
       report_and_exit 1
     fi
+    take_rename_gate "$lid"
     # 席の宣言の置き場と lease の統括の名前が合うかを確かめる（#671 DJ-16）。合わなければ、別の統括の席の宣言である。
     if ! _board_matches_lease "$board" "$(oe_lease_get "$lid")"; then
       note_undone "渡された席の宣言（${board}）が、lease ${lid} の統括のものではないので席を動かしていない"
@@ -1083,6 +1226,7 @@ cmd_take() {
       note_undone "前任の lease が無いので、lease の記録も席も動かしていない。前任のセッションで oe register root を打ち、oe lease whoami で lease ができたことを確かめてから prepare を打ち直してもらう"
       report_and_exit 1
     fi
+    take_rename_gate "$lid"
     # 1回読んだ記録で、kind・workspace・いまの generation の binding を確かめ、同じ記録の epoch で進める
     # （確かめてから epoch を読み直すと、そのあいだに別の後継が進めた lease を、確かめていない相手のまま
     # 進めてしまう・実装SO の指摘）。
@@ -1178,7 +1322,7 @@ cmd_take() {
     note_undone "CLAUDE_CODE_SESSION_ID が無いので、自分の session_id を lease に登録していない"
   fi
   # セッション名の要求を書く（#576）。名前は `cockpit <リポジトリ名> gen<代>`（代が分からなければ代なし）、
-  # 要求の ID は `<lease_id>:<generation>` で、同じ take の再試行では同じ値になる。hook が次のプロンプトで
+  # 要求の ID は `<lease_id>:<generation>`（名前があれば `:<名前>` を足す・#727 DJ-7）で、同じ take の再試行では同じ値になる。hook が次のプロンプトで
   # 一度だけ改名する。書けなくても席は動かす。
   # 引き継いだ lease の統括の名前（#671）。名前は lease に残るので、後継は打ち直さない。
   local sup_name
@@ -1187,7 +1331,7 @@ cmd_take() {
     local tgen tname
     tgen="$(oe_lease_get "$lid" 2>/dev/null | jq -r '.current_generation // empty' 2>/dev/null || true)"
     if [ -n "$tgen" ] && tname="$(oe_session_title_supervisor_name "${WORKSPACE:-$(pwd)}" "$GENERATION" "$sup_name")" \
-       && oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "${lid}:${tgen}" "$tname"; then
+       && oe_session_title_request "$CLAUDE_CODE_SESSION_ID" "$(oe_session_title_request_id "$lid" "$tgen" "$sup_name")" "$tname"; then
       note_done "セッション名の要求を書いた（${tname}。次のプロンプトで付く）"
     else
       note_undone "セッション名の要求を書けなかった（席は動かした。名前は手で /rename する）"
@@ -1221,6 +1365,8 @@ cmd_take() {
     err "自己登記に失敗しました"
     report_and_exit 1
   fi
+  # 記録の横のロックは、セッション名の要求と登記を書き終えたので外す（#727・持っていなければ何もしない）。
+  if declare -F oe_rename_jlock_release >/dev/null 2>&1; then oe_rename_jlock_release; fi
 
   # --- (5) board の張替 ---
   # **書き換える直前にもう一度 board を確かめる**（compare-and-swap）。検査から書き換えまでの
@@ -1351,6 +1497,15 @@ cmd_retire() {
     note_fail "自分のプロセスは統括の lease でなく $(printf '%s' "$cur" | jq -r '.kind // "?"') の lease（${lid}）の binding である"
     _retire_report
   fi
+  # 統括の名前の付け替えが走っているか途中で止まっていれば、閉じない（#727・DJ-3）。段が closed なら知らせだけにする。
+  local rn_st rn_l
+  rn_st="$(_rename_state_of "$lid")"
+  case "${rn_st%%$'\037'*}" in
+    ''|none) ;;
+    closed) while IFS= read -r rn_l; do [ -n "$rn_l" ] && note_info "$rn_l"; done <<< "$(oe_rename_state_text "$rn_st")" ;;
+    *) while IFS= read -r rn_l; do [ -n "$rn_l" ] && note_fail "$rn_l"; done <<< "$(oe_rename_state_text "$rn_st")"
+       _retire_report ;;
+  esac
   # 申告と突き合わせる open PR・worktree・未 push は -w の workspace で見るので、lease の workspace と同じで
   # なければ、別のリポジトリの記録で閉じる判断をすることになる（Copilot の指摘・PR #583。take と同じ確かめ）。
   local lws
