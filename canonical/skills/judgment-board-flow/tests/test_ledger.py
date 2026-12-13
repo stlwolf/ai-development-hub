@@ -16,6 +16,9 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -554,6 +557,7 @@ class CannotJudgeTest(Base):
 
     ASK = {"keys": ["i900_lib", "i900_add", "i900_pick", "i900_approve"], "from": "子 #900",
            "file": ".oe/question-900-1.json", "stops": True, "route": "board"}
+    CLASSES = {"i900_lib": "implementation_approach", "i900_add": "record_location", "i900_pick": "pr_split"}
 
     def setUp(self):
         super().setUp()
@@ -566,7 +570,7 @@ class CannotJudgeTest(Base):
         cards[-1]["recommend"] = "b"  # 承認のカードの推奨は2つ目の選択肢（任せたときに最初の選択肢を書かないことを見る）
         with open(self.board_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        self.add("asked", self.ASK)
+        self.add("asked", dict(self.ASK, classes=self.CLASSES))
 
     def fresh(self):
         self.tearDown()
@@ -882,6 +886,44 @@ class CannotJudgeTest(Base):
                   "recommend": {"key": "short", "label": "短い名前にする", "content": []},
                   "choice": {"key": "long", "label": "長い名前にする"}, "note": "", "via": "page", "delegated": True})
         self.assert_check_fails("E-V2")
+
+    # 数え方のコマンド（9節・DJ-4・H2）
+    def test_counting_command_in_skill(self):
+        if shutil.which("jq") is None:
+            self.skipTest("jq が無い")
+        with open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8") as f:
+            m = re.search(r"```bash\n(jq -s .*?)\n```", f.read(), re.S)
+        self.assertIsNotNone(m, "SKILL.md に数え方のコマンドが無い")
+        cmd = m.group(1)
+        self.assertEqual(cmd.count(".oe/board-ledger.jsonl"), 1)
+        cmd = cmd.replace(".oe/board-ledger.jsonl", shlex.quote(self.path))
+        # 1回目: Q41 は判断できない・Q42 は推奨と違う選択・Q46 は任せる（種類なし）・Q43 は一括の答え
+        rid = self.answered_and_read(cannot_judge=["i900_lib"])
+        self.cj("i900_lib", rid)
+        for key, choice, via, extra in (("i900_add", "long", "page", ()), ("i900_approve", "_delegate", "page", ())):
+            code, out, err = self.take(key, choice, via, rid, *extra)
+            self.assertEqual(code, 0, err)
+        self.add("announced", {"url": URL, "bulk": ["i900_pick"], "added": []})
+        code, out, err = self.take("i900_pick", "chosen", "bulk", rid, "--rows", "候補1")
+        self.assertEqual(code, 0, err)
+        # 2回目: 書き直したカード（種類を写し忘れた）に補足だけの相談。3回目: 2段目の書き直しで推奨
+        self.rewrite("i900_lib", "i900_lib_v2")
+        rid = self.answered_and_read(cannot_judge=["i900_lib_v2"])
+        self.cj("i900_lib_v2", rid, "--signal", "note")
+        self.add("asked", dict(self.ASK, keys=["i900_lib_v3"], replaces={"i900_lib_v3": "i900_lib_v2"},
+                               classes={"i900_lib_v3": "implementation_approach"}))
+        rid = self.answered_and_read()
+        code, out, err = self.take("i900_lib_v3", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        self.corrected("i900_lib_v3", rid, choice="b")  # 訂正は数えない
+        self.assertEqual(self.run_main("check", self.path)[0], 0)
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {
+            "by_class": {"implementation_approach": {"cannot_judge": 1, "note": 1, "recommend": 1},
+                         "record_location": {"not_recommend": 1}, "pr_split": {"bulk": 1}, "_unset": {"delegated": 1}},
+            "by_no": {"Q41": {"cannot_judge": 1, "note": 1, "recommend": 1}, "Q42": {"not_recommend": 1},
+                      "Q43": {"bulk": 1}, "Q46": {"delegated": 1}}})
 
 
 class TraceTest(Base):
