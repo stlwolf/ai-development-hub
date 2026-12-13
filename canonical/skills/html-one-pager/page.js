@@ -11,6 +11,9 @@
   var D;
   try { D = JSON.parse(dataEl.textContent); } catch (e) { return; }
   var L = D.labels || {};
+  // build.py の CANNOT_JUDGE と同じ値（#755）。「判断できない」は答えでなく説明を求める合図なので、選び方のカードでも
+  // 選んだ行を答えに添えず、上限を超えた知らせも出さない。畳んだときの行は説明を待っている文にする。
+  var CANNOT_JUDGE = "_cannot_judge";
   var cards = D.cards || [];
   if (!cards.length) { return; }
 
@@ -102,6 +105,7 @@
       if (s.note && s.note.trim()) {
         lines.push("  " + fill(L["text.reply_note"], { note: s.note.replace(/\r?\n/g, "\n    ") }));
       }
+      if (s.choice === CANNOT_JUDGE) { return; }
       picks.forEach(function (p) {
         if (p.card === c.key) { lines.push("  " + fill(L["text.reply_rows"], { rows: rowsText(chosenIds(p)) })); }
       });
@@ -128,6 +132,7 @@
   // 足す（畳んだあとに届いた行で超えたときも、畳んだまま分かるように。回答済みのページは検査で超えないので build.py には無い）。
   function foldedAnswer(c) {
     var s = state[c.key];
+    if (s.choice === CANNOT_JUDGE) { return L["text.folded_cannot_judge"]; }
     var label = L["text.unanswered"];
     c.options.forEach(function (o) { if (o.key === s.choice) { label = o.label; } });
     var text = fill(L["text.folded_answer"], { label: label });
@@ -142,12 +147,14 @@
   // 保存先の答えを最初に読み終えたときに1回だけ、答えのあるカードを畳む。読む前に手元で選んだか補足を書いたカード、
   // 中の要素（補足欄・選択肢のボタン・リンク）にフォーカスがあるカード、選んだ行が選べる数を超えているカードは畳まない
   // （入力中や操作中の要素と、外すよう知らせる文を隠さないため）。そのあとに届いた答えでは畳まない。
+  // 「判断できない」を選んだカードは、選んだ行が上限を超えていても畳む（行は回収せず、知らせも出さないため）。
   function foldAnswered() {
     var focused = document.activeElement;
     cards.forEach(function (c) {
       var r = counters(rev, c.key);
       var d = $("hp-fold-" + c.key);
-      if (d && state[c.key].choice && r.choice === 0 && r.note === 0 && !(focused && d.contains(focused)) && !overLimit(c)) {
+      if (d && state[c.key].choice && r.choice === 0 && r.note === 0 && !(focused && d.contains(focused)) &&
+          (state[c.key].choice === CANNOT_JUDGE || !overLimit(c))) {
         d.open = false;
       }
     });
@@ -186,7 +193,8 @@
         box.disabled = answered || waiting || (full && !on);
       });
       // 別の画面で選んだ行が届いて上限を超えたときは、外すよう知らせる（ここでは外さない）。
-      var over = ids.length - p.max;
+      // カードで「判断できない」を選んでいれば、行は回収しないので知らせない。
+      var over = state[p.card] && state[p.card].choice === CANNOT_JUDGE ? 0 : ids.length - p.max;
       var chosen = $("hp-select-chosen-" + p.card);
       if (chosen) {
         chosen.textContent = fill(L["text.select_chosen"], { n: ids.length, rows: rowsText(ids) }) +
