@@ -243,6 +243,15 @@ mv "$codex_record.next" "$codex_record"
 cx 01a1dafa-0000-7000-8000-00000000c11a
 ck "(7) source が cli でも登録された Codex の会話と違えば送らない" "6" "$RC"
 ckc "(7) 登録された会話と違うと伝える" "$OUT" "登録された会話と違います"
+jq '.generations[0].session_ids = []' "$codex_record" > "$codex_record.next"
+mv "$codex_record.next" "$codex_record"
+cx 01a1dafa-0000-7000-8000-00000000c11a
+ck "(7) Codex の会話が未登録なら送らない" "6" "$RC"
+jq '.generations[0].session_ids = ["01a1dafa-0000-7000-8000-00000000c11a"]' "$codex_record" > "$codex_record.next"
+mv "$codex_record.next" "$codex_record"
+cx 01a1dafa-0000-7000-8000-00000000c11a
+ck "(7) 登録済みの主の会話から送れる" "0" "$RC"
+ck "(7) 親のいまのペインへ" "%3" "$(sent_to)"
 # (7)(8) #355 T-9: 親の lease へ送れなかったときだけ delivery_held を残す
 held_n() { jq -s '[.[] | select(.type=="delivery_held")] | length' "$EVENTS"; }
 H0="$(held_n)"

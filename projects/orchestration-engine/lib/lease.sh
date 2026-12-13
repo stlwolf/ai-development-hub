@@ -35,6 +35,7 @@
 #   - session_id を正本に登録するのは本人だけで、自分の pid と開始時刻が binding と一致するときに限る（DJ-18）。
 #     1つの session_id は開いた lease の1か所にしか入れない。この確かめは、すべての lease に共通の1つの
 #     ロックの中で行う（lease ごとのロックでは、別々の lease への同時の登録を防げない）。
+#   - Codex は最初の会話を同じ generation の復帰と報告に使う（#653）。Claude の /clear 後の追加登録とは扱いが異なる。
 #   - 保証するのは「正本の binding が1つになる」までである。同じ会話の2つ目のプロセスが起きること自体は防がない。
 #
 # 置き場の env: OE_LEASE_DIR（既定 ~/.claude/state/oe-lease）
@@ -291,12 +292,12 @@ oe_lease_register_session() {
 }
 
 # Codex の今の generation に ID があれば、その会話だけが引き継げる。
-# 登録前の lease は空の配列を持つ。呼び出し元はプロセスとログを照合してから登録する。
+# 初回登録の呼び出し元だけ allow-empty を渡す。親への報告には登録済みの ID を求める。
 oe_lease_codex_session_matches() {
-  printf '%s' "$1" | jq -e --arg sid "$2" '
+  printf '%s' "$1" | jq -e --arg sid "$2" --arg mode "${3:-}" '
     .current_generation as $g
     | any(.generations[]; .generation == $g and
-        ((.session_ids // []) | length == 0 or index($sid) != null))
+        ((.session_ids // []) | ($mode == "allow-empty" and length == 0) or index($sid) != null))
   ' >/dev/null
 }
 
@@ -329,7 +330,7 @@ oe_lease_claim() {
     elif [ "$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | .state')" != "active" ]; then rc=7
     fi
   fi
-  if [ "$rc" -eq 0 ] && [ "$comm" = "codex" ] && ! oe_lease_codex_session_matches "$cur" "$sid"; then
+  if [ "$rc" -eq 0 ] && [ "$comm" = "codex" ] && ! oe_lease_codex_session_matches "$cur" "$sid" allow-empty; then
     rc=6
   fi
   if [ "$rc" -eq 0 ]; then
@@ -355,6 +356,7 @@ oe_lease_claim() {
     _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --argjson g "$gen" --argjson pid "$pid" --arg st "$started" \
         --arg comm "$comm" --arg now "$now" --arg s "$sid" --argjson self "$self" '
       (if $self == 1 then . else .epoch += 1 end)
+      | (if $comm == "codex" and .agent == null then .agent = "codex" else . end)
       | .generations |= map(if .generation == $g then
           (if $self == 1 then .
            else (if .binding != null then .rebinds = ((.rebinds // []) + [.binding + { replaced_at: $now }]) else . end)

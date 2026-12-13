@@ -36,7 +36,7 @@
 # exit: lib/lease.sh の戻り値の決まりをそのまま返す。
 #   0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない
 #   5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している
-#   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner の確かめ）
+#   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ）
 #   11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う）
 set -euo pipefail
 
@@ -183,7 +183,13 @@ case "$cmd" in
       0) ;;
       3) err "lease ${id} は読んだあとに書き換えられました（取り合いに負けた）。もう一度確かめてください"; exit 3 ;;
       5) err "前の binding のプロセスが生きているか、生きているか分からないので張り替えません"; exit 5 ;;
-      6) err "lease ${id} に ${OE_AGENT_SELF} の会話 ${SELF_SID} を登録できません"; exit 6 ;;
+      6)
+        if [ "$OE_AGENT_SELF" = "codex" ]; then
+          err "lease ${id} に Codex の会話 ${SELF_SID} を登録できません"
+        else
+          err "自分のプロセス名が lease の binding に使える名前ではありません（${SELF_COMM}）"
+        fi
+        exit 6 ;;
       7) err "lease ${id} は閉じているか、いまの generation が退任しています"; exit 7 ;;
       8) err "session_id ${SELF_SID} は、ほかの開いた lease か、この lease の別の generation に登録されています。binding は変えていません"; exit 8 ;;
       *) err "binding を書けませんでした（rc=${rc}）"; exit "$rc" ;;

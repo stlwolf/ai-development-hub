@@ -108,7 +108,7 @@ if [[ "$TO_PARENT" -eq 1 && -n "${CODEX_THREAD_ID:-}" ]]; then
   caller_src="$(oe_agent_codex_caller_source)" || csrc_rc=$?
   if [[ "$csrc_rc" -ne 0 ]]; then
     case "$csrc_rc" in
-      4) caller_why="記録はあるが先頭の session_meta を読めない" ;;
+      4) caller_why="記録はあるが先頭の session_meta を読めないか一致しない（圧縮記録には zstd が必要）" ;;
       *) caller_why="記録が見つからない（${CODEX_HOME:-~/.codex}/sessions）" ;;
     esac
     echo "oe-send: この会話（Codex の thread ${CODEX_THREAD_ID}）が委譲の書面を受け取った主の会話だと確かめられない（${caller_why}）ので、親へ送りません。親への報告は、主の会話からだけ送ります" >&2
@@ -119,9 +119,12 @@ if [[ "$TO_PARENT" -eq 1 && -n "${CODEX_THREAD_ID:-}" ]]; then
     exit 6
   fi
   if [[ -n "${OE_LEASE_ID:-}" ]] && caller_lease="$(oe_lease_get "$OE_LEASE_ID" 2>/dev/null)"; then
-    if [[ "$(printf '%s' "$caller_lease" | jq -r '.agent // ""')" == "codex" ]] &&
+    caller_agent="$(printf '%s' "$caller_lease" | jq -r '
+      .current_generation as $gen
+      | .agent // (.generations[] | select(.generation == $gen) | .binding.comm) // ""')"
+    if [[ "$caller_agent" == "codex" ]] &&
         ! oe_lease_codex_session_matches "$caller_lease" "$CODEX_THREAD_ID"; then
-      echo "oe-send: Codex の会話 ${CODEX_THREAD_ID} は lease ${OE_LEASE_ID} の現在の generation に登録された会話と違います" >&2
+      echo "oe-send: Codex の会話 ${CODEX_THREAD_ID} は lease ${OE_LEASE_ID} の現在の generation に登録された会話と違います。主の会話で oe lease bind を済ませてください" >&2
       exit 6
     fi
   fi

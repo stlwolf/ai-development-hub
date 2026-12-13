@@ -386,6 +386,7 @@ CX="$(. "$PROJECT_DIR/lib/lease.sh"; oe_lease_create delegation codex-child "$CX
 ( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_bind "$CX" 0 501 "$S1" codex )
 run "$VERB" hint -w "$WS" --all
 ckc "ID が空の Codex lease は codex resume を案内する" "$OUT" "codex resume の一覧"
+ckc "一覧からの復帰コマンドも workspace と lease の環境を渡す" "$OUT" "cd $CX_WS && OE_LEASE_ID=$CX OE_GENERATION=1 codex"
 LVERB="$PROJECT_DIR/bin/oe-lease"
 printf '%s\n' "501|$S1|codex|ttys006|501" >> "$PS_TABLE"
 printf '%s\n' "%6 /dev/ttys006" >> "$PANES"
@@ -398,11 +399,20 @@ codex_child 501 thread-exec %6 "$LVERB" bind "$CX" -w "$CX_WS"
 ck "exec の会話 ID は登録しない" "6" "$RC"
 codex_child 501 thread-main %3 "$LVERB" bind "$CX" -w "$CX_WS"
 ck "前面のプロセスが違うペインからは登録しない" "2" "$RC"
+codex_child 501 thread-main "" "$LVERB" bind "$CX" -w "$CX_WS"
+ck "ペインが特定できないと登録しない" "6" "$RC"
+codex_child 501 thread-exec %6 "$VERB" -w "$CX_WS"
+ck "対話 CLI の確認に失敗すると復帰しない" "2" "$RC"
+ckc "対話 CLI の確認に失敗しても次の手順を出す" "$OUT" "oe recover hint --all"
 codex_child 501 thread-main %6 "$LVERB" bind "$CX" -w "$CX_WS"
 ck "初回登録は Codex の会話 ID を使う" "0:thread-main" "$RC:$(jq -r '.generations[0].session_ids | join(",")' "$OE_LEASE_DIR/$CX.json")"
 SNAP="$(cat "$OE_LEASE_DIR/$CX.json")"
 codex_child 501 thread-other %6 "$LVERB" bind "$CX" -w "$CX_WS"
 ck "同じペインでも別の会話 ID は拒む" "6:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
+codex_child 501 thread-other %6 "$VERB" -w "$CX_WS"
+ck "別の会話では復帰しない" "2:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
+ckc "誤った会話での復帰には登録済み ID を表示する" "$OUT" "thread-main"
+ckc "誤った会話での復帰にも次の手順を出す" "$OUT" "oe recover hint --all"
 printf '%s\n' "601|$S6|codex|ttys007|601" >> "$PS_TABLE"
 printf '%s\n' "%7 /dev/ttys007" >> "$PANES"
 codex_child 601 thread-main %7 "$LVERB" bind "$CX" -w "$CX_WS"
@@ -418,12 +428,34 @@ ck "復帰後の registry も Codex を示す" "codex" "$(jq -r .agent "$OE_DELE
 ck "フック無しでも復帰後の拍動が新しいペインを示す" "%7" "$(jq -r .pane "$OE_HEARTBEAT_DIR/$CX.json")"
 SNAP="$(cat "$OE_LEASE_DIR/$CX.json")"
 codex_child 501 thread-main %6 "$LVERB" bind "$CX" -w "$CX_WS"
+ck "終了した前の子の登録は失敗する" "2" "$RC"
 ck "終了した前の子は binding を更新できない" "$SNAP" "$(cat "$OE_LEASE_DIR/$CX.json")"
 printf '%s\n' "701|$S6|codex|ttys008|701" >> "$PS_TABLE"
 printf '%s\n' "%8 /dev/ttys008" >> "$PANES"
 codex_child 701 thread-other %8 "$LVERB" create --root --label codex-root -w "$CX_WS"
 ck "create --root は Codex の agent と ID を記録する" "0:codex:thread-other" \
   "$RC:$(jq -r 'select(.label == "codex-root") | [.agent,.generations[0].session_ids[]] | join(":")' "$OE_LEASE_DIR"/*.json)"
+create_rollout legacy-root cli
+create_rollout legacy-child cli
+printf '%s\n' "801|$S6|codex|ttys009|801" "901|$S6|codex|ttys010|901" >> "$PS_TABLE"
+printf '%s\n' "%9 /dev/ttys009" "%10 /dev/ttys010" >> "$PANES"
+LEGACY="$(. "$PROJECT_DIR/lib/lease.sh"; oe_lease_create supervisor legacy-root "$CX_WS" "")"
+( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_bind "$LEGACY" 0 801 "$S6" codex )
+codex_child 801 legacy-root %9 "$LVERB" create --root --label unused -w "$CX_WS"
+ck "既存の root lease を再利用して Codex の種別を補う" "0:codex:legacy-root" \
+  "$RC:$(jq -r '[.agent, .generations[0].session_ids[]] | join(":")' "$OE_LEASE_DIR/$LEGACY.json")"
+jq 'del(.agent)' "$OE_LEASE_DIR/$LEGACY.json" > "$OE_LEASE_DIR/$LEGACY.next"
+mv "$OE_LEASE_DIR/$LEGACY.next" "$OE_LEASE_DIR/$LEGACY.json"
+kill_pid 801
+run "$VERB" hint -w "$CX_WS"
+ckc "agent がない古い root も binding が Codex なら Codex を案内する" "$OUT" "resume legacy-root"
+LEGACY_CHILD="$(. "$PROJECT_DIR/lib/lease.sh"; oe_lease_create delegation legacy-child "$CX_WS" "$SUP" 1 codex)"
+( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_bind "$LEGACY_CHILD" 0 901 "$S6" codex )
+run env FAKE_CODEX_PPID=901 TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%10 \
+  CODEX_THREAD_ID=legacy-child "$VERB" --lease "$LEGACY_CHILD" -w "$CX_WS"
+ck "binding 済みで会話 ID が無い子を --lease で復帰できる" "0:legacy-child" \
+  "$RC:$(jq -r '.generations[0].session_ids[]' "$OE_LEASE_DIR/$LEGACY_CHILD.json")"
+ckc "復帰結果に拍動の更新を出す" "$OUT" "Codex の拍動"
 unset CODEX_HOME
 
 ND="$_TMP_DIR/no-lease-dir"

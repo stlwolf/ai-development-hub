@@ -60,7 +60,7 @@ oe_agent_codex_trusted() {
 # 通常形と巻き戻し形を読む。同じ thread の記録が複数あるときは、ID と source が一致する場合だけ採る。
 # rc: 1 ID が無い / 3 記録が無い・ID が不正 / 4 記録を読めない・メタデータが一致しない。
 oe_agent_codex_caller_source() {
-  local id="${CODEX_THREAD_ID:-}" home f candidate src=""
+  local id="${CODEX_THREAD_ID:-}" home f candidate src="" skipped_zstd=0
   [ -n "$id" ] || return 1
   case "$id" in *[!A-Za-z0-9-]*) return 3 ;; esac
   home="${CODEX_HOME:-${HOME:-}/.codex}"
@@ -70,7 +70,10 @@ oe_agent_codex_caller_source() {
       *.zst)
         # 同じ記録の平文があればそちらを読む。圧縮されているときだけ zstd が要る。
         [ ! -f "${f%.zst}" ] || continue
-        command -v zstd >/dev/null 2>&1 || return 4
+        if ! command -v zstd >/dev/null 2>&1; then
+          skipped_zstd=1
+          continue
+        fi
         ;;
     esac
     [ -r "$f" ] || return 4
@@ -92,7 +95,10 @@ oe_agent_codex_caller_source() {
   done < <(find -L "${home}/sessions" -type f \
     \( -name "rollout-*-${id}.jsonl" -o -name "rollout-*-${id}_*.jsonl" \
        -o -name "rollout-*-${id}.jsonl.zst" -o -name "rollout-*-${id}_*.jsonl.zst" \) -print0 2>/dev/null)
-  [ -n "$src" ] || return 3
+  if [ -z "$src" ]; then
+    [ "$skipped_zstd" -eq 0 ] || return 4
+    return 3
+  fi
   printf '%s' "$src"
 }
 
@@ -377,8 +383,10 @@ oe_agent_resume_hint() {
   local agent="${1:-}" ws="${2:-}" lid="${3:-}" gen="${4:-}" sid="${5:-}"
   case "$agent" in
     codex)
-      printf 'cd %q && OE_LEASE_ID=%s OE_GENERATION=%s codex --no-daemon -c check_for_update_on_startup=false -c %q resume %s\n' \
-        "$ws" "$lid" "$gen" "developer_instructions=\"${OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS}\"" "$sid" ;;
+      printf 'cd %q && OE_LEASE_ID=%q OE_GENERATION=%q codex --no-daemon -c check_for_update_on_startup=false -c %q resume' \
+        "$ws" "$lid" "$gen" "developer_instructions=\"${OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS}\""
+      if [ -n "$sid" ]; then printf ' %q' "$sid"; fi
+      printf '\n' ;;
     *)
       printf 'cd %q && OE_LEASE_ID=%s OE_GENERATION=%s claude --resume %s\n' "$ws" "$lid" "$gen" "$sid" ;;
   esac
