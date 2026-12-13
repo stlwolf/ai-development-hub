@@ -517,8 +517,9 @@ def check_cannot_judge_rules(ev, where, known, errors):
                 errors.append("%s 新しい key と元の key %s の前置き（どの作業の問いか）が違う" % (w, old))
             if st.chain(old)[-1] != old:
                 errors.append("%s 元の key %s は、もう %s に書き直されている" % (w, old, st.chain(old)[-1]))
-            elif old not in st.cj or old in st.withdrawn or st.collected_after_cj(old):
-                errors.append("%s 元の key %s は、「判断できない」を受けて、そのあと collected も withdrawn も無い問いでない" % (w, old))
+            elif old not in st.cj_keys or old in st.withdrawn or st.collected_after_cj(old):
+                errors.append("%s 元の key %s は、cannot_judge を書いて、そのあと collected も withdrawn も無い問いでない"
+                              "（回収のステップ3 で cannot_judge を書いてから書き直す）" % (w, old))
     if t == "published":
         added = ev.get("added") or []
         missing = [k for k in ev.get("open") or [] if k in st.prev and not st.collected.get(k) and k not in added]
@@ -543,9 +544,15 @@ def check_cannot_judge_rules(ev, where, known, errors):
             else:
                 rec = next((e.get("recommend", {}).get("key") for e in reversed(list(known.values()))
                             if e.get("type") == "collected" and e.get("key") == ev.get("key")), None)
-            if rec is not None and choice != rec:
+            if rec is None:
+                errors.append("E-V2 %s.delegated: %s に回収（collected）が無く推奨が分からないので、delegated を書かない"
+                              % (where, ev.get("key")))
+            elif choice != rec:
                 errors.append("E-V2 %s.delegated: 任せた答えは推奨（%s）を書く。choice が %s" % (where, rec, choice))
-    if t == "corrected" and st.unresolved(ev.get("key")):
+    if t == "corrected" and st.chain(ev.get("key"))[-1] != ev.get("key"):
+        errors.append("E-R4 %s.key: %s は書き直された元の key なので、訂正は chain の最後の key（%s）に書く"
+                      % (where, ev.get("key"), st.chain(ev.get("key"))[-1]))
+    elif t == "corrected" and st.unresolved(ev.get("key")):
         errors.append("E-U1 %s.key: %s は説明を待っている問い（unresolved）なので訂正しない" % (where, ev.get("key")))
     if t == "recorded" and ev.get("kind") == "approval":
         keys = ev.get("keys") or []
@@ -554,7 +561,9 @@ def check_cannot_judge_rules(ev, where, known, errors):
             errors.append("E-U2 %s.keys: 承認の記録の key は、どの作業の問いかが分かる前置き（i<issue>_ か <repo>_i<issue>_）を持つ: %s"
                           % (where, ", ".join(untagged)))
         tags = {issue_tag(k) for k in keys} - {None}
-        waiting = [k for k in st.keys if issue_tag(k) in tags and st.unresolved(k)]
+        # asked を書き忘れた問いでも、回の組に書いた key は照合する
+        known_keys = list(st.keys) + [k for k in st.cj if k not in st.keys]
+        waiting = [k for k in known_keys if issue_tag(k) in tags and st.unresolved(k)]
         if waiting:
             errors.append("E-U1 %s.keys: 同じ作業に説明を待っている問いがあるので、承認として記録しない: %s" % (where, ", ".join(waiting)))
     if t == "sent":
@@ -715,7 +724,10 @@ def check_collect_state(args, st, errors):
         if key in st.cj_keys:
             errors.append("E-B5 --choice: %s の cannot_judge はもう書いてある（書き直したカードを出すまで数え直さない）" % key)
     elif key in st.cj:
-        if args.via != "conversation":
+        if key in st.round_cj.get(args.round, set()):
+            errors.append("E-B5 --round: %s は、この回の「判断できない」の組にあるので、同じ回に答えを書かない"
+                          "（説明のあとに名指しされた答えは、次の回で回収する）" % key)
+        elif args.via != "conversation":
             errors.append("E-B5 --via: %s は「判断できない」を受けて説明を待っている。答えは、会話で名指しされたものだけを書く" % key)
     elif len(chain) > 1 and not st.collected.get(key) and args.via == "bulk":
         errors.append("E-B5 --via bulk: %s は回収前の書き直したカードなので、一括の答えを当てない" % key)

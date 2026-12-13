@@ -710,7 +710,12 @@ class CannotJudgeTest(Base):
         self.assert_take_rejected("E-B5", "i900_lib", "a", "bulk", rid)
         before = self.lines()
         self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-U1", before)
-        # 終わり方3: 書き直す前に、会話で名指しした答え
+        # 組に書いた回には、会話の答えも書かない（その回の値は「判断できない」と決めたので）
+        self.assert_take_rejected("E-B5", "i900_lib", "b", "conversation", rid, "--words", "Q41 は B")
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+        # 終わり方3: 書き直す前に、次の回で会話で名指しした答え
+        rid = self.answered_and_read()
         code, out, err = self.take("i900_lib", "b", "conversation", rid, "--words", "Q41 は B")
         self.assertEqual(code, 0, err)
         self.assertFalse(self.unresolved("i900_lib"))
@@ -751,9 +756,20 @@ class CannotJudgeTest(Base):
         for via in ("page", "conversation", "child_pane"):
             self.assert_take_rejected("E-B5", "i900_lib", "a", via, rid)
         before = self.lines()
-        self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-U1", before)
+        self.assert_rejected(self.corrected("i900_lib", rid, expect=1), "E-R4", before)
         self.add("withdrawn", {"key": "i900_lib", "reason": "記録だけ"})
         self.assertTrue(self.unresolved("i900_lib"))  # 最後の key（書き直したカード）はまだ回収していない
+        # 書き直したカードを回収して終わったあとも、元の key には訂正を書かない（訂正は最後の key に書く）
+        code, out, err = self.take("i900_lib_v2", "a", "page", rid)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.unresolved("i900_lib"))
+        for more in ({}, {"choice": "b", "delegated": True}):
+            with self.subTest(more=more):
+                before = self.lines()
+                self.assert_rejected(self.corrected("i900_lib", rid, expect=1, **more), "E-R4", before)
+        before = self.lines()
+        self.assert_rejected(self.corrected("i900_lib_v2", rid, choice="b", delegated=True, expect=1), "E-V2", before)
+        self.corrected("i900_lib_v2", rid, choice="b")
 
     def test_two_stage_rewrite_and_trace(self):
         self.cj_round("i900_lib")
@@ -774,6 +790,13 @@ class CannotJudgeTest(Base):
         evs = [json.loads(l) for l in out.splitlines()]
         self.assertIn(("sent", ["i900_lib"]), [(e["type"], e.get("keys")) for e in evs])
         self.assertIn(("cannot_judge", "i900_lib"), [(e["type"], e.get("key")) for e in evs])
+
+    def test_approval_guard_sees_a_key_only_in_the_read_set(self):
+        # asked を書き忘れた問いでも、回の組に書いた key は承認の記録の照合に入る
+        self.answered_and_read(cannot_judge=["i900_zzz"])
+        before = self.lines()
+        self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
+        self.approve(["i901_approve"])
 
     def test_two_cards_in_one_round(self):
         self.cj_round("i900_lib", "i900_add")
@@ -833,7 +856,9 @@ class CannotJudgeTest(Base):
             ({"keys": ["i900_add"], "replaces": {"i900_add": "i900_lib"}}, "E-R4"),        # 前の行に出た key
             ({"keys": ["i901_lib_v2"], "replaces": {"i901_lib_v2": "i900_lib"}}, "E-R4"),  # 前置き（作業）が違う
             ({"keys": ["i900_pick_v2"], "replaces": {"i900_pick_v2": "i900_pick"}}, "E-R4"),  # 元の問いが受けていない
+            ({"keys": ["i900_add_v2"], "replaces": {"i900_add_v2": "i900_add"}}, "E-R4"),  # 組にあるが cannot_judge がまだ
         ]
+        self.answered_and_read(cannot_judge=["i900_add"])
         for over, rule in cases:
             with self.subTest(over=over):
                 before = self.lines()
@@ -882,6 +907,8 @@ class CannotJudgeTest(Base):
         before = self.lines()
         self.assert_rejected(self.corrected("i900_lib", rid, choice="b", delegated=True, expect=1), "E-V2", before)
         self.corrected("i900_lib", rid, choice="a", delegated=True)
+        before = self.lines()  # 回収の無い key は推奨が分からないので、任せた訂正を書かない
+        self.assert_rejected(self.corrected("i900_add", rid, choice="short", delegated=True, expect=1), "E-V2", before)
         self.raw({"type": "collected", "round": rid, "key": "i900_add", "no": "Q42", "title": "t",
                   "recommend": {"key": "short", "label": "短い名前にする", "content": []},
                   "choice": {"key": "long", "label": "長い名前にする"}, "note": "", "via": "page", "delegated": True})
@@ -916,6 +943,8 @@ class CannotJudgeTest(Base):
         code, out, err = self.take("i900_lib_v3", "a", "page", rid)
         self.assertEqual(code, 0, err)
         self.corrected("i900_lib_v3", rid, choice="b")  # 訂正は数えない
+        code, out, err = self.take("i900_add", "short", "page", rid)  # 同じ key の2つ目の回収は数えない（最初を数える）
+        self.assertEqual(code, 0, err)
         self.assertEqual(self.run_main("check", self.path)[0], 0)
         r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
