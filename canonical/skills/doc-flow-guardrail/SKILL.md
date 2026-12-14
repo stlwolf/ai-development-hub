@@ -120,6 +120,7 @@ raw log 層（docs/raw-logs/・gitignored・verbatim・別レイヤー）
 - issue: #[N]
 - 認識合わせ: [確定版コメントの URL（`issue-intake`）／ 省略（owner の指示）／ 対象外（issue の無い作業）]
 - scope: [このタスクで作る / 変えるもの・境界]
+- 終端: [どの step まで引き受けるか。成果物の path も書く。plan-first の委譲では「ゲート3（plan の承認）で止まる。plan を書き、設計SO を通し、問いを送ったところである。統括から承認が届いたら、承認した plan の最後の step まで進む」と書く。plan で終える委譲では「plan を書き、問いを送って止まる」とだけ書く]
 - 受け入れ基準: [検証可能な条件]
 - branch: [prefix]/#[N]_[slug]（`branch-naming`）
 - SO モード: so.design=[weak|strong] / so.impl=[weak|strong] / reason=[なぜ] / lanes=[設計3・実装2 等]
