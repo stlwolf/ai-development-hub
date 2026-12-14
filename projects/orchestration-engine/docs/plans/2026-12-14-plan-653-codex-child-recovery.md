@@ -3,7 +3,7 @@ id: "01M9RB8NWJJEDB95D57NAN5DHD"
 title: "#653 Codex の子を同じ lease に復帰させる"
 date: 2026-12-14
 type: plan
-status: in-development
+status: stable
 so:
   design: weak
   impl: weak
