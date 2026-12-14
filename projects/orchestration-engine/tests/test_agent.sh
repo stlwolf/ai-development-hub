@@ -207,6 +207,26 @@ ck "決まりの文は報告を書面の作業に絞る（Q120）" "yes" "$r"
 case "$OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS" in *"oe は、ほかのコマンドとつながず"*) r=yes ;; *) r=no ;; esac
 ck "決まりの文に単独で打つ1文がある" "yes" "$r"
 
+echo "[#653] Codex のログ照合"
+log_home="$_TMP_DIR/no-zstd-home"
+commands="$_TMP_DIR/no-zstd-bin"
+mkdir -p "$log_home/sessions" "$commands"
+for tool in find head sed jq; do ln -s "$(command -v "$tool")" "$commands/$tool"; done
+log_base="$log_home/sessions/rollout-2026-12-01T00-00-00-thread-test"
+: > "$log_base.jsonl.zst"
+printf '%s\n' '{"type":"session_meta","payload":{"id":"thread-test","source":"cli"}}' > "${log_base}_rollout.jsonl"
+source_without_zstd() {
+  PATH="$commands" CODEX_HOME="$log_home" CODEX_THREAD_ID=thread-test oe_agent_codex_caller_source
+}
+ck "zstd が無くても、平文の巻き戻しログは読める" "cli" "$(source_without_zstd)"
+mv "${log_base}_rollout.jsonl" "$log_home/backup"
+ck "zstd が無く、圧縮ログだけなら rc 4" "4" "$(rc_of source_without_zstd)"
+printf '%s\n' '{"type":"session_meta","payload":{"id":"wrong-thread","source":"cli"}}' > "${log_base}_rollout.jsonl"
+ck "ファイル名と session_meta.id が不一致なら拒む" "4" "$(rc_of source_without_zstd)"
+mv "$log_home/backup" "${log_base}_rollout.jsonl"
+printf '%s\n' '{"type":"session_meta","payload":{"id":"thread-test","source":"exec"}}' > "$log_base.jsonl"
+ck "複数の読み取れるログで source が一致しなければ拒む" "4" "$(rc_of source_without_zstd)"
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]

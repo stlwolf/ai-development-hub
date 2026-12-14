@@ -14,7 +14,7 @@ _TMP_DIR="$(mktemp -d)"
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 # #562: 拍動の床（oe-delegate が lease の名前で書く sidecar）も本物の置き場へ書かない。
 export OE_HEARTBEAT_DIR="${_TMP_DIR}/hb"
-unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION CODEX_HOME 2>/dev/null || true
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OE_LEASE_ID OE_GENERATION CODEX_HOME 2>/dev/null || true
 trap 'rm -rf "$_TMP_DIR"' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/logs" "$_TMP_DIR/state" "$_TMP_DIR/pane-issue" "$_TMP_DIR/ws/.oe"
 
@@ -351,6 +351,7 @@ ck "registry の agent は claude" "claude" "$(jq -r '.agent' "$OE_DELEGATE_STAT
 echo "[A2] #562 T-2: --agent codex は --no-daemon・更新の確認なし・--approve-for-me・developer の指示を付けて起こす"
 reset_logs
 run_delegate -w "$_TMP_DIR/ws" --label "#562c" --agent codex "a2"
+ck "Codex の最初の指示は lease を名乗ってから作業する" "yes" "$(grep -qE 'oe lease bind [A-Za-z0-9]+ .* a2' "$_TMP_DIR/logs/send-keys.log" && echo yes || echo no)"
 ck "codex の1行" "${CODEX_HEAD} '--approve-for-me' '-c' '${DI_ARG}' ${SBX}" "$(split_cmd)"
 ck "developer の指示に改行が無い" "1" "$(wc -l < "$_TMP_DIR/logs/split-command.log" | tr -d ' ')"
 _lid="$(sed -nE "s/^OE_LEASE_ID='([0-9A-HJKMNP-TV-Z]{26})' OE_GENERATION='1' .*/\\1/p" "$_TMP_DIR/logs/split-command.log")"
@@ -501,7 +502,7 @@ sed -i.bak 's|if \[\[ -n "${OE_DELEGATE_TEST_CAPTURE_FILE:-}" \&\& -f "${OE_DELE
 reset_logs; rm -f "$_TMP_DIR/cap-n"
 rc=0; CODEX_HOME="$_TMP_DIR/codex-home2" OE_DELEGATE_TEST_CAPTURE_SEQ="$_TMP_DIR/bin/capture-seq" run_delegate -w "$_TMP_DIR/repo-wt" --agent codex "a11b" || rc=$?
 ck "確認が消えたら最初の1行を送る（rc=0）" "0" "$rc"
-ck "Enter のあとに1行" "yes" "$(grep -q -- 'send-keys -l -t %9 -- a11b' "$_TMP_DIR/logs/send-keys.log" && echo yes || echo no)"
+ck "Enter のあとに1行" "yes" "$(grep -qE -- 'send-keys -l -t %9 -- .*oe lease bind .* a11b' "$_TMP_DIR/logs/send-keys.log" && echo yes || echo no)"
 # 信頼されていない: Enter も1行も送らずに rc=4
 printf '[projects."/elsewhere"]\ntrust_level = "trusted"\n' > "$_TMP_DIR/codex-home2/config.toml"
 reset_logs

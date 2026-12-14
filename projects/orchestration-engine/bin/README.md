@@ -126,7 +126,7 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
 | 拍動の statusLine | `PostModelRequest`・`UserPromptSubmit` の hook（`canonical/hooks/scripts/oe-heartbeat-hook.sh`・配布物）で同じ sidecar を書く。床として `oe-delegate`（起こしたとき）と `oe-send`（子が送るたび）が engine で書く | 床だけで動く。`oe-tree` は model と context% なし。900秒を超えて黙る子はラベルでの送信が保留になる（生のペイン番号と lease_id では送れる） |
 | 受領の印の hook | `UserPromptSubmit` に `oe-prompt-receipt.sh` を配線（配布物）。印の決まりは起こしの1行の `-c developer_instructions` と書面の固定節で伝える | 受領の印なし。`oe-confirm` は「確認できていない」。統括は子の返事で確かめる |
 | 会話の ID | `CODEX_THREAD_ID`（`lib/agent.sh` の `oe_agent_self`） | — |
-| resume | `oe recover hint` が lease の `agent` で `codex --no-daemon … resume <sid>` を出す | — |
+| resume | 子が最初の指示で `oe lease bind` を実行して会話 ID を登録する。`oe recover hint --all` がその ID で `codex --no-daemon … resume <sid>` を出す。再開した会話で `oe recover` を実行する | — |
 | 起動のコマンド | `--agent codex` の既定の引数 | — |
 | lease のコマンド名の検査 | 許す名前の集合（`claude`・`codex`・basename の完全一致）。schema の `comm` も同じ | — |
 | 入力欄の判定 | `oe-send` が宛先のエージェントを lease か registry から引き、codex なら行頭 `›`・`»` と補完の文 `Ask Codex to do anything` で見る | 宛先が分からなければ claude の値で、今までと同じ |
@@ -330,15 +330,16 @@ oe-lease adopt [--dry-run]
 ```
 
 - 言葉: **lease** は人が入れ替わっても続く持ち場（統括の lease・委譲1件の lease）。**generation** はその lease に座った1つの会話で、交代でだけ進む（resume では進まない）。**binding** は generation と、いまその会話を動かしているプロセス（pid・開始時刻・コマンド名）の結び付き
-- `create --root` … 手で立てた統括が自分の Bash から打つ。lease を作り、自分（`CLAUDE_PID`）を binding に書き、自分の `CLAUDE_CODE_SESSION_ID` を登録する
+- `create --root` … 手で立てた統括が自分のコマンド実行ツールから打つ。lease を作り、自分のプロセスと会話 ID を登録する。Claude は `CLAUDE_PID` と `CLAUDE_CODE_SESSION_ID`、Codex はペインの前面プロセスと `CODEX_THREAD_ID` を使う
 - `--name`（#671・`create --root` だけ）… 統括の名前（`supervisor_name`）を lease に付ける。名前を確かめてから作るまでを全 lease に共通のロック（`.names.lock`）で囲み、同じワークスペースの開いた統括と名前が重なるか、`.oe/supervisors/<名前>/` がもうあれば作らずに exit 11 で止まる。自分の lease がもうあって名前が違えば付け替えずに exit 11。名前の形は `lib/supervisor-dir.sh`（英小文字で始まり英小文字・数字・`-` の24文字まで・`cockpit` と `i<数字>` は断る）。**#727 から**、`--name` の無い統括の lease も同じロックの中で作り、名前が要るワークスペース（`oe-register` の節）では作らずに exit 11 で止まる。名前が違って止まるときは、`oe-register rename` の打ち方を出す
 - `bind` … 本人が自分の Bash から打つ。いまの generation の binding を自分に張り替え（前の binding が生きていないと確かめられたときか、もう自分のときだけ）、session_id を登録する。統括の lease を会話の記録の lease_id で名乗るときは `--owner-confirmed` を求める
-- `whoami` … `OE_LEASE_ID`・`OE_GENERATION` か、自分の `CLAUDE_CODE_SESSION_ID` で自分の lease を出す
+- Codex は同じ generation に最初に登録した会話を復帰と親への報告に使う。別の会話で作業を始める場合は、新しい委譲を使う。圧縮された rollout しかない場合は、会話の照合に `zstd` が必要になる。
+- `whoami` … `OE_LEASE_ID`・`OE_GENERATION` か、自分の会話 ID で自分の lease を出す
 - `resolve` … いまの generation の binding と照らしたペインを出す（照らせなければ出さない）
 - `close` … lease を閉じる。統括の lease に付け替えの記録があれば（#727）、付け替えが走っているか途中で止まっているあいだは閉じずに exit 13 で止まる。段が `closed` なら、閉じたあとで記録を消す
 - `gc` … 閉じた lease と古い heartbeat の sidecar を消す（`.hb.*` は触らない・既定 30 日）
 - `adopt` … 一度だけの取り込み。いまの tmux server の registry の記録ごとに lease を作り、registry の親子から親を書く。2回走らせても増えない
-- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 claude でない・確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace の不一致・owner に確かめる） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
+- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
 - **退任の申告**（`retire_declaration`・#710）は、統括が交代のために席を空けるとき、いまの generation に書く記録である（書いた時刻・期限・binding の pid と開始時刻・引き継ぎ文書の絶対パス）。書くのは `oe handoff prepare` で、書けるのは binding 本人だけである。`oe handoff take` はこれを確かめてから generation を進め、lib の `oe_lease_advance` の planned は、有効な退任の申告が無いか文書が違えば 12 を返して何も書かない。退任した generation の退任の申告は記録に残る
 - 記録の検証は `scripts/validate-lease.sh`（`schemas/oe-lease.schema.json`）
 
