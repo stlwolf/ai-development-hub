@@ -48,7 +48,7 @@
 | `text.reason` | 根拠 |
 | `text.note_placeholder` | 補足（任意） |
 | `text.unanswered` | 未回答 |
-| `text.all_recommended` | 全部を推奨どおりにするなら、会話で「全部推奨どおり」と言えば足ります。ページで選んだ項目はページの答えを、会話で番号を挙げて答えた項目は会話の答えを採ります。題の頭に「追加」とある項目には当たらないので、ページで選ぶか番号を挙げて答えてください。 |
+| `text.all_recommended` | 全部を推奨どおりにするなら、会話で「全部推奨どおり」と言えば足ります。ページで選んだ項目はページの答えを、会話で番号を挙げて答えた項目は会話の答えを採ります。題の頭に「追加」とある項目と、選ばずに補足だけを書いた項目には当たらないので、ページで選ぶか番号を挙げて答えてください。 |
 | `text.answered_notice` | 回収済みのページです。ここに出ている答えが、回収した答えです。 |
 | `text.store_connecting` | 保存先に接続しています |
 | `text.store_saving` | 保存しています |
@@ -83,6 +83,9 @@
 | `text.folded_answer` | 答え: {label} |
 | `text.unfold` | 開く |
 | `text.fold` | 畳む |
+| `text.delegate` | 任せる（推奨でよい） |
+| `text.cannot_judge` | 判断できない（聞かれていることか前提が分からない） |
+| `text.folded_cannot_judge` | 説明を待っています |
 | `text.tabs` | ページの中の切り替え |
 | `state.heading` | 状況 |
 | `state.waiting` | 指示待ち |
@@ -120,6 +123,7 @@
 - `text.req_*` は、レビューのページの「依頼したレビュー」の表の見出しと項目名である（対象・種類・経由・観点・なぜ）。
 - `text.select_*` は、一覧から選ぶページの選び方のカードに出る、選ぶ数（`{min}`・`{max}`）と選んだ行（`{n}` は数・`{rows}` は番号の並び）の文である。`text.select_over` は、別の画面で選んだ行が届いて選べる数を超えたときに足す文（`{n}` は超えた数）である。`text.pick` は行のチェックの名前（読み上げに使う）、`text.reply_rows` は保存できない表示の返答の文と、畳んだ選び方のカードの答えの行に足す選んだ行の文である。
 - `text.folded_answer`・`text.unfold`・`text.fold` は、カードの頭の下の開閉の行の文である。畳んでいるときは `text.folded_answer`（`{label}` には選んだ選択肢の名前か、`text.unanswered` が入る）と `text.unfold` が、開いているときは `text.fold` が出る。
+- `text.delegate` と `text.cannot_judge` は、`build.py` がすべての判定カードの書き手の選択肢のあとに、この順で足す選択肢の名前である。key はそれぞれ `_delegate` と `_cannot_judge` で、データには書かない。`text.delegate` は推奨に任せる答えで、`text.cannot_judge` は聞かれていることか前提が分からず、説明を求める合図である（答えではない）。`text.folded_cannot_judge` は、「判断できない」を選んだカードを畳んだときに、`text.folded_answer` の代わりに出す文である。
 - `text.tabs` は、タブの帯の名前である（読み上げで、帯とタブの並びの名前として使う。画面には出ない）。タブの名前の横の未回答の件数は、`status.awaiting` の言葉で出す。
 
 ## 識別子の接頭辞

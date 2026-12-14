@@ -321,6 +321,11 @@ BROKEN = [
      [("E-C2", "sections[0].cards[0].options[1].key")], False),
     ("c2_option_key_trailing_newline", "decide", put(CARD0 + ["options", 1, "key"], "fix\n"),
      [("E-C2", "sections[0].cards[0].options[1].key")], False),
+    # build.py が足す選択肢の key（#755）は、書き手の key の形の外なので、書けば形の検査で止まる
+    ("c2_option_key_cannot_judge", "decide", put(CARD0 + ["options", 1, "key"], "_cannot_judge"),
+     [("E-C2", "sections[0].cards[0].options[1].key")], False),
+    ("c2_option_key_delegate", "decide", put(CARD0 + ["options", 1, "key"], "_delegate"),
+     [("E-C2", "sections[0].cards[0].options[1].key")], False),
     # E-C3 推奨が選択肢に無い
     ("c3_recommend_missing_option", "decide", put(CARD0 + ["recommend"], "ok"),
      [("E-C3", "sections[0].cards[0].recommend")], False),
@@ -370,6 +375,23 @@ BROKEN = [
     ("a1_note_number", "decide",
      both(put(["status"], "answered"), put(["answers"], {"retry_policy": {"choice": "go", "note": 3, "at": "2026-10-19T09:00:00Z"}})),
      [("E-A1", "answers.retry_policy.note")], False),
+    # 推奨は書き手の選択肢から選ぶので、build.py が足す選択肢は推奨にできない（#755）
+    ("c3_recommend_delegate", "decide", put(CARD0 + ["recommend"], "_delegate"),
+     [("E-C3", "sections[0].cards[0].recommend")], False),
+    # E-A2 回答済みのページの答えに「判断できない」を残さない（#755）
+    ("a2_answered_cannot_judge", "decide",
+     both(put(["status"], "answered"), put(["answers"], {"retry_policy": {"choice": "_cannot_judge", "note": "", "at": "2026-10-19T09:00:00Z"}})),
+     [("E-A2", "answers.retry_policy.choice")], False),
+    # 「判断できない」を選んだ選び方のカードは、行の数を見ず E-A2 だけを出す
+    ("a2_answered_cannot_judge_with_rows_over_max", "pick",
+     both(put(["status"], "answered"),
+          put(["answers"], dict({"pick_tools": {"choice": "_cannot_judge", "note": "", "at": "2026-10-23T09:00:00Z"}},
+                                **{"pick_tools--%d" % n: {"choice": "pick", "note": "", "at": "2026-10-23T09:00:00Z"} for n in (1, 2, 3)}))),
+     [("E-A2", "answers.pick_tools.choice")], False),
+    # 行の答えの選択肢（pick）には足さない
+    ("a1_pick_row_cannot_judge", "pick",
+     both(put(["status"], "answered"), put(["answers"], {"pick_tools--2": {"choice": "_cannot_judge", "note": "", "at": "2026-10-23T09:00:00Z"}})),
+     [("E-A1", "answers.pick_tools--2.choice")], False),
     ("a1_at_null", "decide",
      both(put(["status"], "answered"), put(["answers"], {"retry_policy": {"choice": "go", "note": "", "at": None}})),
      [("E-A1", "answers.retry_policy.at")], False),
@@ -876,7 +898,7 @@ for _name, _base, _mutate, _expected, _has_body in BROKEN:
 class EveryRuleIsCovered(unittest.TestCase):
     def test_every_rule_has_a_broken_case(self):
         rules = {"E-F1", "E-F2", "E-F3", "E-H1", "E-H2", "E-H3", "E-P2", "E-C1", "E-C2", "E-C3", "E-C4",
-                 "E-C5", "E-C6", "E-T1", "E-S1", "E-S2", "E-S3", "E-L1", "E-A1", "E-K1", "E-K2", "E-K3", "E-I1", "E-I2",
+                 "E-C5", "E-C6", "E-T1", "E-S1", "E-S2", "E-S3", "E-L1", "E-A1", "E-A2", "E-K1", "E-K2", "E-K3", "E-I1", "E-I2",
                  "E-I3", "E-Q1", "E-Q2", "E-Q3", "E-C7", "E-N1", "E-N2", "E-N3", "E-N4", "E-U1", "E-U2"}
         covered = {code for _, _, _, expected, _ in BROKEN for code, _ in expected}
         self.assertEqual(rules - covered, set())
@@ -2628,6 +2650,136 @@ class ElementIds(unittest.TestCase):
                 self.assertEqual(len(ids), len(set(ids)), [i for i in ids if ids.count(i) > 1])
 
 
+def card_keys_of(d):
+    """データの判定カードの key を、ページの順に返す（節のカードと束の group のカード）。"""
+    out = []
+    for sec in d["sections"]:
+        if sec["type"] == "decisions":
+            out.extend(c["key"] for c in sec["cards"])
+        elif sec["type"] == "bundle":
+            out.extend(c["key"] for g in sec["groups"] for c in g["cards"])
+    return out
+
+
+def option_buttons(fragment):
+    """選択肢のボタンを、ページの順に {カードの key: [選択肢の key]} で返す。"""
+    out = {}
+    for card, opt in re.findall(r'<button type="button" class="hp-opt[^"]*" id="hp-opt-([a-z0-9_-]+)\.([a-z0-9_-]+)"', fragment):
+        out.setdefault(card, []).append(opt)
+    return out
+
+
+class AddedOptions(unittest.TestCase):
+    """build.py がすべての判定カードに足す「任せる（推奨でよい）」と「判断できない」（#755）。
+
+    データには書かず、書き手の選択肢のあとに _delegate・_cannot_judge の順で足す。検証・描画・ページの JS に渡す
+    選択肢は同じ並びになる。「選択肢は2つ以上」と推奨は書き手の選択肢だけで見る（BROKEN の c2_one_option・c3_recommend_delegate）。
+    書き手がこの2つの key を書けば形の検査で止まる（BROKEN の c2_option_key_cannot_judge・c2_option_key_delegate）。"""
+
+    ADDED = [build.DELEGATE, build.CANNOT_JUDGE]
+    AT = "2026-10-24T10:00:00Z"
+    # 判定カードを持つ見本と、レビューのページに判定カードを足したもの
+    PAGES = (("decide", None), ("pick", None), ("confirm", None), ("approve", None), ("bundle", None), ("board", None),
+             ("board-tabs", None), ("review", append(["sections"], CONFIRM_SEC)))
+
+    def test_constants(self):
+        self.assertEqual((build.DELEGATE, build.CANNOT_JUDGE), ("_delegate", "_cannot_judge"))
+        for k in self.ADDED:
+            self.assertIsNone(build.KEY_RE.match(k))  # 書き手の key の形の外にある
+
+    def test_every_card_of_every_kind_gets_both_after_the_writers_options(self):
+        L = build.load_glossary(build.DEFAULT_GLOSSARY)
+        kinds = set()
+        for name, mutate in self.PAGES:
+            with self.subTest(page=name):
+                d = copy.deepcopy(example(name))
+                if mutate:
+                    mutate(d)
+                kinds.add(d["kind"])
+                f = render_page(name, mutate)
+                buttons = option_buttons(f)
+                data_cards = {c["key"]: c for c in json.loads(embedded(f))["cards"]}
+                v = build.Validator(False, build.load_words(build.DEFAULT_GLOSSARY))
+                v.page(d)
+                keys = card_keys_of(d)
+                self.assertTrue(keys)
+                self.assertEqual(sorted(buttons), sorted(keys))
+                for c in (c for sec in d["sections"] if sec["type"] in ("decisions", "bundle")
+                          for c in (sec["cards"] if sec["type"] == "decisions" else [x for g in sec["groups"] for x in g["cards"]])):
+                    want = [o["key"] for o in c["options"]] + self.ADDED
+                    # 描画（ボタンの並び）・ページの JS に渡す選択肢・検証の選択肢が同じ並びで、足す2つは1つずつ
+                    self.assertEqual(buttons[c["key"]], want)
+                    self.assertEqual([o["key"] for o in data_cards[c["key"]]["options"]], want)
+                    self.assertEqual(v.card_options[c["key"]], want)
+                    self.assertEqual([o["label"] for o in data_cards[c["key"]]["options"]][-2:],
+                                     [L["text.delegate"], L["text.cannot_judge"]])
+        self.assertEqual(kinds, {"approve", "pick", "confirm", "bundle", "board", "review"})
+
+    def test_added_buttons_have_no_kind_color(self):
+        f = render_page("decide")
+        for k in self.ADDED:
+            self.assertEqual(len(re.findall(r'class="hp-opt k-plain" id="hp-opt-[a-z0-9_-]+\.%s"' % k, f)), 3)
+
+    def test_collected_answers_accept_both(self):
+        # check --answers（保存先の文書の写し）は、どちらも受け付ける
+        ans = {"retry_policy": {"choice": "_cannot_judge", "note": "", "at": self.AT},
+               "alert_rule": {"choice": "_delegate", "note": "", "at": self.AT}}
+        errors, ignored = build.check_collected(example("decide"), ans)
+        self.assertEqual((errors, ignored), ([], 0))
+
+    def test_collected_cannot_judge_on_a_selection_card_skips_the_row_count(self):
+        # 「判断できない」を選んだ選び方のカードの行は回収しないので、上限を超えていても止めない。推奨を選べば止める
+        rows = {"trial_shops_pick--%d" % n: {"choice": "pick", "note": "", "at": self.AT} for n in (1, 2, 3)}
+        for choice, want in (("_cannot_judge", []), ("_delegate", ["E-A1"]), ("chosen", ["E-A1"])):
+            with self.subTest(choice=choice):
+                ans = dict(rows, trial_shops_pick={"choice": choice, "note": "", "at": self.AT})
+                errors, _ = build.check_collected(example("board"), ans)
+                self.assertEqual([c for c, _, _ in errors], want)
+
+    def test_answered_page_keeps_delegate_and_folds_it_as_an_answer(self):
+        # 「任せる」は答えなので、回答済みのページの answers に残ってよく、畳んだ行は答えとして出る
+        f = render_page("decide", both(put(["status"], "answered"), put(["answers"], {
+            "retry_policy": {"choice": "_delegate", "note": "", "at": self.AT}})))
+        self.assertIn('id="hp-opt-retry_policy._delegate" aria-pressed="true" disabled', f)
+        self.assertIn('<span class="hp-fold-ans" id="hp-fold-retry_policy.ans">答え: 任せる（推奨でよい）</span>', f)
+        self.assertRegex(f, r'<details class="hp-fold" id="hp-fold-retry_policy">')  # 畳んで描く（open が無い）
+
+    def test_folded_line_for_cannot_judge(self):
+        # 検証を通さずに描いたときだけ来る分かれ。page.js と同じ文になる
+        d = example("decide")
+        r = build.Renderer(d, build.load_glossary(build.DEFAULT_GLOSSARY), build.parse_now(NOW), None,
+                           build.load_words(build.DEFAULT_GLOSSARY))
+        self.assertEqual(r.folded_answer(d["sections"][0]["cards"][0], "_cannot_judge"), "説明を待っています")
+
+    def test_button_ids_do_not_collide_with_lookalike_keys(self):
+        # 足す選択肢の id（hp-opt-<カード>._delegate）は、似た名前のカードと選択肢の組と重ならない
+        # （knowledge item 01M5PTAXJ7H0WFZ5C83HXD4RZ4）
+        def card(key, opts):
+            return {"key": key, "title": key + "で進めるか", "recommend": opts[0], "blocks": QUESTION_BLOCKS,
+                    "options": [{"key": o, "label": "選択肢 " + o} for o in opts]}
+        cards = [card("x", ["delegate", "cannot_judge"]), card("x_", ["delegate", "cannot_judge"]),
+                 card("x-", ["d", "delegate_"]), card("delegate", ["x", "cannot_judge"]), card("x_delegate", ["a", "b"])]
+        f = render_page("decide", put(["sections", 0, "cards"], cards))
+        ids = re.findall(r'\bid="([^"]*)"', f)
+        self.assertEqual(len(ids), len(set(ids)), [i for i in ids if ids.count(i) > 1])
+        for c in cards:
+            for k in self.ADDED:
+                self.assertEqual(ids.count("hp-opt-%s.%s" % (c["key"], k)), 1)
+
+    def test_page_js_uses_the_same_key(self):
+        # page.js は "pick" と同じく key を文字列で持つ。build.py の定数と同じ値であること
+        with open(build.JS, encoding="utf-8") as fh:
+            self.assertIn('var CANNOT_JUDGE = "%s";' % build.CANNOT_JUDGE, fh.read())
+
+    def test_glossary_labels_pass_the_option_name_rule(self):
+        # 足す選択肢の名前も、書き手の選択肢の名前と同じ決まり（E-Q2: 括弧書きの外が空でなく、推奨の語で始まらない）に沿う
+        L = build.load_glossary(build.DEFAULT_GLOSSARY)
+        for k in ("text.delegate", "text.cannot_judge"):
+            rest = build.strip_parens(L[k]).strip()
+            self.assertTrue(rest)
+            self.assertFalse(rest.startswith(L["recommend"]))
+
+
 class AnsweredPage(unittest.TestCase):
     def render(self):
         return render_page("decide", both(put(["status"], "answered"), put(["answers"], {
@@ -2637,7 +2789,8 @@ class AnsweredPage(unittest.TestCase):
     def test_inputs_are_locked_and_show_collected_answers(self):
         f = self.render()
         buttons = re.findall(r'<button type="button" class="hp-opt[^"]*" id="hp-opt-([a-z0-9_-]+)\.([a-z0-9_-]+)" aria-pressed="(true|false)"( disabled)?>', f)
-        self.assertEqual(len(buttons), 7)
+        # 書き手の選択肢7つに、build.py が足す2つ（任せる・判断できない）をカード3枚ぶん足して13（#755）
+        self.assertEqual(len(buttons), 13)
         self.assertTrue(all(b[3] == " disabled" for b in buttons))
         self.assertEqual(sorted((b[0], b[1]) for b in buttons if b[2] == "true"), [("retry_policy", "go"), ("rollout", "stage")])
         self.assertEqual(f.count('<p class="hp-unanswered">未回答</p>'), 1)
@@ -2990,6 +3143,66 @@ class PageScript(unittest.TestCase):
         self.assertIn("- pick_tool: 未回答\n  選んだ行: 候補1", out["reply"])
         self.assertIn("- pick_shop: 未回答\n  選んだ行: 候補4、候補6", out["reply"])
         self.assertEqual(out["fold"], "答え: 未回答（選んだ行: 候補4、候補6）")
+
+    # build.py が足す選択肢（#755）。「判断できない」は答えでなく説明を求める合図、「任せる」は答えとして扱う
+    CJ_LABEL = "判断できない（聞かれていることか前提が分からない）"
+
+    def awaiting(self, n):
+        return self.labels()["status.awaiting"].replace("{n}", str(n))
+
+    def test_cannot_judge_click_saves_and_keeps_the_card_open(self):
+        out = self.run_page("useDb(function (onSnap) { onSnap({docs: []}); });",
+                            "openDb(); await tick(); els['hp-opt-retry_policy._cannot_judge'].fire('click');"
+                            "els['hp-opt-alert_rule._delegate'].fire('click'); await tick();"
+                            "return { writes: log.writes, open: els['hp-fold-retry_policy'].open,"
+                            " pressed: els['hp-opt-retry_policy._cannot_judge'].attrs['aria-pressed'],"
+                            " other: els['hp-opt-retry_policy.go'].attrs['aria-pressed'], status: els['hp-status'].textContent };",
+                            name="decide")
+        # 1回押すと保存先に書かれ、押した直後はカードが開いたままで、押した状態のボタンが見える。回答待ちの件数から外れる
+        self.assertEqual(sorted(set(out["writes"])), ['alert_rule "_delegate"', 'retry_policy "_cannot_judge"'])
+        self.assertTrue(out["open"])
+        self.assertEqual((out["pressed"], out["other"]), ("true", "false"))
+        self.assertEqual(out["status"], self.awaiting(1))
+
+    def test_reload_folds_cannot_judge_with_the_waiting_line(self):
+        out = self.run_page("useDb(function (onSnap) { global.deliver = onSnap; });",
+                            "openDb(); await tick(); deliver({docs: [%s, %s]}); await tick();"
+                            % (self.doc("retry_policy", "_cannot_judge"), self.doc("alert_rule", "_delegate"))
+                            + "const s = (function () {" + self.FOLD_STATE + "})(); s.status = els['hp-status'].textContent; return s;",
+                            name="decide")
+        # 読み直すと、どちらも畳まれる。「判断できない」は説明を待っている文、「任せる」は答えの行になる
+        self.assertEqual((out["retry"], out["alert"], out["rollout"]), (False, False, True))
+        self.assertEqual(out["ans"], self.labels()["text.folded_cannot_judge"])
+        self.assertEqual(out["ans_alert"], "答え: 任せる（推奨でよい）")
+        self.assertEqual(out["status"], self.awaiting(1))
+
+    def test_cannot_judge_on_a_selection_card_over_its_limit(self):
+        # 保存した「判断できない」と、上限（1つ）を超えた行が同時にある。畳む・知らせ・返答の文を一度に見る。
+        # 比べの元は test_selection_card_over_its_limit_stays_open_and_says_so（choice が ok なら畳まず知らせる）
+        docs = ", ".join([self.doc("pick_tool", "_cannot_judge"), self.doc("pick_tool--1", "pick"), self.doc("pick_tool--2", "pick"),
+                          self.doc("retry_policy", "go")])
+        state = ("return { pick: els['hp-fold-pick_tool'].open, retry: els['hp-fold-retry_policy'].open,"
+                 " ans: els['hp-fold-pick_tool.ans'].textContent, chosen: els['hp-select-chosen-pick_tool'].textContent,"
+                 " chosen_class: els['hp-select-chosen-pick_tool'].className,"
+                 " reply_hidden: els['hp-reply'].hidden, reply: els['hp-reply-text'].value };")
+        out = self.run_page("useDb(function (onSnap, onErr) { global.deliver = onSnap; global.fail = onErr; });",
+                            "openDb(); await tick(); deliver({docs: [%s]}); await tick();"
+                            "fail(new Error('lost')); await tick();" % docs + state,
+                            name="decide", mutate=both(with_pick, put(PICK_CARD + ["select"], {"max": 1, "tables": ["tools"]})))
+        over = self.labels()["text.select_over"].replace("{n}", "1")
+        self.assertEqual((out["pick"], out["retry"]), (False, False))
+        self.assertEqual(out["ans"], self.labels()["text.folded_cannot_judge"])
+        self.assertNotIn(over, out["chosen"])
+        self.assertEqual(out["chosen_class"], "hp-select-chosen")
+        self.assertFalse(out["reply_hidden"])
+        self.assertIn("- pick_tool: " + self.CJ_LABEL + "\n", out["reply"] + "\n")
+        self.assertNotIn(self.labels()["text.reply_rows"].replace("{rows}", ""), out["reply"])
+
+    def test_unavailable_display_reply_has_the_cannot_judge_line(self):
+        out = self.run_page("", "els['hp-opt-retry_policy._cannot_judge'].fire('click'); await tick();"
+                            "return { reply: els['hp-reply-text'].value, open: els['hp-fold-retry_policy'].open };", name="decide")
+        self.assertIn("- retry_policy: " + self.CJ_LABEL, out["reply"])
+        self.assertTrue(out["open"])
 
     def test_cards_and_rows_are_saved_to_their_own_documents(self):
         """ふつうのカード・選び方のカード・行を混ぜたページで、答えがそれぞれの doc id に書かれる。"""

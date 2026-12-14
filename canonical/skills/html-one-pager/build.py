@@ -77,6 +77,13 @@ REQUEST_FIELDS = ("target", "type", "via", "focus", "why")
 # choice は選んだら PICK_CHOICE、外したら null（保存の形は判定カードと同じ {key, choice, note, at}）。
 PICK_CHOICE = "pick"
 PICK_KEY_SEP = "--"
+# build.py が描くときに、すべての判定カードの書き手の選択肢のあとに、この順で足す選択肢（#755）。データには書かない。
+# key は英小文字で始まらないので、書き手の key の形（KEY_RE）の外にあり、書き手の選択肢と重ならない。
+# 回収の道具（judgment-board-flow の ledger.py）も同じ値を定数で持つ（2つが同じ値であることは、その道具の検査が見る）。
+# DELEGATE は「任せる（推奨でよい）」で、答えとして扱う。CANNOT_JUDGE は「判断できない」で、答えでなく説明を求める合図である。
+DELEGATE = "_delegate"
+CANNOT_JUDGE = "_cannot_judge"
+ADDED_OPTIONS = ((DELEGATE, "text.delegate"), (CANNOT_JUDGE, "text.cannot_judge"))  # (選択肢の key, 名前の用語集の key)
 # 前のバージョンで使っていた項目。知らない項目として止め、理由を添える。
 REPLACED_FIELDS = {"purpose": "purpose は kind に置き換えた。kind を書く"}
 STATUSES = ("awaiting", "answered", "live")
@@ -181,6 +188,9 @@ GLOSSARY_KEYS = {
     "text.folded_answer": ("label",),
     "text.unfold": (),
     "text.fold": (),
+    "text.delegate": (),
+    "text.cannot_judge": (),
+    "text.folded_cannot_judge": (),
     "text.tabs": (),
     # 見取り図の状況の部品（#668）。build.py が描くときだけ使い、ページの JS に渡すデータ（labels）には入れない。
     "state.heading": (),
@@ -256,6 +266,14 @@ def parse_json(text, what):
         raise
     except ValueError as e:
         raise LoadError("%s を JSON として読めない: %s" % (what, e))
+
+
+def card_choices(options, labels=None):
+    """判定カードの選択肢の並び（書き手の選択肢 options のあとに、ADDED_OPTIONS を順に足したもの）を返す（#755）。
+    検証（Validator.card の card_options）と描画（ボタン・ページの JS に渡す選択肢・畳んだときの答えの行）がこれを使い、
+    並びを一致させる。options は {key, label, kind?} の並び。labels（用語集）を渡せば足す選択肢の名前を引き、渡さなければ
+    名前の代わりに用語集の key を入れる（検証は key だけを使う）。足す選択肢には kind を付けない（種類の無い選択肢と同じに描く）。"""
+    return list(options) + [{"key": k, "label": labels[lk] if labels is not None else lk} for k, lk in ADDED_OPTIONS]
 
 
 def load_data(path):
@@ -1819,7 +1837,10 @@ class Validator:
             elif option_keys is not None and r not in option_keys:
                 self.add("E-C3", rp, '推奨 "%s" が選択肢（%s）に無い' % (r, ", ".join(option_keys)))
         if key is not None:
-            self.card_options[key] = option_keys or []
+            # 回収した答えの choice には、書き手の選択肢と、build.py が足す選択肢（任せる・判断できない）を受け付ける。
+            # 「選択肢は2つ以上」（E-C2）と推奨（E-C3）は、書き手の選択肢だけで見る（上の options と recommend）。
+            self.card_options[key] = ([o["key"] for o in card_choices({"key": k} for k in option_keys)]
+                                      if option_keys is not None else [])
         if "select" in c:
             self.selects.append((path, key, self.select(join(path, "select"), c["select"]), c["select"]))
 
@@ -1978,7 +1999,9 @@ class Validator:
         if "evidence" in it:
             self.enum(join(path, "evidence"), it["evidence"], EVIDENCE, "E-T1")
 
-    def answers(self, path, ans):
+    def answers(self, path, ans, on_page=True):
+        """回収した答えを見る。on_page はページのデータの answers（回答済みのページ）のときに真で、そのときだけ
+        「判断できない」（CANNOT_JUDGE）を止める（E-A2）。check --answers（保存先の文書の写し）では偽で、受け付ける。"""
         if not isinstance(ans, dict):
             self.add("E-F3", path, "オブジェクトであるべき所が%sである" % type_name(ans))
             return
@@ -1994,11 +2017,19 @@ class Validator:
                 if ch is not None and not (isinstance(ch, str) and ch in self.card_options[k]):
                     self.add("E-A1", join(ap, "choice"), "choice は null か、そのカードの選択肢（%s）のどれかであるべき所が %s"
                              % (", ".join(self.card_options[k]), json.dumps(ch, ensure_ascii=False)))
+                elif ch == CANNOT_JUDGE and on_page:
+                    # 説明を求めているカードを、答えたものとして閉じない（#755）。回答済みにせず、書き直して聞き直す。
+                    self.add("E-A2", join(ap, "choice"), "回答済みのページの答えに「判断できない」（%s）がある。"
+                             "回答済みにせず、カードを書き直して聞き直す" % CANNOT_JUDGE)
             for f in ("note", "at"):
                 if f in a and not isinstance(a[f], str):
                     self.add("E-A1", join(ap, f), "%s は文字列であるべき所が%sである" % (f, type_name(a[f])))
         # 一覧から選ぶ行の答えは、選び方の上限を超えない（別の画面で選んだ行が重なると、ページでは超えうる）。
         for card_key, (mx, row_keys) in self.pick_limits.items():
+            # 「判断できない」を選んだ選び方のカードの行は回収しないので、数を見ない（行の数を理由に聞き直しを止めない・#755）
+            own = ans.get(card_key)
+            if isinstance(own, dict) and own.get("choice") == CANNOT_JUDGE:
+                continue
             chosen = [rk for rk in row_keys if isinstance(ans.get(rk), dict) and ans[rk].get("choice") == PICK_CHOICE]
             if len(chosen) > mx:
                 self.add("E-A1", path, "カード %s の選んだ行が %d つで、選べる数（max %d）を超える" % (card_key, len(chosen), mx))
@@ -2099,7 +2130,7 @@ def check_collected(data, collected, has_body=False, words=None, body=None):
         v.add("E-F3", "--answers", "回収した答えはオブジェクトであるべき所が%sである" % type_name(collected))
         return v.errors, 0
     known = {k: a for k, a in collected.items() if k in v.card_options}
-    v.answers("--answers", known)
+    v.answers("--answers", known, on_page=False)
     return v.errors, len(collected) - len(known)
 
 
@@ -2694,7 +2725,8 @@ class Renderer:
         ans = self.answers.get(key) if self.answered else None
         choice = ans.get("choice") if ans else None
         note = ans.get("note", "") if ans else ""
-        self.cards.append({"key": key, "options": [{"key": o["key"], "label": o["label"]} for o in c["options"]]})
+        choices = card_choices(c["options"], L)  # 書き手の選択肢と、build.py が足す選択肢（#755）
+        self.cards.append({"key": key, "options": [{"key": o["key"], "label": o["label"]} for o in choices]})
         rec_label = next(o["label"] for o in c["options"] if o["key"] == c["recommend"])
         h = ['<article class="hp-card%s" id="hp-card-%s">' % (" is-locked" if self.answered else "", esc(key))]
         head = '<div class="hp-card-head">'
@@ -2728,7 +2760,7 @@ class Renderer:
             h.append(self.select_line(self.pick_of[key]))
         title_attr = esc(c["title"])
         buttons = []
-        for o in c["options"]:
+        for o in choices:
             pressed = "true" if choice == o["key"] else "false"
             rec = self.chip("hp-chip-rec", L["recommend"]) if o["key"] == c["recommend"] else ""
             buttons.append('<button type="button" class="hp-opt k-%s" id="hp-opt-%s.%s" aria-pressed="%s"%s>%s%s</button>'
@@ -2748,7 +2780,11 @@ class Renderer:
     def folded_answer(self, c, choice):
         """畳んだカードの開閉の行に出す答えの文。JS も同じ文を組み立てて書き換える（page.js の foldedAnswer）。"""
         L = self.L
-        label = next((o["label"] for o in c["options"] if o["key"] == choice), L["text.unanswered"])
+        if choice == CANNOT_JUDGE:
+            # 「判断できない」は答えでないので、答えの行の代わりに説明を待っていることを出し、選んだ行を足さない（#755）。
+            # 回答済みのページの answers には置けない（E-A2）ので、ここに来るのは検証を通さずに描いたときだけである。
+            return L["text.folded_cannot_judge"]
+        label = next((o["label"] for o in card_choices(c["options"], L) if o["key"] == choice), L["text.unanswered"])
         text = fill(L["text.folded_answer"], label=label)
         if c["key"] in self.pick_of:
             chosen = self.chosen_rows(self.pick_of[c["key"]])
