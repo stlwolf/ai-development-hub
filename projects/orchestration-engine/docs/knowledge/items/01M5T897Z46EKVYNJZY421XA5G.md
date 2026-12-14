@@ -8,7 +8,11 @@ prediction: "承認済みの判断どうしを揃えるだけなので新しい�
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-10-25-episode-538-judgment-board-flow.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-14
+    ref: "#767"
+    state: followed
+    note: "実装SO が委譲固定節の子の側の文の条件を狭める言い換えを勧め、いったん直したが、owner が問いのカードで見た文面の意味を変えるので補正にせず戻した。ゲート3 の答えを根拠にできる条件を1つ足した直しは補正に置いたうえで、級が分かれうると plan に書いて統括に見せた"
 exclusions:
   - "揃える両方が、子や統括が書いた設計判断（DJ）の文で、人間の承認者の答えの文面を変えない場合"
   - "揃えた結果の効き目が、その委譲の成果物の中に閉じる場合"

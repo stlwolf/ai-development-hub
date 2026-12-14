@@ -8,7 +8,11 @@ prediction: "分類で書いた条件は、見た目は見える条件だが、�
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-10-27-episode-545-conversation-exception-condition.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-14
+    ref: "#767"
+    state: followed
+    note: "実装までの書面を作る条件を「同じ子が実装へ進むなら」と書かず、相手の書面の終端の行に承認のあとの終端が書いてあるかで決めた。owner に聞き直さない条件も、問いのカードの文・owner の補足・書面の差という、統括の外に残るもので書いた"
 exclusions:
   - "分類が、書き手の外にある記録（issue の状態・ファイルの有無・道具の出力）だけで決まる場合"
 ---
