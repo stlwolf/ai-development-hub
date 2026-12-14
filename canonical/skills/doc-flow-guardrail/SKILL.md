@@ -106,7 +106,9 @@ raw log 層（docs/raw-logs/・gitignored・verbatim・別レイヤー）
 
 ## negative knowledge（採用 item・可変・無ければ「採用なし（列挙完了・候補 N 件確認）」）
 
-<!-- 手順は本スキル「negative knowledge 注入」節。列挙 → 採否 → 採用分だけ 1 item を複数行で貼る。本文 verbatim は貼らない（正本は store）。 -->
+<!-- 手順は本スキル「negative knowledge 注入」節。列挙 → 採否（引き直しを含む） → 採用分だけ 1 item を複数行で貼る。本文 verbatim は貼らない（正本は store）。 -->
+
+選び方: [一覧から何件を採り、どの語で引き直して何件を足したか（例: 一覧から5件を採り、「陽性対照」「ゲート3」で引き直して1件を足した）。採用なしなら書かない]
 
 - `<item id>`
   - 適用理由: [今回のタスクとの具体的な接点]
@@ -137,6 +139,7 @@ brief 組立時に、過去の失敗から蒸留した negative knowledge を突
 
 1. **列挙（`match`）**: `knowledge-list` で store の item を蒸留木横断で列挙する（read-only・全件）。`match` では完全性のため常に `--strict` を付ける（崩れ item を skip したまま成功扱いにしない）。store の置き場は関係で解く（item は収穫元 episode と同じ蒸留木の `knowledge/items/` ＝ item の `source.ref` と同じ木）。特定の repo パスを覚える必要はない。
 2. **採否（`match`）**: 統括が列挙を見て、今のタスクに効く item を選ぶ（v0 は全件列挙 + 統括の意味判断・機械 matcher なし）。`landing: guard-candidate` の item は NL として注入せず guard 経路の候補として扱う。採否は brief の slot（作業層）に残し、item の `observations` には書かない（`observations` は `observe` の担当・境界を保つ）。
+   - **引き直し**: 採否のあと、採った item ごとに、trigger から語を1つか2つ取る。取るのは、その状況の手法・対象・場面の主な名前（例: 「陽性対照」「ゲート3」）で、主な名前を必ず1つ含める。足場の細部の語だけにせず、どの trigger にも出る語（「とき」「変更」）は取らない。取った語で、手順1 で `--strict` が通った同じ一覧の全件の `trigger` を引き直し（蒸留木をまたぐ）、当たった item を1件ずつ読んで採否を決める。引き直しで新しく採った item があれば、その item の語でも引き直し、新しく採る item が出なくなったら終える。引き直しに使った語は、slot の頭の「選び方」の行に残す（引いていない語を、子やあとの統括が指摘できる）。選ぶ判断は統括のままである。**引き直しは隣の item を落としにくくする段で、落とさないことを保証しない**（同じ状況を別の語で書いた item は当たらない。採った item が0件なら、引き直す語が無いので引き直さない）。#767。
 3. **注入（`inject`）**: 採用分を上の「negative knowledge」slot に貼る。教訓の一行は「次にどう行動を変えるか」を書く。教訓の全文へは `item`（item path）で辿り、出典へは `source`（`source.ref`）で辿る（両者は別物）。矛盾する item を同時に採用しない。
 4. **往復の締め（観測記録 `observe` への引き渡し）**: slot に載せた item の集合が、そのまま観測の対象集合になる。委譲先の子は closure 時に slot の**全 item** へ観測を1レコードずつ書き戻す（手順は `episode-retrospective` の観測書き戻し Step・機会が無ければ `no_opportunity`）。統括は完了報告の fact-check で「slot の item id == 観測を足した id」を照合する。
 5. **二段階のチェック**: `--strict` が見るのは「item を列挙できたか」だけで、観測台帳のスキーマ完全性は見ない。列挙のあとに `validate-knowledge` を items ディレクトリへ回す（列挙 verb は validator ではない）。列挙が制御候補フラグや `integrity` を出した item は、この2段階目のチェックで中身を確かめる。
