@@ -15,7 +15,6 @@ skill diff-audit
 skill humanize-ja
 skill implementer-contract
 skill issue-conventions
-skill kickoff-to-plan
 skill markdown-conventions
 skill oss-research-session
 skill persistent-exploration
@@ -25,12 +24,13 @@ skill runbook-authoring
 skill unmet-gate-check
 skill x-article-archive
 
-# 外部レビューのレーン（so-compare など）が無くても、弱い形の終わり方で回る
+# 外部レビューのレーン（so-compare など）を使う段がある。cloud ではその段で止まり、owner に承認を求める
 skill c4-architecture
 skill code-path-exhaustion
 skill episode-retrospective
 skill html-one-pager
 skill issue-intake
+skill kickoff-to-plan
 skill plan-to-kickoff
 skill predecision-exploration
 skill spec-card
@@ -39,7 +39,5 @@ agent oss-researcher
 agent vendor-inspector
 
 command copilot-review-response
-command issue-debug
 command pr-review
 command pr-review-checklist
-command research-intake
