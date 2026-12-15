@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+#
+# setup.sh — Claude Code の cloud 環境の setup script から呼ぶ入口（#779）。
+#
+# なぜ要るか:
+#   環境の setup script は repo の外（claude.ai の環境の設定）にあり、中身を repo で追えない。
+#   setup script には「この script を呼ぶ」だけを書き、やることは repo の中で持つ。
+#
+# やること（上から順に。どれかが失敗しても残りは続け、最後に終了コードで知らせる）:
+#   1. scripts/cloud/link-project-context.sh --cloud
+#      規則・スキル・エージェント・コマンドへのリンクを作業ツリーに作る
+#   2. shellcheck が無ければ apt で入れる（CLAUDE.md がシェルスクリプトの変更で求める）
+#   3. scripts/sync/sync-bin.sh で hub の CLI を ~/bin に張り、~/bin を PATH に足す行を
+#      ~/.bashrc に1度だけ書く
+#
+# 手元では走らせない:
+#   --cloud を付けたときだけ動く。手元のホームの ~/.bashrc や ~/bin には触らせない。
+#
+# Usage:
+#   scripts/cloud/setup.sh --cloud
+#   scripts/cloud/setup.sh --cloud --repo /path/to/ai-development-hub
+#
+# 環境の setup script からの呼び方（repo の checkout を含むディレクトリから走る前提）:
+#   if [ -f ai-development-hub/scripts/cloud/setup.sh ]; then
+#     bash ai-development-hub/scripts/cloud/setup.sh --cloud
+#   fi
+#
+# 終了コード:
+#   0 すべてできた
+#   1 一部ができなかった（stderr に出る。setup 全体は止めない前提で、呼ぶ側は || true でよい）
+#   2 実行できない（--cloud が無い・引数の誤り・repo が見つからない）
+
+set -uo pipefail
+
+usage() {
+  sed -n '2,/^set -uo pipefail$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
+}
+
+err() { printf 'cloud-setup: %s\n' "$*" >&2; }
+info() { printf 'cloud-setup: %s\n' "$*"; }
+
+CLOUD=0
+REPO=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --cloud) CLOUD=1; shift ;;
+    --repo)
+      [[ $# -ge 2 && -n "$2" ]] || { err "--repo には repo のパスが要ります"; exit 2; }
+      REPO="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) err "知らない引数です: $1"; exit 2 ;;
+  esac
+done
+
+if [[ "$CLOUD" -ne 1 ]]; then
+  err "--cloud が無いので止めます。手元で走らせると、ホームの ~/.bashrc と ~/bin を書き換えます"
+  exit 2
+fi
+
+if [[ -z "$REPO" ]]; then
+  REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+fi
+if [[ ! -f "$REPO/scripts/cloud/link-project-context.sh" ]]; then
+  err "hub の repo が見つかりません: $REPO"
+  exit 2
+fi
+
+FAILED=0
+
+# 1. リンク
+if bash "$REPO/scripts/cloud/link-project-context.sh" --cloud --repo "$REPO"; then
+  info "リンク: できた"
+else
+  err "リンク: 一部を作れなかった（上の出力を見る）"
+  FAILED=$((FAILED + 1))
+fi
+
+# 2. shellcheck
+if command -v shellcheck >/dev/null 2>&1; then
+  info "shellcheck: 入っている"
+elif ! command -v apt-get >/dev/null 2>&1; then
+  err "shellcheck: apt-get が無いので入れられない"
+  FAILED=$((FAILED + 1))
+else
+  SUDO=""
+  [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
+  if $SUDO apt-get install -y -qq shellcheck >/dev/null 2>&1 \
+    || { $SUDO apt-get update -qq >/dev/null 2>&1 && $SUDO apt-get install -y -qq shellcheck >/dev/null 2>&1; }; then
+    info "shellcheck: 入れた"
+  else
+    err "shellcheck: apt で入れられなかった"
+    FAILED=$((FAILED + 1))
+  fi
+fi
+
+# 3. hub の CLI
+if bash "$REPO/scripts/sync/sync-bin.sh" >/dev/null; then
+  info "hub の CLI: ~/bin に張った"
+else
+  err "hub の CLI: sync-bin.sh が失敗した"
+  FAILED=$((FAILED + 1))
+fi
+# shellcheck disable=SC2016  # ~/.bashrc に書く行なので、ここでは展開させない
+PATH_LINE='case ":$PATH:" in *":$HOME/bin:"*) ;; *) export PATH="$HOME/bin:$PATH" ;; esac  # ai-development-hub cloud setup'
+BASHRC="$HOME/.bashrc"
+if [[ -f "$BASHRC" ]] && grep -qxF "$PATH_LINE" "$BASHRC"; then
+  info "PATH: ~/.bashrc に書いてある"
+elif printf '\n%s\n' "$PATH_LINE" >> "$BASHRC"; then
+  info "PATH: ~/.bashrc に ~/bin を足した"
+else
+  err "PATH: ~/.bashrc に書けなかった"
+  FAILED=$((FAILED + 1))
+fi
+
+[[ "$FAILED" -eq 0 ]] || exit 1
+exit 0
