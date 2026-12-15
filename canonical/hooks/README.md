@@ -237,6 +237,7 @@ CLI/フック文脈からは macOS 通知 API（osascript/terminal-notifier）�
 |---------|------|--------|
 | `cursor.hooks.json` | Cursor native (version: 1) | `~/.cursor/hooks.json` |
 | `claude.hooks.json` | Claude Code (hooks セクション) | `~/.claude/settings.json` の `hooks` キーにマージ |
+| `claude-cloud.hooks.json` | Claude Code の plugin の hook（`.claude-plugin/plugin.json` が指す） | 配らない。claude.ai アカウントで有効にした plugin `hub-cloud-guard` として cloud のセッションに届く（下の「cloud への配布」節） |
 | `codex.hooks.json` | Codex | `~/.codex/hooks.json`（block 系と、取り込み印・拍動の `UserPromptSubmit`/`PostModelRequest`。通知は config.toml 経由） |
 | Codex 通知設定 | `config.toml` キー（`notify` / `[tui]`） | `scripts/sync/apply-codex-notify-config.sh` が `~/.codex/config.toml` へ冪等適用 |
 | `canonical/codex/rules/*.rules` | Codex の実行ポリシー | `~/.codex/rules/` に**通常のファイルとして写す**（`sync-codex.sh` の `sync_rules`・Codex は `rules/` の symlink を読まない・#562） |
@@ -368,3 +369,23 @@ done
 ./scripts/sync.sh claude   # Claude Code のみ
 ./scripts/sync.sh codex    # Codex のみ
 ```
+
+## cloud への配布（plugin・#785）
+
+Projects の cloud スレッドは、リポジトリの `.claude/settings.json` の hooks を動かさない（[What threads pick up from your repositories](https://code.claude.com/docs/en/claude-projects.md)）。リポジトリの `.claude/skills/` に置く plugin と `extraKnownMarketplaces` も、workspace trust が要るので cloud では読まれない（[Plugin loading reference](https://code.claude.com/docs/en/plugins/loading.md)）。届くのは、claude.ai アカウントで有効にした plugin（`<名前>@synced`）である。
+
+そこで、hub のリポジトリ自体を plugin のマーケットプレイスにしている。
+
+- マーケットプレイス: リポジトリの直下の `.claude-plugin/marketplace.json`（名前は `ai-development-hub`）
+- plugin: `hub-cloud-guard`。root はこのディレクトリ（`canonical/hooks/`）で、`.claude-plugin/plugin.json` が `claude-cloud.hooks.json` を指す。script は写さず、`${CLAUDE_PLUGIN_ROOT}/scripts/` の同じものを呼ぶ
+- 入れている hook: 破壊コマンドのブロック・force push のブロック・CC 形式チェック（いずれも `PreToolUse(Bash)`）
+- `CLAUDE_CODE_REMOTE=true` のときだけ動く。手元の Claude Code にも同じ plugin が `@synced` で入るが、手元では何もせず通すので、sync で配った `~/.claude` の hook と二重にならない
+- `version` は書いていない。書かないと、コミットの SHA が版になり、push のたびに新しい版として取り込まれる（[How Claude Code computes the version](https://code.claude.com/docs/en/plugins/loading.md)）
+- テストは `bash tests/scripts/test_cloud_guard_plugin.sh`（hook の command を、hook と同じ標準入力で流す）
+
+有効にする手順（owner が1度だけ行う）:
+
+1. [claude.ai の plugin のページ](https://claude.ai/customize/plugins)で、マーケットプレイスとして GitHub の `stlwolf/ai-development-hub` を足す
+2. `hub-cloud-guard` を有効にする
+3. 新しい cloud スレッドで、`/plugin` の一覧か、止められるはずのコマンドで動くことを確かめる
+

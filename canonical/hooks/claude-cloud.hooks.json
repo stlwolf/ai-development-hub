@@ -1,0 +1,24 @@
+{
+  "description": "cloud のセッションでだけ止める側の hook を動かす（#785）。手元の ~/.claude の hook（claude.hooks.json）と二重にしないため、CLAUDE_CODE_REMOTE が true でなければ何もせず通す。",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"${CLAUDE_CODE_REMOTE:-}\" = true ] || exit 0; exec bash \"${CLAUDE_PLUGIN_ROOT}/scripts/block-destructive.sh\""
+          },
+          {
+            "type": "command",
+            "command": "[ \"${CLAUDE_CODE_REMOTE:-}\" = true ] || exit 0; exec bash \"${CLAUDE_PLUGIN_ROOT}/scripts/block-force-push.sh\""
+          },
+          {
+            "type": "command",
+            "command": "[ \"${CLAUDE_CODE_REMOTE:-}\" = true ] || exit 0; exec bash \"${CLAUDE_PLUGIN_ROOT}/scripts/cc-lint.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}
