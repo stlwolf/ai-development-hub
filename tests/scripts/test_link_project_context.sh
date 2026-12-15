@@ -151,6 +151,24 @@ ck  "外したエージェント"     "no" "$([[ -L "$HUB/.claude/agents/researc
 ck  "残したスキルはそのまま" "../../canonical/skills/pr-conventions" "$(readlink "$HUB/.claude/skills/pr-conventions")"
 ck  "人が置いたリンクは残す" "../../elsewhere/mine" "$(readlink "$HUB/.claude/skills/mine")"
 
+echo "[9b] canonical/ を指して人が別の名前で置いたリンクは、一覧から外す処理でも掃除でも残す"
+fresh alias
+run --cloud --repo "$HUB"
+ln -s ../../canonical/skills/branch-naming "$HUB/.claude/skills/my-alias"
+ln -s ../../canonical/agents/researcher.md "$HUB/.claude/agents/my-agent.md"
+ln -s ../../canonical/commands/review/pr-review.md "$HUB/.claude/commands/my-review.md"
+ln -s ../../canonical/skills/gone "$HUB/.claude/skills/my-broken"
+grep -v '^skill branch-naming' "$HUB/canonical/cloud/context.list" | grep -v '^command ' > "$HUB/list.tmp"
+mv "$HUB/list.tmp" "$HUB/canonical/cloud/context.list"
+run --cloud --repo "$HUB"
+ck  "exit 0" "0" "$RC"
+ck  "外したスキルの通常のリンクは外す" "no" "$([[ -L "$HUB/.claude/skills/branch-naming" ]] && echo yes || echo no)"
+ck  "外したコマンドの通常のリンクは外す" "no" "$([[ -L "$HUB/.claude/commands/pr-review.md" ]] && echo yes || echo no)"
+ck  "スキルの別名は残す" "../../canonical/skills/branch-naming" "$(readlink "$HUB/.claude/skills/my-alias")"
+ck  "エージェントの別名は残す" "../../canonical/agents/researcher.md" "$(readlink "$HUB/.claude/agents/my-agent.md")"
+ck  "コマンドの別名は残す" "../../canonical/commands/review/pr-review.md" "$(readlink "$HUB/.claude/commands/my-review.md")"
+ck  "壊れた別名も残す" "../../canonical/skills/gone" "$(readlink "$HUB/.claude/skills/my-broken")"
+
 echo "[10] 一覧の書き方の誤りを知らせ、ほかの行は張る"
 fresh badlist
 printf 'skill\nwidget foo\nskill a b\nskill ../x\ncommand nothing\n' >> "$HUB/canonical/cloud/context.list"
