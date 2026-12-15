@@ -111,18 +111,34 @@ BASHRC="$HOME/.bashrc"
 # 行は ~/.bashrc の先頭に置く。よくある ~/.bashrc は先頭近くに「対話でなければ return」の行を持ち
 # （例: [ -z "$PS1" ] && return）、末尾に足した行は非対話の bash では読まれないため。
 # 先頭にあれば何もしない。ほかの場所にあれば外して先頭に置き直す。
+# 新しい中身は一時ファイルに全部作ってから書き戻す。作る途中で1つでも失敗したら（grep の読み取りの
+# 失敗を含む）、元の ~/.bashrc には触らない。grep -v は残す行が無いと 1 を返すので、0 と 1 だけを
+# 正常とみなし、2 以上は失敗とする。
+prepend_path_line() {
+  local new rc
+  new="$(mktemp)" || return 1
+  if ! printf '%s\n' "$PATH_LINE" > "$new"; then
+    rm -f "$new"; return 1
+  fi
+  if [[ -f "$BASHRC" ]]; then
+    grep -vxF "$PATH_LINE" "$BASHRC" >> "$new"
+    rc=$?
+    if [[ "$rc" -gt 1 ]]; then
+      rm -f "$new"; return 1
+    fi
+  fi
+  # cat で書き戻し、元のファイルの持ち主と権限を変えない。
+  if ! cat "$new" > "$BASHRC"; then
+    rm -f "$new"; return 1
+  fi
+  rm -f "$new"
+}
 if [[ -f "$BASHRC" ]] && [[ "$(head -n 1 "$BASHRC")" == "$PATH_LINE" ]]; then
   info "PATH: ~/.bashrc の先頭に書いてある"
-elif BASHRC_NEW="$(mktemp)" && {
-       printf '%s\n' "$PATH_LINE"
-       if [[ -f "$BASHRC" ]]; then grep -vxF "$PATH_LINE" "$BASHRC" || true; fi
-     } > "$BASHRC_NEW" && cat "$BASHRC_NEW" > "$BASHRC"; then
-  # cat で書き戻し、元のファイルの持ち主と権限を変えない。
-  rm -f "$BASHRC_NEW"
+elif prepend_path_line; then
   info "PATH: ~/.bashrc の先頭に ~/bin を足した"
 else
-  rm -f "${BASHRC_NEW:-}"
-  err "PATH: ~/.bashrc に書けなかった"
+  err "PATH: ~/.bashrc に書けなかった（元のファイルには触っていない）"
   FAILED=$((FAILED + 1))
 fi
 

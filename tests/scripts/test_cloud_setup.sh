@@ -82,6 +82,33 @@ ck  "もとの行を残す" "1" "$(grep -cxF 'export KEEP_ME=1' "$FAKE_HOME/.bas
 ck  "非対話の bash で oe が今回のリンクを指す" "$FAKE_HOME/bin/oe" \
   "$(HOME="$FAKE_HOME" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; command -v oe')"
 
+echo "[3c] ~/.bashrc を読めなかったら、元のファイルを変えずに 1 で終わる"
+# PATH の行を外す grep -vxF だけを失敗させる偽の grep を、PATH の先頭に置く。
+FAKE_BIN="$_TMP_DIR/fake-grep-bin"
+mkdir -p "$FAKE_BIN"
+REAL_GREP="$(command -v grep)"
+cat > "$FAKE_BIN/grep" <<FAKE
+#!/usr/bin/env bash
+[[ "\${1:-}" == "-vxF" ]] && exit 2
+exec "$REAL_GREP" "\$@"
+FAKE
+chmod +x "$FAKE_BIN/grep"
+# shellcheck disable=SC2016  # ~/.bashrc に書く行なので、ここでは展開させない
+printf '%s\n' '[ -z "$PS1" ] && return' 'export KEEP_ME=1' > "$FAKE_HOME/.bashrc"
+cp "$FAKE_HOME/.bashrc" "$_TMP_DIR/bashrc.before"
+OUT="$(HOME="$FAKE_HOME" PATH="$FAKE_BIN:$PATH" bash "$SETUP" --cloud 2>&1)"; RC=$?
+ck  "exit 1" "1" "$RC"
+ckc "書けなかったと言う" "$OUT" "書けなかった"
+ck  "元のファイルがバイト単位で変わらない" "same" \
+  "$(cmp -s "$_TMP_DIR/bashrc.before" "$FAKE_HOME/.bashrc" && echo same || echo changed)"
+
+echo "[3d] 空の ~/.bashrc でも PATH の行を書く"
+: > "$FAKE_HOME/.bashrc"
+run --cloud
+ck  "exit 0" "0" "$RC"
+ck  "行は PATH の行の1つだけ" "1" "$(wc -l < "$FAKE_HOME/.bashrc" | tr -d ' ')"
+ck  "PATH の行が先頭" "yes" "$(head -n 1 "$FAKE_HOME/.bashrc" | grep -qF 'ai-development-hub cloud setup' && echo yes || echo no)"
+
 echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
 rm -rf "$HUB/projects/wezterm-ai-mode"
 run --cloud
