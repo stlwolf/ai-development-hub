@@ -1,0 +1,43 @@
+# cloud のコンテナの作業ツリーに張るもの（#780）。
+# scripts/cloud/link-project-context.sh がこのファイルを読む。分け方と理由は README.md にある。
+#
+# 書き方: 1行に「種類 名前」。# から行末までと空行は読まない。
+#   skill   <名前>  canonical/skills/<名前>/ を .claude/skills/ と .agents/skills/ に張る
+#   agent   <名前>  canonical/agents/<名前>.md を .claude/agents/ に張る
+#   command <名前>  canonical/commands/*/<名前>.md を .claude/commands/ に張る
+# 規則（canonical/rules/*.md）は一覧に書かなくても全部を張る。
+
+# そのまま使える
+skill adversarial-review
+skill branch-naming
+skill conventional-commits
+skill diff-audit
+skill humanize-ja
+skill implementer-contract
+skill issue-conventions
+skill markdown-conventions
+skill oss-research-session
+skill persistent-exploration
+skill pr-conventions
+skill question-driven-design
+skill runbook-authoring
+skill unmet-gate-check
+skill x-article-archive
+
+# 外部レビューのレーン（so-compare など）を使う段がある。cloud ではその段で止まり、owner に承認を求める
+skill c4-architecture
+skill code-path-exhaustion
+skill episode-retrospective
+skill html-one-pager
+skill issue-intake
+skill kickoff-to-plan
+skill plan-to-kickoff
+skill predecision-exploration
+skill spec-card
+
+agent oss-researcher
+agent vendor-inspector
+
+command copilot-review-response
+command pr-review
+command pr-review-checklist
