@@ -111,27 +111,38 @@ BASHRC="$HOME/.bashrc"
 # 行は ~/.bashrc の先頭に置く。よくある ~/.bashrc は先頭近くに「対話でなければ return」の行を持ち
 # （例: [ -z "$PS1" ] && return）、末尾に足した行は非対話の bash では読まれないため。
 # 先頭にあれば何もしない。ほかの場所にあれば外して先頭に置き直す。
-# 新しい中身は一時ファイルに全部作ってから書き戻す。作る途中で1つでも失敗したら（grep の読み取りの
-# 失敗を含む）、元の ~/.bashrc には触らない。grep -v は残す行が無いと 1 を返すので、0 と 1 だけを
-# 正常とみなし、2 以上は失敗とする。
+# 新しい中身は、書き換える先と同じディレクトリの一時ファイルに全部作ってから、mv で置き換える
+# （同じファイルシステムの中の rename なので、途中の形が残らない）。作る途中か置き換えで1つでも
+# 失敗したら（grep の読み取りの失敗を含む）、元の ~/.bashrc は変わらない。grep -v は残す行が無いと
+# 1 を返すので、0 と 1 だけを正常とみなし、2 以上は失敗とする。
+# ~/.bashrc がリンクなら、リンクは残してリンク先のファイルを書き換える。リンク先が通常のファイルで
+# なければ書き換えない。一時ファイルは元のファイルを cp -p で写して作り、権限（root なら持ち主も）を引き継ぐ。
 prepend_path_line() {
-  local new rc
-  new="$(mktemp)" || return 1
+  local target="$BASHRC" new rc
+  if [[ -L "$target" ]]; then
+    target="$(readlink -f "$target")" || return 1
+    [[ -n "$target" ]] || return 1
+  fi
+  if [[ -e "$target" && ! -f "$target" ]]; then
+    return 1
+  fi
+  new="$(mktemp "$(dirname "$target")/.bashrc.hub-setup.XXXXXX")" || return 1
+  if [[ -f "$target" ]] && ! cp -p "$target" "$new"; then
+    rm -f "$new"; return 1
+  fi
   if ! printf '%s\n' "$PATH_LINE" > "$new"; then
     rm -f "$new"; return 1
   fi
-  if [[ -f "$BASHRC" ]]; then
-    grep -vxF "$PATH_LINE" "$BASHRC" >> "$new"
+  if [[ -f "$target" ]]; then
+    grep -vxF "$PATH_LINE" "$target" >> "$new"
     rc=$?
     if [[ "$rc" -gt 1 ]]; then
       rm -f "$new"; return 1
     fi
   fi
-  # cat で書き戻し、元のファイルの持ち主と権限を変えない。
-  if ! cat "$new" > "$BASHRC"; then
+  if ! mv -f "$new" "$target"; then
     rm -f "$new"; return 1
   fi
-  rm -f "$new"
 }
 if [[ -f "$BASHRC" ]] && [[ "$(head -n 1 "$BASHRC")" == "$PATH_LINE" ]]; then
   info "PATH: ~/.bashrc の先頭に書いてある"

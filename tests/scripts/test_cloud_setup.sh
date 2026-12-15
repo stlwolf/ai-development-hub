@@ -102,6 +102,34 @@ ckc "書けなかったと言う" "$OUT" "書けなかった"
 ck  "元のファイルがバイト単位で変わらない" "same" \
   "$(cmp -s "$_TMP_DIR/bashrc.before" "$FAKE_HOME/.bashrc" && echo same || echo changed)"
 
+echo "[3e] 置き換えに失敗しても、元のファイルを変えずに 1 で終わる"
+rm -f "$FAKE_BIN/grep"
+cat > "$FAKE_BIN/mv" <<'FAKE'
+#!/usr/bin/env bash
+exit 1
+FAKE
+chmod +x "$FAKE_BIN/mv"
+OUT="$(HOME="$FAKE_HOME" PATH="$FAKE_BIN:$PATH" bash "$SETUP" --cloud 2>&1)"; RC=$?
+ck  "exit 1" "1" "$RC"
+ck  "元のファイルがバイト単位で変わらない" "same" \
+  "$(cmp -s "$_TMP_DIR/bashrc.before" "$FAKE_HOME/.bashrc" && echo same || echo changed)"
+ck  "一時ファイルを残さない" "0" "$(find "$FAKE_HOME" -maxdepth 1 -name '.bashrc.hub-setup.*' | wc -l | tr -d ' ')"
+rm -f "$FAKE_BIN/mv"
+
+echo "[3f] ~/.bashrc がリンクなら、リンクを残してリンク先を書き換える"
+mkdir -p "$FAKE_HOME/dotfiles"
+cp "$_TMP_DIR/bashrc.before" "$FAKE_HOME/dotfiles/bashrc"
+chmod 600 "$FAKE_HOME/dotfiles/bashrc"
+rm -f "$FAKE_HOME/.bashrc"
+ln -s dotfiles/bashrc "$FAKE_HOME/.bashrc"
+run --cloud
+ck  "exit 0" "0" "$RC"
+ck  "リンクのまま" "dotfiles/bashrc" "$(readlink "$FAKE_HOME/.bashrc")"
+ck  "リンク先の先頭に PATH の行" "yes" "$(head -n 1 "$FAKE_HOME/dotfiles/bashrc" | grep -qF 'ai-development-hub cloud setup' && echo yes || echo no)"
+ck  "リンク先のもとの行を残す" "1" "$(grep -cxF 'export KEEP_ME=1' "$FAKE_HOME/dotfiles/bashrc")"
+ck  "リンク先の権限を引き継ぐ" "600" "$(stat -c %a "$FAKE_HOME/dotfiles/bashrc" 2>/dev/null || stat -f %Lp "$FAKE_HOME/dotfiles/bashrc")"
+rm -f "$FAKE_HOME/.bashrc"
+
 echo "[3d] 空の ~/.bashrc でも PATH の行を書く"
 : > "$FAKE_HOME/.bashrc"
 run --cloud
