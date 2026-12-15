@@ -158,6 +158,19 @@ ck  "先にあったファイルはそのまま" "mine" "$(cat "$SYS_BIN/oe-tree
 ck  "ほかのリンクはそろう" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
 rm -f "$SYS_BIN/oe-tree"
 
+echo "[3i] ~/bin のものが hub を指すリンクでなければ、Bash ツールの PATH の先に張らない"
+rm -f "$SYS_BIN/oe-tree" "$FAKE_HOME/bin/oe-tree"
+printf '#!/bin/sh\necho other\n' > "$FAKE_HOME/bin/oe-tree"
+chmod +x "$FAKE_HOME/bin/oe-tree"
+run --cloud
+ck  "exit 1" "1" "$RC"
+ckc "張らないと言う" "$OUT" "hub の repo を指すリンクでないので張りません"
+ck  "Bash ツールの PATH の先に出さない" "no" "$([[ -L "$SYS_BIN/oe-tree" || -e "$SYS_BIN/oe-tree" ]] && echo yes || echo no)"
+ck  "ほかのリンクはそろう" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
+rm -f "$FAKE_HOME/bin/oe-tree"
+run --cloud
+ck  "HOME の bin を張り直すとそろう" "$FAKE_HOME/bin/oe-tree" "$(readlink "$SYS_BIN/oe-tree")"
+
 echo "[3h] Bash ツールの PATH の先が無ければ、1 で終わる"
 OUT="$(HOME="$FAKE_HOME" HUB_CLOUD_SYSTEM_BIN="$_TMP_DIR/no-such-dir" bash "$SETUP" --cloud 2>&1)"; RC=$?
 ck  "exit 1" "1" "$RC"

@@ -159,7 +159,10 @@ fi
 # 4. Bash ツールの PATH に乗せる
 # 張る先は HUB_CLOUD_SYSTEM_BIN で差し替えられる（テスト用）。リンクでないものや、ほかを指すリンクが
 # 先にあれば触らずに知らせる。~/bin に無いもの（3 で張れなかったもの）は飛ばす（3 で数えてある）。
+# ~/bin のものが hub の repo の中を指すリンクでなければ（hub と無関係のファイルが先にあったなど）、
+# 別のコマンドを Bash ツールに出してしまうので張らずに知らせる。
 SYSTEM_BIN="${HUB_CLOUD_SYSTEM_BIN:-/usr/local/bin}"
+REPO_REAL="$(cd "$REPO" && pwd -P)"
 if ! CLI_NAMES="$(bash "$REPO/scripts/sync/sync-bin.sh" --list)"; then
   err "Bash ツールの PATH: CLI の一覧を読めなかった"
   FAILED=$((FAILED + 1))
@@ -174,7 +177,10 @@ else
     src="$HOME/bin/$name"
     dst="$SYSTEM_BIN/$name"
     [[ -L "$src" || -e "$src" ]] || continue
-    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+    if [[ ! -L "$src" || "$(readlink -f "$src")" != "$REPO_REAL"/* ]]; then
+      err "Bash ツールの PATH: hub の repo を指すリンクでないので張りません: $src"
+      SYS_PROBLEMS=$((SYS_PROBLEMS + 1))
+    elif [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
       SYS_LINKED=$((SYS_LINKED + 1))
     elif [[ -L "$dst" || -e "$dst" ]]; then
       err "Bash ツールの PATH: ほかのものが先にあるので触りません: $dst"
