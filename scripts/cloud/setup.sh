@@ -108,11 +108,20 @@ fi
 # shellcheck disable=SC2016  # ~/.bashrc に書く行なので、ここでは展開させない
 PATH_LINE='case ":$PATH:" in *":$HOME/bin:"*) ;; *) export PATH="$HOME/bin:$PATH" ;; esac  # ai-development-hub cloud setup'
 BASHRC="$HOME/.bashrc"
-if [[ -f "$BASHRC" ]] && grep -qxF "$PATH_LINE" "$BASHRC"; then
-  info "PATH: ~/.bashrc に書いてある"
-elif printf '\n%s\n' "$PATH_LINE" >> "$BASHRC"; then
-  info "PATH: ~/.bashrc に ~/bin を足した"
+# 行は ~/.bashrc の先頭に置く。よくある ~/.bashrc は先頭近くに「対話でなければ return」の行を持ち
+# （例: [ -z "$PS1" ] && return）、末尾に足した行は非対話の bash では読まれないため。
+# 先頭にあれば何もしない。ほかの場所にあれば外して先頭に置き直す。
+if [[ -f "$BASHRC" ]] && [[ "$(head -n 1 "$BASHRC")" == "$PATH_LINE" ]]; then
+  info "PATH: ~/.bashrc の先頭に書いてある"
+elif BASHRC_NEW="$(mktemp)" && {
+       printf '%s\n' "$PATH_LINE"
+       if [[ -f "$BASHRC" ]]; then grep -vxF "$PATH_LINE" "$BASHRC" || true; fi
+     } > "$BASHRC_NEW" && cat "$BASHRC_NEW" > "$BASHRC"; then
+  # cat で書き戻し、元のファイルの持ち主と権限を変えない。
+  rm -f "$BASHRC_NEW"
+  info "PATH: ~/.bashrc の先頭に ~/bin を足した"
 else
+  rm -f "${BASHRC_NEW:-}"
   err "PATH: ~/.bashrc に書けなかった"
   FAILED=$((FAILED + 1))
 fi

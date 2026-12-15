@@ -8,7 +8,7 @@ set -uo pipefail
 # setup の shellcheck を入れる段に apt を走らせないよう、shellcheck が既にある環境でだけ流す。
 # 検証する軸:
 #   - --cloud が無ければ何もせずに止まる
-#   - リンクを作り、hub の CLI を ~/bin に張り、~/.bashrc に PATH の行を1度だけ書く
+#   - リンクを作り、hub の CLI を ~/bin に張り、~/.bashrc の先頭に PATH の行を1度だけ書く
 #   - 2回流しても ~/.bashrc の行が増えない
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -65,6 +65,22 @@ echo "[3] 2回流しても同じ"
 run --cloud
 ck  "exit 0" "0" "$RC"
 ck  "PATH の行が増えない" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+
+echo "[3b] 先頭で return する ~/.bashrc でも、非対話の bash で oe が見つかる"
+# よくある ~/.bashrc の形。前の版が末尾に足した行も残っている。
+# shellcheck disable=SC2016  # ~/.bashrc に書く行なので、ここでは展開させない
+{
+  printf '%s\n' 'case $- in *i*) ;; *) return ;; esac' '[ -z "$PS1" ] && return' 'export KEEP_ME=1'
+  grep -F 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc"
+} > "$FAKE_HOME/bashrc.tmp"
+mv "$FAKE_HOME/bashrc.tmp" "$FAKE_HOME/.bashrc"
+run --cloud
+ck  "exit 0" "0" "$RC"
+ck  "PATH の行は1つ" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+ck  "PATH の行が先頭" "yes" "$(head -n 1 "$FAKE_HOME/.bashrc" | grep -qF 'ai-development-hub cloud setup' && echo yes || echo no)"
+ck  "もとの行を残す" "1" "$(grep -cxF 'export KEEP_ME=1' "$FAKE_HOME/.bashrc")"
+ck  "非対話の bash で oe が今回のリンクを指す" "$FAKE_HOME/bin/oe" \
+  "$(HOME="$FAKE_HOME" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; command -v oe')"
 
 echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
 rm -rf "$HUB/projects/wezterm-ai-mode"
