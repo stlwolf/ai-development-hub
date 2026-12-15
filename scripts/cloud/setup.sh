@@ -12,6 +12,9 @@
 #   2. shellcheck が無ければ apt で入れる（CLAUDE.md がシェルスクリプトの変更で求める）
 #   3. scripts/sync/sync-bin.sh で hub の CLI を ~/bin に張り、--check で全件がそろったかを
 #      確かめ、~/bin を PATH に足す行を ~/.bashrc に1度だけ書く
+#   4. ~/bin に張った CLI を /usr/local/bin にもリンクする。Claude の Bash ツールのシェルは
+#      ~/.bashrc を読まないので、PATH の行だけでは Bash ツールから名前で呼べない（#791）。
+#      /usr/local/bin は Bash ツールの PATH に入っている
 #
 # 手元では走らせない:
 #   --cloud を付けたときだけ動く。手元のホームの ~/.bashrc や ~/bin には触らせない。
@@ -151,6 +154,43 @@ elif prepend_path_line; then
 else
   err "PATH: ~/.bashrc に書けなかった（元のファイルには触っていない）"
   FAILED=$((FAILED + 1))
+fi
+
+# 4. Bash ツールの PATH に乗せる
+# 張る先は HUB_CLOUD_SYSTEM_BIN で差し替えられる（テスト用）。リンクでないものや、ほかを指すリンクが
+# 先にあれば触らずに知らせる。~/bin に無いもの（3 で張れなかったもの）は飛ばす（3 で数えてある）。
+SYSTEM_BIN="${HUB_CLOUD_SYSTEM_BIN:-/usr/local/bin}"
+if ! CLI_NAMES="$(bash "$REPO/scripts/sync/sync-bin.sh" --list)"; then
+  err "Bash ツールの PATH: CLI の一覧を読めなかった"
+  FAILED=$((FAILED + 1))
+elif [[ ! -d "$SYSTEM_BIN" || ! -w "$SYSTEM_BIN" ]]; then
+  err "Bash ツールの PATH: $SYSTEM_BIN に書けない"
+  FAILED=$((FAILED + 1))
+else
+  SYS_LINKED=0
+  SYS_PROBLEMS=0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    src="$HOME/bin/$name"
+    dst="$SYSTEM_BIN/$name"
+    [[ -L "$src" || -e "$src" ]] || continue
+    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+      SYS_LINKED=$((SYS_LINKED + 1))
+    elif [[ -L "$dst" || -e "$dst" ]]; then
+      err "Bash ツールの PATH: ほかのものが先にあるので触りません: $dst"
+      SYS_PROBLEMS=$((SYS_PROBLEMS + 1))
+    elif ln -s "$src" "$dst"; then
+      SYS_LINKED=$((SYS_LINKED + 1))
+    else
+      err "Bash ツールの PATH: リンクを作れなかった: $dst"
+      SYS_PROBLEMS=$((SYS_PROBLEMS + 1))
+    fi
+  done <<< "$CLI_NAMES"
+  if [[ "$SYS_PROBLEMS" -eq 0 ]]; then
+    info "Bash ツールの PATH: $SYSTEM_BIN に $SYS_LINKED 件のリンクがある"
+  else
+    FAILED=$((FAILED + 1))
+  fi
 fi
 
 [[ "$FAILED" -eq 0 ]] || exit 1

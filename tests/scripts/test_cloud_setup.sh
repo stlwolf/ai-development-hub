@@ -10,6 +10,7 @@ set -uo pipefail
 #   - --cloud が無ければ何もせずに止まる
 #   - リンクを作り、hub の CLI を ~/bin に張り、~/.bashrc の先頭に PATH の行を1度だけ書く
 #   - 2回流しても ~/.bashrc の行が増えない
+#   - ~/bin に張った CLI を、Bash ツールの PATH の先（HUB_CLOUD_SYSTEM_BIN）にもリンクする
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -29,6 +30,11 @@ ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((
 HUB="$_TMP_DIR/ai-development-hub"
 FAKE_HOME="$_TMP_DIR/home"
 mkdir -p "$HUB" "$FAKE_HOME"
+# Bash ツールの PATH に乗せる先（既定は /usr/local/bin）を一時ディレクトリに差し替える。
+# 本物の /usr/local/bin には書かない。
+SYS_BIN="$_TMP_DIR/system-bin"
+mkdir -p "$SYS_BIN"
+export HUB_CLOUD_SYSTEM_BIN="$SYS_BIN"
 cp -R "$REPO_ROOT/scripts" "$REPO_ROOT/canonical" "$HUB/"
 mkdir -p "$HUB/projects"
 # sync-bin.sh の CMD_SOURCES が指す project をそろえる（--check が全件を見るので）。
@@ -60,6 +66,11 @@ ck  ".bashrc を読むと HOME の bin が PATH に入る" "yes" \
 ck  "git status が空" "" "$(git -C "$HUB" status --short)"
 
 ckc "CLI の全件を確かめたと言う" "$OUT" "全件がそろっていることを確かめた"
+ck  "oe を Bash ツールの PATH の先にもリンクする" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
+ck  "CLI の全件をリンクする" "$(bash "$HUB/scripts/sync/sync-bin.sh" --list | wc -l | tr -d ' ')" \
+  "$(find "$SYS_BIN" -maxdepth 1 -type l | wc -l | tr -d ' ')"
+ck  ".bashrc を読まないシェルでも oe が見つかる" "$SYS_BIN/oe" \
+  "$(env -i HOME="$FAKE_HOME" PATH="$SYS_BIN:/usr/bin:/bin" bash --norc --noprofile -c 'command -v oe' < /dev/null)"
 
 echo "[3] 2回流しても同じ"
 run --cloud
@@ -136,6 +147,21 @@ run --cloud
 ck  "exit 0" "0" "$RC"
 ck  "行は PATH の行の1つだけ" "1" "$(wc -l < "$FAKE_HOME/.bashrc" | tr -d ' ')"
 ck  "PATH の行が先頭" "yes" "$(head -n 1 "$FAKE_HOME/.bashrc" | grep -qF 'ai-development-hub cloud setup' && echo yes || echo no)"
+
+echo "[3g] Bash ツールの PATH の先に、ほかのものが先にあれば触らずに 1 で終わる"
+rm -f "$SYS_BIN/oe-tree"
+printf 'mine\n' > "$SYS_BIN/oe-tree"
+run --cloud
+ck  "exit 1" "1" "$RC"
+ckc "触らないと言う" "$OUT" "ほかのものが先にあるので触りません"
+ck  "先にあったファイルはそのまま" "mine" "$(cat "$SYS_BIN/oe-tree")"
+ck  "ほかのリンクはそろう" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
+rm -f "$SYS_BIN/oe-tree"
+
+echo "[3h] Bash ツールの PATH の先が無ければ、1 で終わる"
+OUT="$(HOME="$FAKE_HOME" HUB_CLOUD_SYSTEM_BIN="$_TMP_DIR/no-such-dir" bash "$SETUP" --cloud 2>&1)"; RC=$?
+ck  "exit 1" "1" "$RC"
+ckc "書けないと言う" "$OUT" "に書けない"
 
 echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
 rm -rf "$HUB/projects/wezterm-ai-mode"
