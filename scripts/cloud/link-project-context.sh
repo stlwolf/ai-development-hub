@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# link-project-context.sh — クラウドのコンテナの作業ツリーにだけ、hub の規則と規約のスキルへの
-# リンクを作る（#591）。
+# link-project-context.sh — クラウドのコンテナの作業ツリーにだけ、hub の規則・スキル・エージェント・
+# コマンドへのリンクを作る（#591・#780）。
 #
 # なぜ要るか:
 #   hub の規則とスキルは sync で手元のホーム（~/.claude/ など）へ配っている。クラウドの
@@ -11,9 +11,12 @@
 #   そのコンテナの作業ツリーにだけリンクを作る。
 #
 # 作るもの（すべて canonical/ への相対のシンボリックリンク）:
-#   .claude/rules/<name>.md   canonical/rules/*.md の全部（Claude が起動時に読む）
-#   .claude/skills/<name>     CONVENTION_SKILLS のスキル（Claude）
-#   .agents/skills/<name>     CONVENTION_SKILLS のスキル（Codex）
+#   .claude/rules/<name>.md     canonical/rules/*.md の全部（Claude が起動時に読む）
+#   .claude/skills/<name>       一覧の skill（Claude）
+#   .agents/skills/<name>       一覧の skill（Codex）
+#   .claude/agents/<name>.md    一覧の agent（Claude）
+#   .claude/commands/<name>.md  一覧の command（Claude）
+#   一覧は canonical/cloud/context.list にある。何をなぜ入れるかは canonical/cloud/README.md。
 #   Claude は .agents/ を、Codex は .claude/ を読まないので、両方を作っても互いに影響しない。
 #   作ったディレクトリは git の info/exclude に足し、未追跡として見えないようにする
 #   （エージェントが誤って commit しないため。info/exclude 自体は commit されない）。
@@ -38,11 +41,11 @@
 
 set -euo pipefail
 
-# クラウドで読ませる規約のスキル。増やすときはここに足す（#591）。
-CONVENTION_SKILLS=(pr-conventions branch-naming issue-conventions conventional-commits)
+# クラウドで読ませるものの一覧（repo の中の相対パス）。増やすときは一覧のファイルに足す（#780）。
+CONTEXT_LIST=canonical/cloud/context.list
 
 # 作業ツリーに作るディレクトリ。info/exclude にもこの形で足す。
-LINK_DIRS=(.claude/rules .claude/skills .agents/skills)
+LINK_DIRS=(.claude/rules .claude/skills .agents/skills .claude/agents .claude/commands)
 
 usage() {
   sed -n '2,/^set -euo pipefail$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
@@ -75,6 +78,10 @@ if [[ ! -d "$REPO/canonical/rules" || ! -d "$REPO/canonical/skills" ]]; then
   err "hub の repo が見つかりません（canonical/rules と canonical/skills が要ります）: $REPO"
   exit 2
 fi
+if [[ ! -f "$REPO/$CONTEXT_LIST" ]]; then
+  err "一覧のファイルがありません: $REPO/$CONTEXT_LIST"
+  exit 2
+fi
 cd "$REPO"
 
 EXCLUDE=""
@@ -89,8 +96,10 @@ KEPT=0
 
 # <リンクの場所> <リンクの中身（相対）>
 # 既に同じリンクがあれば何もしない。違うリンクなら張り替える。リンクでないものは触らない。
+PLACED=$'\n'
 place_link() {
   local link="$1" target="$2" current
+  PLACED+="$link"$'\n'
   if [[ -L "$link" ]]; then
     current="$(readlink "$link")"
     if [[ "$current" == "$target" ]]; then
@@ -133,14 +142,76 @@ for rule in canonical/rules/*.md; do
   place_link ".claude/rules/$(basename "$rule")" "../../$rule"
 done
 
-for skill in "${CONVENTION_SKILLS[@]}"; do
-  if [[ ! -f "canonical/skills/$skill/SKILL.md" ]]; then
-    err "正本にスキルがありません: canonical/skills/$skill/SKILL.md"
+# 一覧を1行ずつ読む。# から行末までと空行は読まない。
+LINE_NO=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+  LINE_NO=$((LINE_NO + 1))
+  line="${line%%#*}"
+  read -r kind name extra <<< "$line" || true
+  [[ -z "${kind:-}" ]] && continue
+  if [[ -z "${name:-}" || -n "${extra:-}" ]]; then
+    err "$CONTEXT_LIST:$LINE_NO: 「種類 名前」の形ではありません: $line"
     PROBLEMS=$((PROBLEMS + 1))
     continue
   fi
-  place_link ".claude/skills/$skill" "../../canonical/skills/$skill"
-  place_link ".agents/skills/$skill" "../../canonical/skills/$skill"
+  if [[ "$name" == */* || "$name" == .* ]]; then
+    err "$CONTEXT_LIST:$LINE_NO: 名前にパスは書けません: $name"
+    PROBLEMS=$((PROBLEMS + 1))
+    continue
+  fi
+  case "$kind" in
+    skill)
+      if [[ ! -f "canonical/skills/$name/SKILL.md" ]]; then
+        err "正本にスキルがありません: canonical/skills/$name/SKILL.md"
+        PROBLEMS=$((PROBLEMS + 1))
+        continue
+      fi
+      place_link ".claude/skills/$name" "../../canonical/skills/$name"
+      place_link ".agents/skills/$name" "../../canonical/skills/$name"
+      ;;
+    agent)
+      if [[ ! -f "canonical/agents/$name.md" ]]; then
+        err "正本にエージェントがありません: canonical/agents/$name.md"
+        PROBLEMS=$((PROBLEMS + 1))
+        continue
+      fi
+      place_link ".claude/agents/$name.md" "../../canonical/agents/$name.md"
+      ;;
+    command)
+      # コマンドは canonical/commands/<分類>/<名前>.md にある。手元の sync と同じく平らに張る。
+      found=()
+      for f in canonical/commands/*/"$name".md; do
+        [[ -f "$f" ]] && found+=("$f")
+      done
+      if [[ ${#found[@]} -ne 1 ]]; then
+        err "正本のコマンドが1つに決まりません（${#found[@]} 件）: canonical/commands/*/$name.md"
+        PROBLEMS=$((PROBLEMS + 1))
+        continue
+      fi
+      place_link ".claude/commands/$name.md" "../../${found[0]}"
+      ;;
+    *)
+      err "$CONTEXT_LIST:$LINE_NO: 知らない種類です: $kind"
+      PROBLEMS=$((PROBLEMS + 1))
+      ;;
+  esac
+done < "$CONTEXT_LIST"
+
+# 一覧から外したものを外す。canonical/ を指すリンクで、今回張らなかったものだけを対象にする。
+# 規則は一覧に書かず全部を張るので、ここでは見ない（消えた規則は上の壊れたリンクの掃除で外れる）。
+for d in .claude/skills .agents/skills .claude/agents .claude/commands; do
+  for link in "$d"/* "$d"/.[!.]*; do
+    [[ -L "$link" ]] || continue
+    case "$(readlink "$link")" in
+      ../../canonical/*) ;;
+      *) continue ;;
+    esac
+    case "$PLACED" in
+      *$'\n'"$link"$'\n'*) continue ;;
+    esac
+    rm -f "$link"
+    REMOVED=$((REMOVED + 1))
+  done
 done
 
 # 作ったディレクトリを未追跡として見せない。行が既にあれば足さない。
@@ -155,7 +226,7 @@ for d in "${LINK_DIRS[@]}"; do
   grep -qxF "/$d/" "$EXCLUDE" || printf '/%s/\n' "$d" >> "$EXCLUDE"
 done
 
-printf 'link-project-context: 作った %d・そのまま %d・外した壊れたリンク %d・問題 %d（%s）\n' \
+printf 'link-project-context: 作った %d・そのまま %d・外したリンク %d・問題 %d（%s）\n' \
   "$CREATED" "$KEPT" "$REMOVED" "$PROBLEMS" "$REPO"
 
 [[ "$PROBLEMS" -eq 0 ]] || exit 1
