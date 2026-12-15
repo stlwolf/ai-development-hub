@@ -10,8 +10,8 @@
 #   1. scripts/cloud/link-project-context.sh --cloud
 #      規則・スキル・エージェント・コマンドへのリンクを作業ツリーに作る
 #   2. shellcheck が無ければ apt で入れる（CLAUDE.md がシェルスクリプトの変更で求める）
-#   3. scripts/sync/sync-bin.sh で hub の CLI を ~/bin に張り、~/bin を PATH に足す行を
-#      ~/.bashrc に1度だけ書く
+#   3. scripts/sync/sync-bin.sh で hub の CLI を ~/bin に張り、--check で全件がそろったかを
+#      確かめ、~/bin を PATH に足す行を ~/.bashrc に1度だけ書く
 #
 # 手元では走らせない:
 #   --cloud を付けたときだけ動く。手元のホームの ~/.bashrc や ~/bin には触らせない。
@@ -94,10 +94,15 @@ else
 fi
 
 # 3. hub の CLI
-if bash "$REPO/scripts/sync/sync-bin.sh" >/dev/null; then
-  info "hub の CLI: ~/bin に張った"
-else
+# sync-bin.sh は、正本が無いものやリンクでないファイルが先にあるものを飛ばしても 0 で終わる。
+# 出力は消さずに残し、張ったあとに --check で全件がそろったかを確かめる。
+if ! bash "$REPO/scripts/sync/sync-bin.sh"; then
   err "hub の CLI: sync-bin.sh が失敗した"
+  FAILED=$((FAILED + 1))
+elif bash "$REPO/scripts/sync/sync-bin.sh" --check; then
+  info "hub の CLI: ~/bin に張り、全件がそろっていることを確かめた"
+else
+  err "hub の CLI: ~/bin にそろっていないものがある（上の --check の出力を見る）"
   FAILED=$((FAILED + 1))
 fi
 # shellcheck disable=SC2016  # ~/.bashrc に書く行なので、ここでは展開させない

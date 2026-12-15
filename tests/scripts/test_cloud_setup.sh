@@ -31,7 +31,9 @@ FAKE_HOME="$_TMP_DIR/home"
 mkdir -p "$HUB" "$FAKE_HOME"
 cp -R "$REPO_ROOT/scripts" "$REPO_ROOT/canonical" "$HUB/"
 mkdir -p "$HUB/projects"
-cp -R "$REPO_ROOT/projects/orchestration-engine" "$HUB/projects/"
+# sync-bin.sh の CMD_SOURCES が指す project をそろえる（--check が全件を見るので）。
+cp -R "$REPO_ROOT/projects/orchestration-engine" "$REPO_ROOT/projects/arena-compare" \
+  "$REPO_ROOT/projects/wezterm-ai-mode" "$HUB/projects/"
 git -C "$HUB" init -q
 git -C "$HUB" add -A
 git -C "$HUB" -c user.name=t -c user.email=t@example.invalid commit -q -m init
@@ -57,10 +59,19 @@ ck  ".bashrc を読むと HOME の bin が PATH に入る" "yes" \
   "$(HOME="$FAKE_HOME" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; case ":$PATH:" in *":$HOME/bin:"*) echo yes ;; *) echo no ;; esac')"
 ck  "git status が空" "" "$(git -C "$HUB" status --short)"
 
+ckc "CLI の全件を確かめたと言う" "$OUT" "全件がそろっていることを確かめた"
+
 echo "[3] 2回流しても同じ"
 run --cloud
 ck  "exit 0" "0" "$RC"
 ck  "PATH の行が増えない" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+
+echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
+rm -rf "$HUB/projects/wezterm-ai-mode"
+run --cloud
+ck  "exit 1" "1" "$RC"
+ckc "そろっていないと言う" "$OUT" "そろっていないものがある"
+ckc "sync-bin.sh の出力を残す" "$OUT" "wez"
 
 echo
 echo "=== test_cloud_setup: PASS=$PASS FAIL=$FAIL ==="
