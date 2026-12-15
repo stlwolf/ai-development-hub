@@ -379,7 +379,9 @@ Projects の cloud スレッドは、リポジトリの `.claude/settings.json` 
 - マーケットプレイス: リポジトリの直下の `.claude-plugin/marketplace.json`（名前は `ai-development-hub`）
 - plugin: `hub-cloud-guard`。root はこのディレクトリ（`canonical/hooks/`）で、`.claude-plugin/plugin.json` が `claude-cloud.hooks.json` を指す。script は写さず、`${CLAUDE_PLUGIN_ROOT}/scripts/` の同じものを呼ぶ
 - 入れている hook: 破壊コマンドのブロック・force push のブロック・CC 形式チェック（いずれも `PreToolUse(Bash)`）
-- `CLAUDE_CODE_REMOTE=true` のときだけ動く。手元の Claude Code にも同じ plugin が `@synced` で入るが、手元では何もせず通すので、sync で配った `~/.claude` の hook と二重にならない
+- 3本とも入口の `scripts/cloud-gate.sh` を通して走らせる。入口は次の2つがそろうときだけ hook の script を走らせ、そろわなければ何もせず通す
+  - `CLAUDE_CODE_REMOTE=true`。手元の Claude Code にも同じ plugin が `@synced` で入るが、手元では通すので、sync で配った `~/.claude` の hook と二重にならない
+  - 走らせる場所（hook の入力の `cwd`、無ければ `CLAUDE_PROJECT_DIR`）の git の origin が hub のリポジトリを指す。アカウントで有効にした plugin は、ほかのリポジトリの cloud のセッションにも届く（[Plugins synced from claude.ai](https://code.claude.com/docs/en/plugins/loading#plugins-synced-from-claude-ai)）ので、hub の決まり（コミットの形など）をそこへ持ち込まない。コマンドの中で別のリポジトリへ `cd` してから走らせるものは、入力の `cwd` が hub なので hub として扱う
 - `version` は書いていない。書かないと、コミットの SHA が版になり、push のたびに新しい版として取り込まれる（[How Claude Code computes the version](https://code.claude.com/docs/en/plugins/loading.md)）
 - テストは `bash tests/scripts/test_cloud_guard_plugin.sh`（hook の command を、hook と同じ標準入力で流す）
 

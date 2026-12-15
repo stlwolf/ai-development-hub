@@ -12,6 +12,7 @@ set -uo pipefail
 #   - CLAUDE_CODE_REMOTE=true のとき、破壊コマンド・force push・形の崩れたコミットを止め、
 #     ふつうのコマンドは通す
 #   - CLAUDE_CODE_REMOTE が true でなければ、何も止めない（手元の hook と二重にしない）
+#   - hub の外（origin がほかのリポジトリ・git の外）では、cloud でも何も止めない
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -47,21 +48,37 @@ for i in $(seq 0 $((N - 1))); do
   cmd="$(jq -r ".hooks.PreToolUse[0].hooks[$i].command" "$HOOKS")"
   # shellcheck disable=SC2016  # sed の式の中の ${CLAUDE_PLUGIN_ROOT} は文字として探す
   rel="$(printf '%s' "$cmd" | sed -n 's|.*\${CLAUDE_PLUGIN_ROOT}/\([^"]*\)".*|\1|p')"
-  ck "hook $i の script（$rel）" "yes" "$([[ -n "$rel" && -f "$ROOT/$rel" ]] && echo yes || echo no)"
+  ck "hook $i の入口（$rel）" "yes" "$([[ -n "$rel" && -f "$ROOT/$rel" ]] && echo yes || echo no)"
+  # 入口に渡す script の名前（command の最後の語）も、入口と同じディレクトリにある。
+  name="${cmd##* }"
+  ck "hook $i の script（$name）" "yes" "$([[ -f "$ROOT/$(dirname "$rel")/$name" ]] && echo yes || echo no)"
 done
+
+# 走らせる場所の偽のリポジトリ。origin だけを変え、hub とほかのリポジトリを作る。
+make_repo() {
+  git init -q "$1"
+  git -C "$1" remote add origin "$2"
+}
+HUB_DIR="$_TMP_DIR/hub"
+OTHER_DIR="$_TMP_DIR/other"
+make_repo "$HUB_DIR" "https://github.com/stlwolf/ai-development-hub.git"
+make_repo "$OTHER_DIR" "https://github.com/someone/other-repo"
+mkdir -p "$_TMP_DIR/no-git"
 
 # <remote の値> <コマンド> — 3本を順に流し、止めた本数を返す（止める＝exit 2・通す＝exit 0）。
 # 0 と 2 のほかの終了コード（script が見つからない 127 や、中の失敗の 1 など）は hook が壊れて
 # いるので、本数の代わりに「hook <番号> が exit <コード>」を返して検査を落とし、標準エラーを出す。
+# 3つ目の引数は、hook の入力の cwd（走らせる場所）。省くと hub の偽のリポジトリ。
 denied() {
-  local remote="$1" c="$2" i cmd rc count=0 errs=""
+  local remote="$1" c="$2" cwd="${3:-$HUB_DIR}" i cmd rc count=0 errs=""
   for i in $(seq 0 $((N - 1))); do
     cmd="$(jq -r ".hooks.PreToolUse[0].hooks[$i].command" "$HOOKS")"
     # 入力はファイルから渡す。パイプにすると、標準入力を読まずに抜ける hook（cloud でないとき）で
     # 書き手の jq が SIGPIPE（141）になり、pipefail でそれが終了コードに出てしまう。
-    jq -nc --arg c "$c" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
+    jq -nc --arg c "$c" --arg d "$cwd" \
+      '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
       > "$_TMP_DIR/input.json"
-    HOOK_FIRING_DIR="$_TMP_DIR/hfr" CLAUDE_PROJECT_DIR="$REPO_ROOT" CLAUDE_CODE_REMOTE="$remote" \
+    HOOK_FIRING_DIR="$_TMP_DIR/hfr" CLAUDE_PROJECT_DIR="$cwd" CLAUDE_CODE_REMOTE="$remote" \
       CLAUDE_PLUGIN_ROOT="$ROOT" sh -c "$cmd" < "$_TMP_DIR/input.json" >/dev/null 2>"$_TMP_DIR/stderr"
     rc=$?
     case "$rc" in
@@ -86,6 +103,13 @@ ck "形の合ったコミットは通す"          "0" "$(denied true 'git commi
 echo "[4] cloud でなければ何も止めない"
 ck "rm -rf / も通す（手元の hook が止める）" "0" "$(denied '' 'rm -rf /')"
 ck "force push も通す"                       "0" "$(denied false 'git push --force origin x')"
+
+echo "[4b] hub の外では cloud でも何も止めない（ほかのリポジトリに hub の決まりを持ち込まない）"
+ck "ほかのリポジトリでは rm -rf / も通す"        "0" "$(denied true 'rm -rf /' "$OTHER_DIR")"
+ck "ほかのリポジトリでは force push も通す"      "0" "$(denied true 'git push --force origin x' "$OTHER_DIR")"
+ck "ほかのリポジトリでは形の崩れたコミットも通す" "0" "$(denied true 'git commit -m "bad message"' "$OTHER_DIR")"
+ck "git の外でも通す"                            "0" "$(denied true 'git commit -m "bad message"' "$_TMP_DIR/no-git")"
+ck "hub の下のディレクトリでは止める"            "1" "$(mkdir -p "$HUB_DIR/sub"; denied true 'git commit -m "bad message"' "$HUB_DIR/sub")"
 
 echo "[5] hook が壊れていれば検査が落ちる（検査そのものの確かめ）"
 GOOD_ROOT="$ROOT"
