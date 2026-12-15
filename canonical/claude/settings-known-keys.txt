@@ -1,7 +1,7 @@
 # Claude Code の user 設定に置ける top-level キーの一覧（スナップショット）
 #
 # 出典: https://code.claude.com/docs/en/settings-reference
-# 取得日: 2026-09-06
+# 取得日: 2026-12-15
 # 取得方法: 生 Markdown を取得し '### `key`' 見出しからキー名を抽出
 #   curl -sSL https://code.claude.com/docs/en/settings-reference.md \
 #     | grep -oE '^### `[a-zA-Z][a-zA-Z0-9._]*`' | tr -d '`' | sed 's/^### //' | sort -u
@@ -9,28 +9,29 @@
 # 用途: 宣言に書いたキー名の綴り確認だけに使う。この一覧は古くなるので、
 #       一致しないことを失敗にはせず警告にとどめる。
 #
-# 宣言で使うが、ここに載せないキー:
-#   idleCompaction — 公式の一覧には無い（本体 2.1.291〜2.1.294 の設定スキーマにあり、2.1.280 には無い）。
-#   載せると check が「公式の一覧にあります」と事実と違うことを言うので、警告が出る
-#   ままにしている（#415）。公式に載ったら、取り直しで自然に入る。
-#
 advisorModel
 agent
 agentPushNotifEnabled
 allowAllClaudeAiMcps
+allowClaudeInChromeWithManagedMcp
+allowedAdminConsoleOrgUUIDs
 allowedChannelPlugins
 allowedHttpHookUrls
 allowedMcpServers
+allowedProviders
 allowManagedHooksOnly
 allowManagedMcpServersOnly
 allowManagedPermissionRulesOnly
 alwaysThinkingEnabled
 apiKeyHelper
+appendPlugins
 askUserQuestionTimeout
 attribution
 attribution.commit
 attribution.pr
 attribution.sessionUrl
+attributionProject
+attributionProjectPolicy
 autoCompactEnabled
 autoCompactWindow
 autoConnectIde
@@ -43,21 +44,30 @@ autoMode.classifyAllShell
 autoScrollEnabled
 autoUpdatesChannel
 availableModels
+availableModelsMatch
 awaySummaryEnabled
 awsAuthRefresh
 awsCredentialExport
 axScreenReader
+bashEditDiffEnabled
 bashOutputMaxChars
 blockedMarketplaces
 browserExternalPageTools
 channelsEnabled
+claudeInChromeDefaultEnabled
 claudeMd
 claudeMdExcludes
 cleanupPeriodDays
 companyAnnouncements
+copyFullResponse
+copyOnSelect
 crossSessionInbound
+customHeadersHelper
 defaultShell
+defaultToAgentsView
 deniedMcpServers
+deniedModels
+desktopMcpServersListScope
 desktopSessionCleanupPeriodDays
 dialogExpiry
 diffTool
@@ -71,11 +81,14 @@ disableClaudeAiConnectors
 disableCommandPluginSources
 disableDeepLinkRegistration
 disableDesktopLocalSessions
+disableDirectMcpSkills
 disabledMcpjsonServers
 disableMobileSimulatorTools
 disableRemoteControl
+disableRemotePreviewScripts
 disableSideloadFlags
 disableSkillShellExecution
+disableWindowsBashCommandSplit
 disableWorkflows
 editorMode
 effortLevel
@@ -85,6 +98,7 @@ enableArtifact
 enabledMcpjsonServers
 enabledPlugins
 enableWorkflows
+enforceAnthropicSignIn
 enforceAvailableModels
 env
 externalEditorContext
@@ -101,16 +115,23 @@ forceLoginGatewayUrl
 forceLoginMethod
 forceLoginOrgUUID
 forceRemoteSettingsRefresh
+gatewayInternalNetworks
 gcpAuthRefresh
 hooks
 httpHookAllowedEnvVars
+idleCompaction
 includeCoAuthoredBy
 includeGitInstructions
+inferenceIdpOidc
 inputNeededNotifEnabled
 isolatePeerMachines
 keybindingFlavor
 language
+leftArrowOpensAgents
+managedMcpServers
 managedSourcesBehavior
+maxEffortLevel
+maxProseWidth
 minimumVersion
 model
 modelOverrides
@@ -126,8 +147,10 @@ permissions.additionalDirectories
 permissions.allow
 permissions.ask
 permissions.blockReadsOutsideWorkingDirectories
+permissions.blockWritesOutsideWorkingDirectories
 permissions.defaultMode
 permissions.deny
+permissions.denyInsteadOfPrompting
 permissions.disableBypassPermissionsMode
 plansDirectory
 pluginConfigs
@@ -137,11 +160,14 @@ policyHelper
 policyHelper.path
 policyHelper.refreshIntervalMs
 policyHelper.timeoutMs
+precomputeCompactionEnabled
 preferredNotifChannel
 prefersReducedMotion
+prependPlugins
 processWrapper
 promptCacheTtl
 promptSuggestionEnabled
+prStatusFooterEnabled
 prUrlTemplate
 remote.defaultEnvironmentId
 remoteControlAtStartup
@@ -151,6 +177,8 @@ respectGitignore
 respondToBashCommands
 sandbox
 sandbox.allowAppleEvents
+sandbox.allowNestedUserNamespaces
+sandbox.allowNewRepositories
 sandbox.allowUnsandboxedCommands
 sandbox.autoAllowBashIfSandboxed
 sandbox.bwrapPath
@@ -159,6 +187,7 @@ sandbox.credentials.allowPlaintextInject
 sandbox.credentials.awsPairs
 sandbox.credentials.envVars
 sandbox.credentials.files
+sandbox.credentials.preset
 sandbox.credentials.sigv4
 sandbox.enabled
 sandbox.enableWeakerNestedSandbox
@@ -202,6 +231,7 @@ spinnerTipsOverride
 spinnerVerbs
 sshConfigs
 sshHostAllowlist
+sshHostCommands
 statusLine
 strictKnownMarketplaces
 strictPluginOnlyCustomization
@@ -210,8 +240,8 @@ strictPluginOnlyCustomization.hooks
 strictPluginOnlyCustomization.mcp
 strictPluginOnlyCustomization.skills
 subagentPromptCacheTtl
-subagentStatusLine
 switchModelsOnFlag
+syncClaudeAiPlugins
 syncClaudeAiSkills
 syntaxHighlightingDisabled
 taskOutputMaxChars
@@ -236,6 +266,7 @@ workflowSizeGuideline
 worktree
 worktree.baseRef
 worktree.bgIsolation
+worktree.location
 worktree.sparsePaths
 worktree.symlinkDirectories
 wslInheritsWindowsSettings

@@ -354,14 +354,22 @@ ckc "未適用として出る" "$OUT" "未適用 /idleCompaction"
 ncc "値の差分とは言わない" "$OUT" "差分 /idleCompaction"
 
 echo "[27] 公式の一覧に無いキーは警告だけで、緑を妨げない（#415）"
-# idleCompaction は公式の settings reference に無いので、一覧に載せていない。
-# 公式に載って一覧を取り直したらここが落ちる。そのときは宣言の note の
-# 「公式に載っていない」も一緒に直す。
+# 以前は、公式に載っていなかった idleCompaction でこの場面を見ていた。#796 で公式の一覧を
+# 取り直して idleCompaction が載ったので、一覧から idleCompaction だけを抜いた写しを
+# --known-keys に渡して、同じ場面を作る。
 fresh c27; build_green
-run
+grep -vxF idleCompaction "$REPO_ROOT/canonical/claude/settings-known-keys.txt" > "$_TMP_DIR/c27-known-keys.txt"
+OUT="$("$CHECK" --settings "$ST" --project-root "$PROJ" --known-keys "$_TMP_DIR/c27-known-keys.txt" 2>&1)"; RC=$?
 ck  "exit 0" "0" "$RC"
 ckc "公式の一覧に無いと警告する" "$OUT" "idleCompaction は公式の一覧にありません"
 ncc "公式の一覧にあるとは言わない" "$OUT" "idleCompaction は公式の一覧にあります"
+
+echo "[27b] 宣言したキーは、どれも取り直した公式の一覧にある（#796）"
+fresh c27b; build_green
+run
+ck  "exit 0" "0" "$RC"
+ncc "公式の一覧に無いという警告が出ない" "$OUT" "は公式の一覧にありません"
+ckc "idleCompaction は公式の一覧にある" "$OUT" "idleCompaction は公式の一覧にあります"
 
 echo "[28] cleanupPeriodDays だけ崩す → その項目だけが差分に出る（#694）"
 fresh c28; build_green
