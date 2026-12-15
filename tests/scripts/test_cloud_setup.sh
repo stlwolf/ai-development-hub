@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# test_cloud_setup.sh — cloud の環境の setup から呼ぶ入口（scripts/cloud/setup.sh）の検証（#779）。
+#
+# 本物の hub の scripts/ と canonical/ を一時ディレクトリの git の作業ツリーに写し、HOME も
+# 一時ディレクトリに向けて走らせる。本物の作業ツリーと本物のホームには触らない。
+# setup の shellcheck を入れる段に apt を走らせないよう、shellcheck が既にある環境でだけ流す。
+# 検証する軸:
+#   - --cloud が無ければ何もせずに止まる
+#   - リンクを作り、hub の CLI を ~/bin に張り、~/.bashrc に PATH の行を1度だけ書く
+#   - 2回流しても ~/.bashrc の行が増えない
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+command -v git >/dev/null 2>&1 || { echo "SKIP: git required"; exit 0; }
+command -v shellcheck >/dev/null 2>&1 || { echo "SKIP: shellcheck が無い環境では apt の段に入るので流さない"; exit 0; }
+
+if ! _TMP_DIR="$(mktemp -d)" || [[ -z "$_TMP_DIR" || ! -d "$_TMP_DIR" ]]; then
+  echo "FAIL: 一時ディレクトリを作れません"; exit 1
+fi
+trap 'rm -rf "$_TMP_DIR"' EXIT
+
+PASS=0; FAIL=0
+ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+
+HUB="$_TMP_DIR/ai-development-hub"
+FAKE_HOME="$_TMP_DIR/home"
+mkdir -p "$HUB" "$FAKE_HOME"
+cp -R "$REPO_ROOT/scripts" "$REPO_ROOT/canonical" "$HUB/"
+mkdir -p "$HUB/projects"
+cp -R "$REPO_ROOT/projects/orchestration-engine" "$HUB/projects/"
+git -C "$HUB" init -q
+git -C "$HUB" add -A
+git -C "$HUB" -c user.name=t -c user.email=t@example.invalid commit -q -m init
+
+SETUP="$HUB/scripts/cloud/setup.sh"
+run() { OUT="$(HOME="$FAKE_HOME" bash "$SETUP" "$@" 2>&1)"; RC=$?; }
+OUT=""; RC=0
+
+echo "[1] --cloud が無ければ止まり、何もしない"
+run
+ck  "exit 2" "2" "$RC"
+ckc "理由を言う" "$OUT" "--cloud が無い"
+ck  ".bashrc を作らない" "no" "$([[ -e "$FAKE_HOME/.bashrc" ]] && echo yes || echo no)"
+ck  "リンクを作らない" "no" "$([[ -e "$HUB/.claude" ]] && echo yes || echo no)"
+
+echo "[2] リンク・CLI・PATH をそろえる"
+run --cloud
+ck  "exit 0" "0" "$RC"
+ck  "規則のリンク" "../../canonical/rules/behavioral-rule.md" "$(readlink "$HUB/.claude/rules/behavioral-rule.md")"
+ck  "oe を HOME の bin に張る" "yes" "$([[ -L "$FAKE_HOME/bin/oe" ]] && echo yes || echo no)"
+ck  "PATH の行が1つ" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+ck  ".bashrc を読むと HOME の bin が PATH に入る" "yes" \
+  "$(HOME="$FAKE_HOME" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; case ":$PATH:" in *":$HOME/bin:"*) echo yes ;; *) echo no ;; esac')"
+ck  "git status が空" "" "$(git -C "$HUB" status --short)"
+
+echo "[3] 2回流しても同じ"
+run --cloud
+ck  "exit 0" "0" "$RC"
+ck  "PATH の行が増えない" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+
+echo
+echo "=== test_cloud_setup: PASS=$PASS FAIL=$FAIL ==="
+[[ "$FAIL" -eq 0 ]]

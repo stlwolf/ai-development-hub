@@ -12,7 +12,8 @@ scripts/
 ├── check-codex-guardrails.sh  # canonical/rules と canonical/codex/AGENTS.md の整合検証
 ├── harness-check.sh           # rule / skill の発動効果を CLI agent で実測するランナー
 ├── cloud/
-│   └── link-project-context.sh # クラウドのコンテナの作業ツリーにだけ、規則・スキル・エージェント・コマンドへのリンクを作る（環境の setup から呼ぶ）
+│   ├── setup.sh                # Claude の cloud 環境の setup script から呼ぶ入口（リンク・shellcheck・hub の CLI）
+│   └── link-project-context.sh # クラウドのコンテナの作業ツリーにだけ、規則・スキル・エージェント・コマンドへのリンクを作る（setup.sh が呼ぶ）
 ├── wt/
 │   ├── wt-pane-issue.sh       # worktrunk の post-switch hook（tmux ペインごとに作業中の issue を記録）
 │   └── worktrunk-config.toml  # worktrunk のユーザー設定に入れる [post-switch] の例
@@ -88,7 +89,17 @@ symlink で配れない設定ファイル（CLI が実行時に書き換える�
 - 正本から消えたものを指して壊れたリンクと、一覧から外したものへのリンクは外す。人が置いたファイルとほかのリンクには触らない。
 - テストは `bash tests/scripts/test_link_project_context.sh`（偽の hub を一時ディレクトリに組んで流す）。
 
-環境の setup script（Claude）と install script（Codex）には、次を書く。repo の checkout を含むディレクトリから走る前提である。
+Claude の cloud 環境の setup script には、`setup.sh` を呼ぶ形を書く。`setup.sh` はリンクを作り、shellcheck が無ければ apt で入れ、`sync-bin.sh` で hub の CLI を `~/bin` に張って `~/.bashrc` に PATH の行を1度だけ書く。`--cloud` を付けたときだけ動く。テストは `bash tests/scripts/test_cloud_setup.sh`。repo の checkout を含むディレクトリから走る前提である。`setup.sh` が無い古い版の clone でも動くよう、無ければリンクだけを作る。
+
+```bash
+if [ -f ai-development-hub/scripts/cloud/setup.sh ]; then
+  bash ai-development-hub/scripts/cloud/setup.sh --cloud || true
+elif [ -f ai-development-hub/scripts/cloud/link-project-context.sh ]; then
+  bash ai-development-hub/scripts/cloud/link-project-context.sh --cloud
+fi
+```
+
+Codex の install script には、リンクだけを作る形を書く（`~/.bashrc` と `~/bin` は Codex のクラウドでは確かめていない）。
 
 ```bash
 if [ -f ai-development-hub/scripts/cloud/link-project-context.sh ]; then
@@ -96,7 +107,9 @@ if [ -f ai-development-hub/scripts/cloud/link-project-context.sh ]; then
 fi
 ```
 
-- Claude：setup script は新しいコンテナを作るたびに走るので、正本に足した規則は次のセッションで入る。
+- setup script は、環境の cache（ファイルシステムの snapshot）が使えるあいだは走らない。cache は setup script を変えたときか、およそ2日で作り直される（[Environment caching](https://code.claude.com/docs/en/cloud-environments.md)）。`context.list` を変えても、cache が古いあいだのセッションには入らないことがある。足りないときは、セッションの中で `bash scripts/cloud/setup.sh --cloud` を流す。
+
+- Claude：setup script は cache を作るときに走る（上の注意）。cache を作り直したあとのセッションには、正本に足した規則とスキルが入る。
 - Codex：install script は環境を公開したときにだけ走る。スキルや規則を足したら、環境を編集して公開し直す。Codex のクラウドは、置いたスキルを仕組みとして読み込むとは限らない（#591 の観測）。
 
 ## ユーティリティ
