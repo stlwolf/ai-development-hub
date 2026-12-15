@@ -96,10 +96,8 @@ KEPT=0
 
 # <リンクの場所> <リンクの中身（相対）>
 # 既に同じリンクがあれば何もしない。違うリンクなら張り替える。リンクでないものは触らない。
-PLACED=$'\n'
 place_link() {
   local link="$1" target="$2" current
-  PLACED+="$link"$'\n'
   if [[ -L "$link" ]]; then
     current="$(readlink "$link")"
     if [[ "$current" == "$target" ]]; then
@@ -142,6 +140,11 @@ for rule in canonical/rules/*.md; do
   place_link ".claude/rules/$(basename "$rule")" "../../$rule"
 done
 
+# 一覧に書いてあるもののリンクの場所。正本が見つからず張れなかったものも入れる。
+# 一覧から外したものだけを外し、張れなかったものの既存のリンクを巻き添えで消さないため。
+REQUESTED=$'\n'
+# 種類か形の読めない行があれば、一覧が壊れている見込みなので、外す処理をしない。
+LIST_BROKEN=0
 # 一覧を1行ずつ読む。# から行末までと空行は読まない。
 LINE_NO=0
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -152,13 +155,20 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   if [[ -z "${name:-}" || -n "${extra:-}" ]]; then
     err "$CONTEXT_LIST:$LINE_NO: 「種類 名前」の形ではありません: $line"
     PROBLEMS=$((PROBLEMS + 1))
+    LIST_BROKEN=1
     continue
   fi
   if [[ "$name" == */* || "$name" == .* ]]; then
     err "$CONTEXT_LIST:$LINE_NO: 名前にパスは書けません: $name"
     PROBLEMS=$((PROBLEMS + 1))
+    LIST_BROKEN=1
     continue
   fi
+  case "$kind" in
+    skill)   REQUESTED+=".claude/skills/$name"$'\n'".agents/skills/$name"$'\n' ;;
+    agent)   REQUESTED+=".claude/agents/$name.md"$'\n' ;;
+    command) REQUESTED+=".claude/commands/$name.md"$'\n' ;;
+  esac
   case "$kind" in
     skill)
       if [[ ! -f "canonical/skills/$name/SKILL.md" ]]; then
@@ -193,20 +203,25 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     *)
       err "$CONTEXT_LIST:$LINE_NO: 知らない種類です: $kind"
       PROBLEMS=$((PROBLEMS + 1))
+      LIST_BROKEN=1
       ;;
   esac
 done < "$CONTEXT_LIST"
 
-# 一覧から外したものを外す。canonical/ を指すリンクで、今回張らなかったものだけを対象にする。
+# 一覧から外したものを外す。canonical/ を指すリンクで、一覧に書いていないものだけを対象にする。
 # 規則は一覧に書かず全部を張るので、ここでは見ない（消えた規則は上の壊れたリンクの掃除で外れる）。
+if [[ "$LIST_BROKEN" -ne 0 ]]; then
+  err "一覧に読めない行があるので、一覧から外したもののリンクは外しません"
+fi
 for d in .claude/skills .agents/skills .claude/agents .claude/commands; do
+  [[ "$LIST_BROKEN" -eq 0 ]] || break
   for link in "$d"/* "$d"/.[!.]*; do
     [[ -L "$link" ]] || continue
     case "$(readlink "$link")" in
       ../../canonical/*) ;;
       *) continue ;;
     esac
-    case "$PLACED" in
+    case "$REQUESTED" in
       *$'\n'"$link"$'\n'*) continue ;;
     esac
     rm -f "$link"

@@ -163,6 +163,27 @@ ckc "パスを書いた名前" "$OUT" "名前にパスは書けません: ../x"
 ckc "無いコマンド" "$OUT" "canonical/commands/*/nothing.md"
 ck  "正しい行は張る" "../../canonical/skills/pr-conventions" "$(readlink "$HUB/.claude/skills/pr-conventions")"
 
+echo "[10b] 張れなかった行があっても、一覧に残っているもののリンクは外さない"
+fresh dupcmd
+run --cloud --repo "$HUB"
+mkdir -p "$HUB/canonical/commands/other"
+printf 'dup\n' > "$HUB/canonical/commands/other/pr-review.md"
+run --cloud --repo "$HUB"
+ck  "exit 1" "1" "$RC"
+ckc "2件あると言う" "$OUT" "1つに決まりません（2 件）"
+ck  "既存のコマンドのリンクは残す" "../../canonical/commands/review/pr-review.md" "$(readlink "$HUB/.claude/commands/pr-review.md")"
+
+echo "[10c] 読めない行があれば、一覧から外したもののリンクも外さない"
+fresh brokenlist
+run --cloud --repo "$HUB"
+grep -v '^agent ' "$HUB/canonical/cloud/context.list" > "$HUB/list.tmp"
+printf 'widget foo\n' >> "$HUB/list.tmp"
+mv "$HUB/list.tmp" "$HUB/canonical/cloud/context.list"
+run --cloud --repo "$HUB"
+ck  "exit 1" "1" "$RC"
+ckc "外さないと言う" "$OUT" "リンクは外しません"
+ck  "外したエージェントのリンクも残す" "../../canonical/agents/researcher.md" "$(readlink "$HUB/.claude/agents/researcher.md")"
+
 echo "[11] 一覧のファイルが無ければ止まる"
 fresh nolist
 git -C "$HUB" rm -q canonical/cloud/context.list
