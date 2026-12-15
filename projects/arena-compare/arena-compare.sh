@@ -259,9 +259,12 @@ run_model() {
     # 既存チャットの resume 時は --mode を付けない（ハング回避: agent CLI の制約）
     # 新規チャット（部分 resume 含む）では --mode を付与する
     local -a resume_args=(--resume="$chat_id")
+    # 空になりうる配列は ${a[@]+"${a[@]}"} で展開する。bash 3.2（macOS の /bin/bash）は set -u の下で
+    # 空の配列の "${a[@]}" を unbound variable として止まる（#731）。mode_args は --mode agent で、
+    # effective_mode_args は続きのチャットで空になる。
     local -a effective_mode_args=()
     if $is_new_chat; then
-        effective_mode_args=("${mode_args[@]}")
+        effective_mode_args=(${mode_args[@]+"${mode_args[@]}"})
     fi
 
     # プロンプトは引数でなく標準入力で渡す（#713）。引数で渡すと、`-` で始まるプロンプト（-f の
@@ -272,7 +275,7 @@ run_model() {
     if timeout "$TIMEOUT" nohup "$AGENT_CMD" -p -f \
         "${resume_args[@]}" \
         --model "$model" \
-        "${effective_mode_args[@]}" \
+        ${effective_mode_args[@]+"${effective_mode_args[@]}"} \
         --workspace "$workspace" \
         --output-format text \
         <<< "$prompt" \
