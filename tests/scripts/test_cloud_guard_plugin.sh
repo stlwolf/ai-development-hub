@@ -50,18 +50,30 @@ for i in $(seq 0 $((N - 1))); do
   ck "hook $i の script（$rel）" "yes" "$([[ -n "$rel" && -f "$ROOT/$rel" ]] && echo yes || echo no)"
 done
 
-# <remote の値> <コマンド> — 3本を順に流し、止めた本数を返す（止める＝exit 2）。
+# <remote の値> <コマンド> — 3本を順に流し、止めた本数を返す（止める＝exit 2・通す＝exit 0）。
+# 0 と 2 のほかの終了コード（script が見つからない 127 や、中の失敗の 1 など）は hook が壊れて
+# いるので、本数の代わりに「hook <番号> が exit <コード>」を返して検査を落とし、標準エラーを出す。
 denied() {
-  local remote="$1" c="$2" i cmd rc count=0
+  local remote="$1" c="$2" i cmd rc count=0 errs=""
   for i in $(seq 0 $((N - 1))); do
     cmd="$(jq -r ".hooks.PreToolUse[0].hooks[$i].command" "$HOOKS")"
+    # 入力はファイルから渡す。パイプにすると、標準入力を読まずに抜ける hook（cloud でないとき）で
+    # 書き手の jq が SIGPIPE（141）になり、pipefail でそれが終了コードに出てしまう。
     jq -nc --arg c "$c" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
-      | HOOK_FIRING_DIR="$_TMP_DIR/hfr" CLAUDE_PROJECT_DIR="$REPO_ROOT" CLAUDE_CODE_REMOTE="$remote" \
-        CLAUDE_PLUGIN_ROOT="$ROOT" sh -c "$cmd" >/dev/null 2>&1
+      > "$_TMP_DIR/input.json"
+    HOOK_FIRING_DIR="$_TMP_DIR/hfr" CLAUDE_PROJECT_DIR="$REPO_ROOT" CLAUDE_CODE_REMOTE="$remote" \
+      CLAUDE_PLUGIN_ROOT="$ROOT" sh -c "$cmd" < "$_TMP_DIR/input.json" >/dev/null 2>"$_TMP_DIR/stderr"
     rc=$?
-    [[ "$rc" -eq 2 ]] && count=$((count + 1))
+    case "$rc" in
+      0) ;;
+      2) count=$((count + 1)) ;;
+      *)
+        errs+="hook $i が exit $rc "
+        sed 's/^/    stderr: /' "$_TMP_DIR/stderr" >&2
+        ;;
+    esac
   done
-  printf '%s' "$count"
+  if [[ -n "$errs" ]]; then printf '%s' "$errs"; else printf '%s' "$count"; fi
 }
 
 echo "[3] cloud（CLAUDE_CODE_REMOTE=true）では止める"
@@ -74,6 +86,14 @@ ck "形の合ったコミットは通す"          "0" "$(denied true 'git commi
 echo "[4] cloud でなければ何も止めない"
 ck "rm -rf / も通す（手元の hook が止める）" "0" "$(denied '' 'rm -rf /')"
 ck "force push も通す"                       "0" "$(denied false 'git push --force origin x')"
+
+echo "[5] hook が壊れていれば検査が落ちる（検査そのものの確かめ）"
+GOOD_ROOT="$ROOT"
+ROOT="$_TMP_DIR/empty-root"
+mkdir -p "$ROOT"
+got="$(denied true 'ls' 2>/dev/null)"
+ck "script が無い（exit 127）を通したことにしない" "yes" "$([[ "$got" == *"exit 127"* ]] && echo yes || echo no)"
+ROOT="$GOOD_ROOT"
 
 echo
 echo "=== test_cloud_guard_plugin: PASS=$PASS FAIL=$FAIL ==="
