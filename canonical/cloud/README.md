@@ -17,13 +17,13 @@ hook が動かないので、`careful-operations-rule.md` の Blocked の型は�
 
 ## 分け方
 
-スキル・エージェント・コマンドを、手順の本筋が cloud のコンテナで回るかで分ける。コンテナには tmux・jq・git・gh・node・python3・claude があり、`so-compare`・`codex`・Cursor の CLI・`wt`・`wez`・`oe-*` は無い（2026-12-15 に確かめた）。
+スキル・エージェント・コマンドを、手順の本筋が cloud のコンテナで回るかで分ける。コンテナには tmux・jq・git・gh・node・python3 があり、`claude` の CLI も入っているがログインしていないので `claude -p` は動かない。`so-compare`・`codex`・Cursor の CLI・`wt`・`wez`・`oe-*` は無い（2026-12-15 に確かめた）。
 
 ### そのまま使える（`context.list` に入れる）
 
 手順の本筋に、手元だけの CLI や環境が無いもの。
 
-- スキル: `adversarial-review`（起動例の1つが `claude -p` で、cloud にもある）・`branch-naming`・`conventional-commits`・`diff-audit`・`humanize-ja`・`implementer-contract`・`issue-conventions`・`kickoff-to-plan`・`markdown-conventions`・`oss-research-session`・`persistent-exploration`・`pr-conventions`・`question-driven-design`・`runbook-authoring`・`unmet-gate-check`・`x-article-archive`（Notion の connector を使う）
+- スキル: `adversarial-review`（起動例の `claude -p` は、cloud のコンテナでは Claude Code にログインしていないので動かない。同じテンプレートをサブエージェントに渡せば回る）・`branch-naming`・`conventional-commits`・`diff-audit`・`humanize-ja`・`implementer-contract`・`issue-conventions`・`kickoff-to-plan`・`markdown-conventions`・`oss-research-session`・`persistent-exploration`・`pr-conventions`・`question-driven-design`・`runbook-authoring`・`unmet-gate-check`・`x-article-archive`（Notion の connector を使う）
 - エージェント: `oss-researcher`・`vendor-inspector`
 - コマンド: `copilot-review-response`・`issue-debug`・`pr-review`・`pr-review-checklist`・`research-intake`
 
