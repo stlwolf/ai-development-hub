@@ -8,11 +8,13 @@ CC_TYPES="feat|fix|ui|refactor|style|test|docs|revert|ci|infra|chore|local|wip"
 
 deny() {
   local msg="$1"
+  # Cursor は stdout の JSON（permission / user_message）を読む。Claude Code は exit 2 のとき
+  # stderr を拒否理由として使い、この JSON からは理由を取らない（#788）。Codex は stderr を読む。
+  # そのため JSON の有無にかかわらず、理由は必ず stderr にも出す。
   if [[ -n "${CURSOR_PROJECT_DIR:-}" || -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
     jq -n --arg msg "$msg" '{"permission":"deny","user_message":$msg}'
-  else
-    echo "$msg" >&2
   fi
+  printf '%s\n' "$msg" >&2 || true
   # 記録は制御出力の後・exit の直前に置く。こうすると記録の意味が
   # 「判定が実際に配送された」になる。前に置くと配送されていない状態と区別がつかない。
   hfr deny
@@ -133,11 +135,11 @@ require_jq() {
 # メッセージは固定リテラル + exit code（数値）だけにして JSON escape の問題を作らない。
 # shellcheck disable=SC2317  # trap 経由で呼ばれるため到達不能に見える
 emit_deny_literal() {
+  # 理由は deny() と同じく必ず stderr にも出す（#788）。
   if [[ -n "${CURSOR_PROJECT_DIR:-}" || -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
     printf '{"permission":"deny","user_message":"%s"}\n' "$1"
-  else
-    printf '%s\n' "$1" >&2
   fi
+  printf '%s\n' "$1" >&2 || true
 }
 
 # 想定外の終了（0/2 以外）を deny へ収束させる。
