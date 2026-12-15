@@ -857,7 +857,7 @@ commit_meta() {
 # **同じ日に2回変えたら英字を足す。** バージョンは日付だけだと同日の2回目が前と同じ値になり、
 # 観測をバージョンで層別できなくなる（#303 がまさにこれを必要としている）。a は付けず、2回目を
 # b、3回目を c とする。
-SO_COMPARE_VERSION="2026-12-07"
+SO_COMPARE_VERSION="2026-12-15"
 
 # --- CLI のバージョンの取得（#298） ---
 #
@@ -1506,7 +1506,14 @@ if $RUN_CLAUDE; then wait "$CLAUDE_PID" 2>/dev/null || true; fi
 if $RUN_CURSOR; then wait "$CURSOR_PID" 2>/dev/null || true; fi
 
 # --- タイムアウト(出力なし)のリトライ（最大1回） ---
+# 今回選んだレーンだけを見る。出力先（-o）を使い回すと、選んでいないレーンの前の回の meta が
+# 残っていて、その timeout_empty で選んでいないレーンのリトライが走っていた（#732）。
 for tool in codex claude cursor; do
+    case "$tool" in
+        codex)  $RUN_CODEX  || continue ;;
+        claude) $RUN_CLAUDE || continue ;;
+        cursor) $RUN_CURSOR || continue ;;
+    esac
     meta="$OUT_DIR/${tool}-meta.txt"
     [[ -f "$meta" ]] || continue
     status=$(grep '^timeout_status=' "$meta" | cut -d= -f2 || true)
