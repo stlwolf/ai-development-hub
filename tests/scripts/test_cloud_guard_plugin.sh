@@ -48,10 +48,10 @@ for i in $(seq 0 $((N - 1))); do
   cmd="$(jq -r ".hooks.PreToolUse[0].hooks[$i].command" "$HOOKS")"
   # shellcheck disable=SC2016  # sed の式の中の ${CLAUDE_PLUGIN_ROOT} は文字として探す
   rel="$(printf '%s' "$cmd" | sed -n 's|.*\${CLAUDE_PLUGIN_ROOT}/\([^"]*\)".*|\1|p')"
-  ck "hook $i の入口（$rel）" "yes" "$([[ -n "$rel" && -f "$ROOT/$rel" ]] && echo yes || echo no)"
+  ck "hook $i の入口（${rel}）" "yes" "$([[ -n "$rel" && -f "$ROOT/$rel" ]] && echo yes || echo no)"
   # 入口に渡す script の名前（command の最後の語）も、入口と同じディレクトリにある。
   name="${cmd##* }"
-  ck "hook $i の script（$name）" "yes" "$([[ -f "$ROOT/$(dirname "$rel")/$name" ]] && echo yes || echo no)"
+  ck "hook $i の script（${name}）" "yes" "$([[ -f "$ROOT/$(dirname "$rel")/$name" ]] && echo yes || echo no)"
 done
 
 # 走らせる場所の偽のリポジトリ。origin だけを変え、hub とほかのリポジトリを作る。
