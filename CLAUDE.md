@@ -66,6 +66,7 @@ ai-development-hub/
 │   ├── commands/           # コマンド（review/, investigation/, verification/）
 │   ├── hooks/              # フック定義（ツール別設定 + 共通スクリプト → sync で配布）
 │   ├── mcp/                # MCP設定（cursor.json → symlink, claude.json → ~/.claude.json にマージ）
+│   ├── cloud/              # cloud のコンテナの作業ツリーに張るものの一覧（context.list）と分け方
 │   ├── cursor/             # Cursor 固有ファイル（archive-title 等）
 │   └── codex/              # Codex 固有ファイル（AGENTS.md, commands-registry 等）
 ├── projects/               # 独立したツールキット（ideas/から昇格）

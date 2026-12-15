@@ -12,7 +12,7 @@ scripts/
 ├── check-codex-guardrails.sh  # canonical/rules と canonical/codex/AGENTS.md の整合検証
 ├── harness-check.sh           # rule / skill の発動効果を CLI agent で実測するランナー
 ├── cloud/
-│   └── link-project-context.sh # クラウドのコンテナの作業ツリーにだけ、規則と規約のスキルへのリンクを作る（環境の setup から呼ぶ）
+│   └── link-project-context.sh # クラウドのコンテナの作業ツリーにだけ、規則・スキル・エージェント・コマンドへのリンクを作る（環境の setup から呼ぶ）
 ├── wt/
 │   ├── wt-pane-issue.sh       # worktrunk の post-switch hook（tmux ペインごとに作業中の issue を記録）
 │   └── worktrunk-config.toml  # worktrunk のユーザー設定に入れる [post-switch] の例
@@ -81,11 +81,11 @@ symlink で配れない設定ファイル（CLI が実行時に書き換える�
 
 | スクリプト | 作るもの | 終了コード |
 |---|---|---|
-| `link-project-context.sh` | `canonical/` への相対のリンク。`.claude/rules/` に `canonical/rules/*.md` の全部、`.claude/skills/` と `.agents/skills/` に規約の4つのスキル（一覧は script の `CONVENTION_SKILLS`）。作ったディレクトリは git の `info/exclude` に足す | 0 すべて作った / 1 一部を作れなかった（正本に無いスキル・リンクでないファイルが先にある）/ 2 実行できない（`--cloud` が無い等） |
+| `link-project-context.sh` | `canonical/` への相対のリンク。`.claude/rules/` に `canonical/rules/*.md` の全部。`canonical/cloud/context.list` に書いたスキルを `.claude/skills/` と `.agents/skills/` に、エージェントを `.claude/agents/` に、コマンドを `.claude/commands/` に張る（何をなぜ入れるかは `canonical/cloud/README.md`）。作ったディレクトリは git の `info/exclude` に足す | 0 すべて作った / 1 一部を作れなかった（正本に無いもの・一覧の書き方の誤り・リンクでないファイルが先にある）/ 2 実行できない（`--cloud` が無い・一覧のファイルが無い等） |
 
 - 手元で誤って走らせないよう、`--cloud` を付けたときだけ動く。
 - Claude は `.agents/` を、Codex は `.claude/` を読まないので、両方を作っても互いに影響しない。
-- 正本から消えたものを指して壊れたリンクは外す。人が置いたファイルとほかのリンクには触らない。
+- 正本から消えたものを指して壊れたリンクと、一覧から外したものへのリンクは外す。人が置いたファイルとほかのリンクには触らない。
 - テストは `bash tests/scripts/test_link_project_context.sh`（偽の hub を一時ディレクトリに組んで流す）。
 
 環境の setup script（Claude）と install script（Codex）には、次を書く。repo の checkout を含むディレクトリから走る前提である。
