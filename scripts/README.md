@@ -86,7 +86,7 @@ symlink で配れない設定ファイル（CLI が実行時に書き換える�
 
 - 手元で誤って走らせないよう、`--cloud` を付けたときだけ動く。
 - Claude は `.agents/` を、Codex は `.claude/` を読まないので、両方を作っても互いに影響しない。
-- 正本から消えたものを指して壊れたリンクと、一覧から外したものへのリンクは外す。人が置いたファイルとほかのリンクには触らない。
+- 正本から消えたものを指して壊れたリンクと、一覧から外したものへのリンクは外す。外すのは、このスクリプトが作る形（リンクの名前とリンク先が種類ごとの張り方に合うもの）のリンクだけである。人が置いたファイルと、ほかのリンク（canonical/ を別の名前で指す別名を含む）には触らない。
 - テストは `bash tests/scripts/test_link_project_context.sh`（偽の hub を一時ディレクトリに組んで流す）。
 
 Claude の cloud 環境の setup script には、`setup.sh` を呼ぶ形を書く。`setup.sh` はリンクを作り、shellcheck が無ければ apt で入れ、`sync-bin.sh` で hub の CLI を `~/bin` に張って `~/.bashrc` に PATH の行を1度だけ書く。`--cloud` を付けたときだけ動く。テストは `bash tests/scripts/test_cloud_setup.sh`。repo の checkout を含むディレクトリから走る前提である。`setup.sh` が無い古い版の clone でも動くよう、無ければリンクだけを作る。

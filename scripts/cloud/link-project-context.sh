@@ -121,16 +121,38 @@ for d in "${LINK_DIRS[@]}"; do
   mkdir -p "$d"
 done
 
-# 正本から消えたものを指して壊れたリンクを外す。canonical/ を指すリンクだけを対象にし、
-# 人が置いたほかのリンクやファイルには触らない。
+# このスクリプトが作る形のリンクかを見る。リンクの名前とリンク先が、種類ごとの張り方に合うものだけを
+# 外す対象にする。人が canonical/ を指して別の名前で置いたリンク（別名）は、この形に合わないので残る。
+generated_shape() {
+  local link="$1" dir base target
+  dir="$(dirname "$link")"
+  base="$(basename "$link")"
+  target="$(readlink "$link")"
+  case "$dir" in
+    .claude/skills|.agents/skills) [[ "$target" == "../../canonical/skills/$base" ]] ;;
+    .claude/agents) [[ "$base" == *.md && "$target" == "../../canonical/agents/$base" ]] ;;
+    .claude/rules) [[ "$base" == *.md && "$target" == "../../canonical/rules/$base" ]] ;;
+    .claude/commands)
+      # コマンドは canonical/commands/<分類>/<名前>.md を平らに張る。分類は1段だけ。
+      [[ "$base" == *.md && "$target" == ../../canonical/commands/*/"$base" ]] || return 1
+      local category="${target#../../canonical/commands/}"
+      category="${category%/"$base"}"
+      [[ -n "$category" && "$category" != */* ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# 正本から消えたものを指して壊れたリンクを外す。このスクリプトが作る形のリンクだけを対象にし、
+# 人が置いたほかのリンク（canonical/ を指す別名を含む）やファイルには触らない。
 REMOVED=0
 for d in "${LINK_DIRS[@]}"; do
   for link in "$d"/* "$d"/.[!.]*; do
     [[ -L "$link" ]] || continue
     [[ -e "$link" ]] && continue
-    case "$(readlink "$link")" in
-      ../../canonical/*) rm -f "$link"; REMOVED=$((REMOVED + 1)) ;;
-    esac
+    generated_shape "$link" || continue
+    rm -f "$link"
+    REMOVED=$((REMOVED + 1))
   done
 done
 
@@ -208,7 +230,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   esac
 done < "$CONTEXT_LIST"
 
-# 一覧から外したものを外す。canonical/ を指すリンクで、一覧に書いていないものだけを対象にする。
+# 一覧から外したものを外す。このスクリプトが作る形のリンクで、一覧に書いていないものだけを対象にする。
 # 規則は一覧に書かず全部を張るので、ここでは見ない（消えた規則は上の壊れたリンクの掃除で外れる）。
 if [[ "$LIST_BROKEN" -ne 0 ]]; then
   err "一覧に読めない行があるので、一覧から外したもののリンクは外しません"
@@ -217,10 +239,7 @@ for d in .claude/skills .agents/skills .claude/agents .claude/commands; do
   [[ "$LIST_BROKEN" -eq 0 ]] || break
   for link in "$d"/* "$d"/.[!.]*; do
     [[ -L "$link" ]] || continue
-    case "$(readlink "$link")" in
-      ../../canonical/*) ;;
-      *) continue ;;
-    esac
+    generated_shape "$link" || continue
     case "$REQUESTED" in
       *$'\n'"$link"$'\n'*) continue ;;
     esac
