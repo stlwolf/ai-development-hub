@@ -357,8 +357,22 @@ echo "=== T-8b #562 T-7: agent が codex の lease には codex の resume の1�
   printf '%s\n' "$CX" > "$_TMP_DIR/case-hint/cx" )
 read -r CX < "$_TMP_DIR/case-hint/cx"
 run "$VERB" hint -w "$WS" --all
-ckc "codex の子に codex --no-daemon の resume の1行" "$OUT" "OE_LEASE_ID=${CX} OE_GENERATION=1 codex --no-daemon -c check_for_update_on_startup=false -c developer_instructions="
-ckc "codex の1行は resume sid-cx で終わる" "$OUT" " resume sid-cx"
+# codex の1行は printf %q で引用するので、文字列の形は bash の版とロケールで変わる（#774）。
+# bash 3.2 と、UTF-8 でないロケールの bash 5 は、ASCII でない文字を含む引数を $'…' で囲む。
+# そこで文字列では比べず、1行をシェルで評価して、codex に届く環境と引数を比べる。
+# cd と codex は関数に差し替え、実物は何も起こさない。
+CXLINE="$(printf '%s\n' "$OUT" | grep -F "OE_LEASE_ID=${CX} " | head -n 1)"
+CXLINE="${CXLINE#"${CXLINE%%[![:space:]]*}"}"
+ck "codex の子に resume の1行を1つ出す" "1" "$(printf '%s\n' "$OUT" | grep -cF "OE_LEASE_ID=${CX} ")"
+# shellcheck disable=SC2317  # cd と codex は eval の中から呼ばれる
+CXGOT="$( cd() { :; }
+          codex() { printf 'lease=%s gen=%s\n' "${OE_LEASE_ID:-}" "${OE_GENERATION:-}"; printf '[%s]\n' "$@"; }
+          eval "$CXLINE" 2>&1 )"
+CXWANT="$( . "$PROJECT_DIR/lib/agent.sh"
+           printf 'lease=%s gen=1\n' "$CX"
+           printf '[%s]\n' --no-daemon -c check_for_update_on_startup=false \
+             -c "developer_instructions=\"${OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS}\"" resume sid-cx )"
+ck "codex の子の resume の1行は、評価すると codex --no-daemon … resume sid-cx を起こす" "$CXWANT" "$CXGOT"
 nck "codex の子に claude --resume は出さない" "$OUT" "OE_LEASE_ID=${CX} OE_GENERATION=1 claude --resume"
 ckc "agent の無い統括の記録は claude --resume のまま" "$OUT" "OE_LEASE_ID=${SUP} OE_GENERATION=1 claude --resume sid-sup"
 nck "セッション名の記録が無ければ名前の1行は出さない" "$OUT" "claude -r 'cockpit"
