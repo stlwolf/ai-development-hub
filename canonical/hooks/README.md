@@ -15,7 +15,7 @@
 |--------|-----------|------|
 | 破壊コマンドブロック | `scripts/block-destructive.sh` | `rm -rf /`, `chmod -R 777 /`, `DROP TABLE` 等の破壊的コマンドをブロック |
 | force push ブロック | `scripts/block-force-push.sh` | `git push --force` をブロック（`--force-with-lease` は許可） |
-| コミットゲート | `scripts/commit-gate.sh` | タスク完了時に未コミット変更があれば通知（advisory、ブロックしない） |
+| コミットゲート | `scripts/commit-gate.sh` | タスク完了時に未コミット変更があれば、そのタスクの1回目の完了だけを止めて知らせる（2回目の完了は通す・#802） |
 | 仮説ゲート | `scripts/hypothesis-gate.sh` | バグ調査で `tmp/hypothesis-*.md` が N=3 に初めて達したら、外部要因の結論前にコードパス未読確認を 1 回 advisory 通知（Claude のみ・ブロックしない・#78 code-path-exhaustion） |
 | CC 形式チェック | `scripts/cc-lint.sh` | `git commit -m` のメッセージが Conventional Commits 形式に準拠しているかチェック |
 | 発火記録 | 止める側3本に内蔵（`hfr`）＋ `projects/orchestration-engine/bin/oe-hookfire` | 発火したことを1イベント1バイトで記録し、直近 N 日で発火したかに答える（#309）。読み出しは read-only の3値検査 |
@@ -131,7 +131,7 @@
 
 ## commit-gate.sh
 
-タスク完了時（`TaskCompleted` イベント）に未コミット変更を検知し、エージェントに通知する advisory フック。ブロックはしない。
+タスク完了時（`TaskCompleted` イベント）に未コミット変更を検知し、エージェントに知らせるフック。同じタスクの1回目の完了だけを止め、2回目の完了は通す（#802）。止めずに知らせる手段が `TaskCompleted` に無いためで、理由は「設計判断」の「知らせる側の2本の届け方」節にある。
 
 ### 発火条件
 
@@ -139,14 +139,17 @@
 - `cwd` が git リポジトリ内
 - 現在のブランチが `main` / `master` 以外（detached HEAD も対象外）
 - `git status --porcelain` で未コミット変更がある
+- そのセッションのそのタスクで、まだ止めていない（印が無い）
 
 ### 出力
 
-変更がある場合、`user_message` でエージェントに以下を通知:
+変更がある場合、`{"decision":"block","reason":…}` を出してタスクを開けたままにする。Claude は `reason` を受け取って作業を続ける。`reason` には次を書く。
 
 - 変更ファイル一覧（上限10件）
-- コミットまたはスキップ理由の記録を促すガイダンス
+- commit するか、スキップ理由を記録して完了にし直すと通ること
 - スキップ理由フォーマット: `Skip-Reason: {WIP / batch with next step / investigation only}`
+
+止めたタスクは、`${TMPDIR:-/tmp}/commit-gate/<session_id>__<task_id>` に空のファイルを置いて覚える。作業ツリーの外に置くのは、印そのものが未コミット変更にならないようにするためである。印を置けないときは止めない（止め続けて抜けられなくなるのを避ける）。
 
 ### 対象ツール
 
@@ -266,6 +269,17 @@ Codex は `hooks.json` の hook を、**hook の定義ごとの hash を信頼�
 | Codex | stderr | stderr |
 
 以前は JSON を出すときに stderr を出していなかったので、Claude Code ではブロックはできても理由が届いていなかった。いまは JSON の有無にかかわらず、理由を必ず stderr にも出す。テストは `tests/canonical/hooks/test_hook_judgment.sh`（deny のたびに stderr の文が `user_message` と同じか）と `tests/canonical/hooks/test_hook_firing.sh` の「[2b]」「[8]」で見る。
+
+### 知らせる側の2本の届け方（#802）
+
+`commit-gate.sh` と `hypothesis-gate.sh` は Claude Code にだけ配る。以前はどちらも exit 0 で `{"user_message":…}` を出していたが、`user_message` は Claude Code の JSON の項目ではないので無視され、Claude にも人にも届いていなかった。exit 0 の stderr も Claude には届かない（[公式の Exit code 0 の節](https://code.claude.com/docs/en/hooks#exit-code-0)）。いまは、それぞれのイベントで Claude が読む項目で出す。
+
+| フック | イベント | 出すもの | 止めるか |
+|---|---|---|---|
+| `hypothesis-gate.sh` | `PostToolUse` | `hookSpecificOutput.additionalContext`（ツールの結果の隣に system reminder として入る・[公式の Add context for Claude の節](https://code.claude.com/docs/en/hooks#add-context-for-claude)） | 止めない |
+| `commit-gate.sh` | `TaskCompleted` | `decision: "block"` と `reason`（[公式の TaskCompleted decision control の節](https://code.claude.com/docs/en/hooks#taskcompleted-decision-control)） | 同じタスクの1回目だけ止める |
+
+`TaskCompleted` で Claude に文を渡せるのは、exit 2 の stderr か `decision: "block"` だけで、どちらもタスクを閉じさせない。`systemMessage` は人に見せる警告で、Claude には渡らない。そのため `commit-gate.sh` は、知らせるために1回だけ止める形にした。テストは `tests/canonical/hooks/test_gate_hooks.sh` で見る。
 
 ### Cursor で `beforeShellExecution` を採用する理由
 

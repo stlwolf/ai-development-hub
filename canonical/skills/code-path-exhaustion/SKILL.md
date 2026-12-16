@@ -55,7 +55,7 @@ depends:
 
 ## 半機械ゲート（advisory hook）
 
-`canonical/hooks/scripts/hypothesis-gate.sh`（Claude PostToolUse(Write|Edit|MultiEdit)）が `tmp/hypothesis-*.md` を数え、**N=3 に初めて達したとき marker で1回だけ advisory 通知**する（Edit や削除→再作成では再発火しない）。「外部要因に進む前にコードパス未読を確認」を促すが**ブロックはしない**（compliance はモデル依存）。N=3 は暫定値（出自 spec は「N 個」とだけ）。**この hook は仮説ファイル外部化経路のリマインダであり、ファイルを作らず chat 上で外部仮説に飛ぶ経路は捕捉しない**（その経路は skill 本体／description マッチ任せ）。
+`canonical/hooks/scripts/hypothesis-gate.sh`（Claude PostToolUse(Write|Edit|MultiEdit)）が `tmp/hypothesis-*.md` を数え、**N=3 に初めて達したとき marker で1回だけ advisory 通知**する（Edit や削除→再作成では再発火しない）。通知は `hookSpecificOutput.additionalContext` で出し、ツールの結果の隣に system reminder として Claude の文脈に入る（#802）。「外部要因に進む前にコードパス未読を確認」を促すが**ブロックはしない**（compliance はモデル依存）。N=3 は暫定値（出自 spec は「N 個」とだけ）。**この hook は仮説ファイル外部化経路のリマインダであり、ファイルを作らず chat 上で外部仮説に飛ぶ経路は捕捉しない**（その経路は skill 本体／description マッチ任せ）。
 
 ## 記録先
 
