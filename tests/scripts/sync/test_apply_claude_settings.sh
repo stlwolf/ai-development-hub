@@ -73,15 +73,21 @@ echo "[3] 変更が無ければ書かない（バックアップも作らない�
 fresh c3
 printf '%s' '{"theme":"dark"}' > "$ST"
 run
-# mtime は date -r で取る。GNU の `stat -f %m` はファイルシステムの情報を返して成功するので、
-# BSD の形を先に試すと値が毎回変わり、この検査が誤って落ちる（#805）。
-before_mtime="$(date -r "$ST" +%s)"
+# mtime は GNU の `stat -c %Y` を先に試し、だめなら BSD の `stat -f %m` で取る。
+# GNU の `stat -f %m` はファイルシステムの情報を返して成功するので、BSD の形を先に試すと
+# 値が毎回変わり、この検査が誤って落ちる（#805）。`date -r` にファイルを渡す形は
+# macOS では通らないことがある（秒数を取る版がある）ので使わない。取れなければ空になるので、
+# 数であることも確かめる。
+mtime_of() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+is_num() { case "$1" in ''|*[!0-9]*) echo no ;; *) echo yes ;; esac; }
+before_mtime="$(mtime_of "$ST")"
+ck  "mtime を数で取れる" "yes" "$(is_num "$before_mtime")"
 rm -f "$CASE"/settings.json.bak.*
 run
 ck  "2回目は exit 0" "0" "$RC"
 ckc "変更なしと言う" "$OUT" "変更はありません"
 ck  "バックアップを作らない" "0" "$(backups)"
-after_mtime="$(date -r "$ST" +%s)"
+after_mtime="$(mtime_of "$ST")"
 ck  "ファイルを書き換えない" "$before_mtime" "$after_mtime"
 
 echo "[4] settings.json が無ければ作る（バックアップは無し）"
