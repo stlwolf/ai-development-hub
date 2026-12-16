@@ -4,6 +4,12 @@ set -euo pipefail
 # このスクリプト固有の識別子（shared 区間の外に置く）
 HFR_HOOK="block-destructive"
 
+# rm の対象のうち、この名前（相対パスの名前だけ）に完全一致するものは見ずに次へ進む。
+# いまの止める条件（/ で始まる・.・..・~ で始まる・$HOME の形）には、この名前はもともと当たらないので、
+# この一覧は今の判定を変えていない（#714）。例外として効くのは、止める条件を名前だけの相対パスや . で始まる名前
+# （.cache など）まで広げたときである。照合は名前の完全一致なので、../node_modules のように ../ で始まる対象は
+# 一覧に当たらず、止める条件を ../ へ広げても一覧はそれを守らない。
+# 決まり（careful-operations-rule.md の「Safe directories for rm -rf」節）が同じ一覧を持ち、食い違ったときはこちらが正本。
 SAFE_DIRS_RE='^(node_modules|dist|\.next|build|coverage|__pycache__|\.cache|tmp|\.turbo|\.parcel-cache)$'
 
 deny() {
