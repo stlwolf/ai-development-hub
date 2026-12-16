@@ -54,7 +54,7 @@ Arena の実行・summary 読み込み・要約をサブエージェントに委
 以下のタスクを実行してください:
 
 1. まず Arena スキルを読み込む:
-   Read ~/.cursor/skills/arena-compare/SKILL.md
+   `arena-compare` スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/arena-compare/SKILL.md`、hub のワークスペースでは `canonical/skills/arena-compare/SKILL.md` である。無ければ依頼元に聞く。
 
 2. スキルに従い、arena-compare.sh を実行:
    arena-compare -w "$(pwd)" "[プロンプト]"
@@ -121,8 +121,7 @@ Arena の結果を受けてメインエージェントがアクションを提�
 以下のタスクを実行してください:
 
 1. Arena スキルと persistent-exploration スキルを読み込む:
-   Read ~/.cursor/skills/arena-compare/SKILL.md
-   Read ~/.cursor/skills/persistent-exploration/SKILL.md
+   `arena-compare`・`persistent-exploration` の各スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/<名前>/SKILL.md`、hub のワークスペースでは `canonical/skills/<名前>/SKILL.md` である。無ければ依頼元に聞く。
 
 2. 前回の結果で未解決・未探索だった以下のポイントについて深掘り:
    [Round 1 で特定した未探索パスや分岐点を列挙]

@@ -58,9 +58,7 @@ URL が取得できない場合（X/Twitter の 403、ペイウォール等）:
 - OSS リポジトリ → `oss-research-session` スキルへハンドオフ（本コマンド終了）
 - 混合（記事内で OSS を参照）→ 記事分析は本コマンド、OSS 深掘りは別途委譲
 
-```
-Read ~/.cursor/skills/oss-research-session/SKILL.md
-```
+`oss-research-session` スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/oss-research-session/SKILL.md`、hub のワークスペースでは `canonical/skills/oss-research-session/SKILL.md` である。無ければ依頼元に聞く。
 
 ### 出力形式（固定、記事ごとに1枚）
 
