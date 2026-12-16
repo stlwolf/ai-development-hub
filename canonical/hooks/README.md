@@ -255,6 +255,18 @@ Codex は `hooks.json` の hook を、**hook の定義ごとの hash を信頼�
 
 ## 設計判断
 
+### 拒否理由の出し方（止める側の3本・#788）
+
+`block-destructive.sh`・`block-force-push.sh`・`cc-lint.sh` は、止めるときに exit 2 で終わり、理由を次の形で出す。
+
+| ツール | 理由をどこから読むか | 出すもの |
+|---|---|---|
+| Cursor | stdout の JSON（`permission` / `user_message`） | JSON と stderr |
+| Claude Code | exit 2 のときは stderr（[公式の exit 2 の仕様](https://code.claude.com/docs/en/hooks#exit-code-2)）。`permission` / `user_message` は Claude Code の JSON の項目ではないので、理由として読まれない | JSON と stderr |
+| Codex | stderr | stderr |
+
+以前は JSON を出すときに stderr を出していなかったので、Claude Code ではブロックはできても理由が届いていなかった。いまは JSON の有無にかかわらず、理由を必ず stderr にも出す。テストは `tests/canonical/hooks/test_hook_judgment.sh`（deny のたびに stderr の文が `user_message` と同じか）と `tests/canonical/hooks/test_hook_firing.sh` の「[2b]」「[8]」で見る。
+
 ### Cursor で `beforeShellExecution` を採用する理由
 
 shell 専用イベントで誤爆が少なく、コマンド抽出が単純（`.command` で直接取得）。`preToolUse(Shell)` でも同等機能は実現可能だが、matcher 設定が不要な分シンプル。Third Party Hooks（Claude Code hooks 読み込み）による一本化は将来の最適化候補。

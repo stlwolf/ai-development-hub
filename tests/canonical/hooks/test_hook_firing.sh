@@ -57,6 +57,12 @@ fire() { # fire <deployed-script> <command> [PATH] [dir]
     | env PATH="$path" HOOK_FIRING_DIR="$dir" CLAUDE_PROJECT_DIR=/tmp "$HB" "$script" >/dev/null 2>&1 \
     && printf '0' || printf '%s' "$?"
 }
+# shellcheck disable=SC2069  # 意図して stderr だけを取り出し、stdout は捨てる
+fire_err() { # 標準エラー出力だけを返す
+  local script="$1" cmd="$2" path="${3:-$PATH}" dir="${4:-$_TMP_DIR/state}"
+  jq -cn --arg c "$cmd" '{tool_input:{command:$c}}' \
+    | env PATH="$path" HOOK_FIRING_DIR="$dir" CLAUDE_PROJECT_DIR=/tmp "$HB" "$script" 2>&1 >/dev/null || true
+}
 fire_out() { # 標準出力だけを返す
   local script="$1" cmd="$2" path="${3:-$PATH}" dir="${4:-$_TMP_DIR/state}"
   jq -cn --arg c "$cmd" '{tool_input:{command:$c}}' \
@@ -99,6 +105,15 @@ ck "block-force-push deny"   "2" "$(fire "$FP" 'git push --force origin main')"
 ck "cc-lint valid CC"        "0" "$(fire "$CL" 'git commit -m "docs: ok"')"
 ck "cc-lint non-commit &&"   "0" "$(fire "$CL" 'cd /tmp && ls')"
 ck "cc-lint invalid CC"      "2" "$(fire "$CL" 'git commit -m "bad msg"')"
+
+echo "[2b] #788: deny の理由が stderr にも出る（Claude Code は exit 2 のとき stderr を理由に使う）"
+ck "block-destructive の理由が stderr に出る" "1" \
+  "$(fire_err "$BD" 'git reset --hard' | grep -c 'Destructive git reset blocked' || true)"
+ck "block-force-push の理由が stderr に出る" "1" \
+  "$(fire_err "$FP" 'git push --force origin main' | grep -c . || true)"
+ck "cc-lint の理由が stderr に出る" "1" \
+  "$([ -n "$(fire_err "$CL" 'git commit -m "bad msg"')" ] && echo 1 || echo 0)"
+ck "allow では stderr に何も出さない" "" "$(fire_err "$BD" 'echo hello')"
 
 echo "[3] #310: inherit_errexit が有効でも 0/2 以外を返さない"
 if "$HB" -c 'shopt -s inherit_errexit' 2>/dev/null; then
@@ -151,6 +166,8 @@ out="$(fire_out "$BD" 'echo hello' "$BARE" "$_TMP_DIR/state-nojq")"
 ck "jq 不在で rc=2" "2" "$(fire "$BD" 'echo hello' "$BARE" "$_TMP_DIR/state-nojq")"
 ck "jq 不在のメッセージが具体的" "1" \
   "$(printf '%s' "$out" | grep -c 'jq is required' || true)"
+ck "jq 不在のメッセージが stderr にも出る（#788）" "1" \
+  "$(fire_err "$BD" 'echo hello' "$BARE" "$_TMP_DIR/state-nojq" | grep -c 'jq is required' || true)"
 
 echo "[9] HOME も HOOK_FIRING_DIR も無いなら記録を諦める（/.claude へ書きに行かない）"
 rc="$(jq -cn '{tool_input:{command:"echo hello"}}' \

@@ -50,14 +50,14 @@ gidx() { case "$1" in A) echo 0 ;; B) echo 1 ;; C) echo 2 ;; D) echo 3 ;; E) ech
 deny_lines() { [[ -f "$STATE/deny.jsonl" ]] && wc -l < "$STATE/deny.jsonl" | tr -d ' ' || echo 0; }
 
 # t <群> <allow|deny> <bd|fp> <rule または -> <コマンド>
-# 1行で rc・permission の JSON・deny.jsonl の rule（deny）／行数が増えないこと（allow）を照合する。
+# 1行で rc・permission の JSON・deny.jsonl の rule と stderr の理由（deny）／行数が増えないこと（allow）を照合する。
 t() {
   local group="$1" expect="$2" hook="$3" rule="$4" cmd="$5"
   local script before after rc out perm last_rule why=""
   case "$hook" in bd) script="$BD" ;; fp) script="$FP" ;; *) echo "bad hook: $hook"; exit 1 ;; esac
   before="$(deny_lines)"
   out="$(jq -cn --arg c "$cmd" '{tool_input:{command:$c}}' \
-        | timeout 10 env HOOK_FIRING_DIR="$STATE" CLAUDE_PROJECT_DIR=/tmp "$HB" "$script" 2>/dev/null)" && rc=0 || rc=$?
+        | timeout 10 env HOOK_FIRING_DIR="$STATE" CLAUDE_PROJECT_DIR=/tmp "$HB" "$script" 2>"$_TMP_DIR/stderr")" && rc=0 || rc=$?
   after="$(deny_lines)"
   perm="$(printf '%s' "$out" | jq -r '.permission // empty' 2>/dev/null || true)"
   case "$expect" in
@@ -69,6 +69,9 @@ t() {
     deny)
       [[ "$rc" == 2 ]]        || why="rc=$rc (want 2)"
       [[ "$perm" == deny ]]   || why="${why:+$why; }permission=[$perm] (want deny)"
+      # #788: Claude Code は exit 2 のとき stderr を拒否理由に使う。JSON の理由と同じ文が出ていること
+      [[ -s "$_TMP_DIR/stderr" && "$(cat "$_TMP_DIR/stderr")" == "$(printf '%s' "$out" | jq -r '.user_message // empty' 2>/dev/null)" ]] \
+        || why="${why:+$why; }stderr does not carry the deny reason"
       last_rule="$(tail -1 "$STATE/deny.jsonl" 2>/dev/null | jq -r '.rule // empty' 2>/dev/null || true)"
       [[ "$last_rule" == "$rule" ]] || why="${why:+$why; }rule=[$last_rule] (want $rule)"
       ;;
