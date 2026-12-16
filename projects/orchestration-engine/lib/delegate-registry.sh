@@ -163,7 +163,7 @@ oe_reg_resolve() {
   done <<< "$live"
 
   if [[ ${#matched[@]} -eq 0 ]]; then
-    echo "oe_reg_resolve: no live target matches '${target}' (try: oe-list)" >&2
+    echo "oe_reg_resolve: no live target matches '${target}' (try: oe list)" >&2
     return 1
   fi
   if [[ ${#matched[@]} -gt 1 ]]; then

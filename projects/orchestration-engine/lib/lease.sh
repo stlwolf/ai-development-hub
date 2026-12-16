@@ -890,7 +890,7 @@ oe_lease_name_required_text() {
   local ws="${1:-}" why="${2:-}"
   printf 'このワークスペース（%s）では、統括に名前が要ります（%s）。名前の無い統括の lease は作りません。\n' "$ws" "$(oe_lease_name_required_reason "$why")"
   printf '  - 交代の後継なら、先に oe handoff take を打ちます（前任の lease を引き継ぐので、新しく作りません）。\n'
-  printf '  - 新しく統括を立てるなら、名前を付けて席を取ります（oe register root --name <名前>。lease だけを作るなら oe-lease create --root --label cockpit --name <名前>）。\n'
+  printf '  - 新しく統括を立てるなら、名前を付けて席を取ります（oe register root --name <名前>。lease だけを作るなら oe lease create --root --label cockpit --name <名前>）。\n'
   printf '  - いまいる名前の無い統括に名前を付けるなら、その統括が oe register rename --name <名前> --board <席の宣言> を打ちます。\n'
 }
 

@@ -599,7 +599,7 @@ EOF
       lf="${jf%.json}.lock"
       if [ -z "$ph" ] && [ -z "$pid" ] && [ ! -e "$jf" ] && [ ! -L "$jf" ]; then
         # 記録が無いのにロックが取れない形（実装SO の1回目の指摘）。付け替えが記録を置く前か、同じロックを持つほかの verb である。
-        printf '%s\n' "lease ${lid} の付け替えの記録の横のロックを、ほかの処理が持っています（統括の名前の付け替えが記録を置く前か、同じロックを持つ oe register root・oe-handoff take・oe recover・oe lease close のどれか）。持っているプロセスは lsof ${lf} で探せます。"
+        printf '%s\n' "lease ${lid} の付け替えの記録の横のロックを、ほかの処理が持っています（統括の名前の付け替えが記録を置く前か、同じロックを持つ oe register root・oe handoff take・oe recover・oe lease close のどれか）。持っているプロセスは lsof ${lf} で探せます。"
         printf '%s\n' "終わるのを待ってから、もう一度打ってください。"
         return 0
       fi
@@ -615,7 +615,7 @@ EOF
       printf '%s\n' "統括の名前の付け替え（${oldd} から ${new:-?} へ）が途中で止まっています（lease ${lid}・段 ${ph}）。"
       if [ "$mode" = take ]; then
         printf '%s\n' "後継はこの付け替えを打てません。前任に ${cmd} を打ってもらってください（もとの名前に戻すか、付け替えを終えます）。"
-        printf '%s\n' "前任が終わっていれば、owner に確かめてから oe-lease bind --owner-confirmed ${lid} で lease を自分に結び、そのあとで同じ行を打ちます。"
+        printf '%s\n' "前任が終わっていれば、owner に確かめてから oe lease bind --owner-confirmed ${lid} で lease を自分に結び、そのあとで同じ行を打ちます。"
       else
         printf '%s\n' "${cmd} を打つと、もとの名前に戻すか、付け替えを終えます。そのあとで、もう一度打ってください。"
       fi ;;
