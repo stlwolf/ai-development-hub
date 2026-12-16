@@ -46,6 +46,9 @@ run() {
 }
 
 mkdir -p "$_TMP_DIR/state"
+MY_UID="$(id -u)"
+# ファイルの権限を8進の数で返す（GNU の stat を先に、BSD の stat をあとに試す）
+perm_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
 
 # ---------------------------------------------------------------------------
 echo "[1] hypothesis-gate: 仮説のファイルが3つ目になったときだけ additionalContext で知らせる"
@@ -119,7 +122,8 @@ ck "別のセッションの同じ id のタスクも止める" "block" "$(print
 
 run "$CG" "$(cpayload "$REPO" 'a/../b' '1 2')"
 ck "id に / や空白があっても止められる" "block" "$(printf '%s' "$OUT" | jq -r '.decision' 2>/dev/null || echo none)"
-ck "印は TMPDIR/commit-gate の下にだけできる" "" "$(find "$_TMP_DIR/state" -mindepth 1 -maxdepth 1 ! -name commit-gate)"
+ck "印は TMPDIR/commit-gate-<uid> の下にだけできる" "" "$(find "$_TMP_DIR/state" -mindepth 1 -maxdepth 1 ! -name "commit-gate-$MY_UID")"
+ck "印の置き場はほかの人が読み書きできない（700）" "700" "$(perm_of "$_TMP_DIR/state/commit-gate-$MY_UID")"
 
 : > "$_TMP_DIR/not-a-dir"
 run "$CG" "$(cpayload "$REPO" s3 1)" "$_TMP_DIR/not-a-dir"
@@ -144,6 +148,56 @@ ck "git の管理下でなければ何も出さない" "0:" "$RC:$OUT"
 
 run "$CG" '{}'
 ck "cwd が無ければ何も出さない" "0:" "$RC:$OUT"
+
+# ---------------------------------------------------------------------------
+echo "[3] commit-gate: 印の置き場は自分のものだけを使い、大きな一覧でも止まらない（#803 の指摘）"
+REPO3="$_TMP_DIR/repo3"
+git init -q "$REPO3"
+git -C "$REPO3" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+git -C "$REPO3" checkout -q -b feature/y
+echo "a" > "$REPO3/changed.txt"
+
+ST3="$_TMP_DIR/state3"
+mkdir -p "$ST3/elsewhere"
+ln -s "$ST3/elsewhere" "$ST3/commit-gate-$MY_UID"
+run "$CG" "$(cpayload "$REPO3" s1 1)" "$ST3"
+ck "置き場が symlink なら止めない" "0:" "$RC:$OUT"
+ck "symlink の先には書かない" "" "$(find "$ST3/elsewhere" -mindepth 1)"
+
+ST4="$_TMP_DIR/state4"
+mkdir -p "$ST4/commit-gate-$MY_UID"
+chmod 777 "$ST4/commit-gate-$MY_UID"
+run "$CG" "$(cpayload "$REPO3" s1 1)" "$ST4"
+ck "自分の置き場が 777 でも 700 に直して使う" "block:700" \
+  "$(printf '%s' "$OUT" | jq -r '.decision' 2>/dev/null || echo none):$(perm_of "$ST4/commit-gate-$MY_UID")"
+
+if [[ "$MY_UID" == "0" ]] && id nobody >/dev/null 2>&1; then
+  ST5="$_TMP_DIR/state5"
+  mkdir -p "$ST5/commit-gate-$MY_UID"
+  chown nobody "$ST5/commit-gate-$MY_UID"
+  run "$CG" "$(cpayload "$REPO3" s1 1)" "$ST5"
+  ck "置き場の持ち主がほかの人なら止めない" "0:" "$RC:$OUT"
+  ck "ほかの人の置き場には書かない" "" "$(find "$ST5/commit-gate-$MY_UID" -mindepth 1)"
+else
+  echo "  SKIP: 持ち主がほかの人の置き場（root でないと作れない）"
+fi
+
+REPO6="$_TMP_DIR/repo6"
+git init -q "$REPO6"
+git -C "$REPO6" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+git -C "$REPO6" checkout -q -b feature/z
+mkdir -p "$REPO6/many"
+# 一覧が pipe の容量（64KB）を超えるように、長めの名前で 4096 件作る
+(cd "$REPO6/many" && i=0 && while [[ $i -lt 4096 ]]; do : > "file-with-a-fairly-long-name-to-fill-the-pipe-$i.txt"; i=$((i + 1)); done)
+git -C "$REPO6" config status.showUntrackedFiles all
+ST6="$_TMP_DIR/state6"
+mkdir -p "$ST6"
+run "$CG" "$(cpayload "$REPO6" s1 1)" "$ST6"
+ck "4096 件でも止めて知らせる" "block" "$(printf '%s' "$OUT" | jq -r '.decision' 2>/dev/null || echo none)"
+ck "4096 件の件数と残りを書く" "yes" \
+  "$(printf '%s' "$OUT" | jq -r '.reason | if contains("Changed files (4096)") and contains("... and 4086 more") then "yes" else "no" end' 2>/dev/null || echo no)"
+run "$CG" "$(cpayload "$REPO6" s1 1)" "$ST6"
+ck "知らせたあとの2回目は通す" "0:" "$RC:$OUT"
 
 # ---------------------------------------------------------------------------
 echo ""
