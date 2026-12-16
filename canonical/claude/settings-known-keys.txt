@@ -1,7 +1,7 @@
 # Claude Code の user 設定に置ける top-level キーの一覧（スナップショット）
 #
 # 出典: https://code.claude.com/docs/en/settings-reference
-# 取得日: 2026-12-15
+# 取得日: 2026-12-16
 # 取得方法: 生 Markdown を取得し '### `key`' 見出しからキー名を抽出
 #   curl -sSL https://code.claude.com/docs/en/settings-reference.md \
 #     | grep -oE '^### `[a-zA-Z][a-zA-Z0-9._]*`' | tr -d '`' | sed 's/^### //' | sort -u
@@ -22,6 +22,7 @@ allowedProviders
 allowManagedHooksOnly
 allowManagedMcpServersOnly
 allowManagedPermissionRulesOnly
+allowNestedModelAccessUnderForceLogin
 alwaysThinkingEnabled
 apiKeyHelper
 appendPlugins
