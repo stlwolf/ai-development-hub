@@ -73,13 +73,15 @@ echo "[3] 変更が無ければ書かない（バックアップも作らない�
 fresh c3
 printf '%s' '{"theme":"dark"}' > "$ST"
 run
-before_mtime="$(stat -f %m "$ST" 2>/dev/null || stat -c %Y "$ST")"
+# mtime は date -r で取る。GNU の `stat -f %m` はファイルシステムの情報を返して成功するので、
+# BSD の形を先に試すと値が毎回変わり、この検査が誤って落ちる（#805）。
+before_mtime="$(date -r "$ST" +%s)"
 rm -f "$CASE"/settings.json.bak.*
 run
 ck  "2回目は exit 0" "0" "$RC"
 ckc "変更なしと言う" "$OUT" "変更はありません"
 ck  "バックアップを作らない" "0" "$(backups)"
-after_mtime="$(stat -f %m "$ST" 2>/dev/null || stat -c %Y "$ST")"
+after_mtime="$(date -r "$ST" +%s)"
 ck  "ファイルを書き換えない" "$before_mtime" "$after_mtime"
 
 echo "[4] settings.json が無ければ作る（バックアップは無し）"
