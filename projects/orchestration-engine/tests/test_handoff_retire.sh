@@ -213,12 +213,23 @@ echo "[3] 生きた委譲子が居ても閉じる（owner 裁定 2026-09-13）"
 # 止めているほうが不具合だという裁定で要求をやめた。数えて出し、穴の在り処を明示して閉じる。
 mk_child "%12" "%10"; printf '%%12\n' >> "$ALIVE"
 set +e
-# 入口 oe が PATH に在るかで案内の形が変わるので、oe を持つディレクトリを PATH から外して走らせる（#621）。
-PATH_NO_OE=""
+# 入口 oe が PATH に在るかで案内の形が変わるので、oe だけを隠した PATH で走らせる（#621）。
+# oe と同じディレクトリにある jq などは残すため、そのディレクトリは oe を除いた写し
+# （ほかの実行ファイルへの symlink を並べたもの）に差し替える。
+PATH_NO_OE=""; _shadow_n=0
 IFS=: read -r -a _path_dirs <<< "$PATH"
-for _d in "${_path_dirs[@]}"; do [ -x "$_d/oe" ] || PATH_NO_OE="${PATH_NO_OE:+$PATH_NO_OE:}$_d"; done
+for _d in "${_path_dirs[@]}"; do
+  if [ -x "$_d/oe" ]; then
+    _shadow_n=$((_shadow_n + 1)); _s="$_TMP_DIR/path-no-oe-$_shadow_n"; mkdir -p "$_s"
+    for _f in "$_d"/*; do [ "${_f##*/}" = oe ] || ln -s "$_f" "$_s/${_f##*/}"; done
+    _d="$_s"
+  fi
+  PATH_NO_OE="${PATH_NO_OE:+$PATH_NO_OE:}$_d"
+done
 out3="$(PATH="$PATH_NO_OE" "$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc3=$?
 set -e
+ck  "隠した PATH では oe が見えず jq は見える" "no:yes" \
+  "$( (PATH="$PATH_NO_OE"; command -v oe >/dev/null && echo yes || echo no) ):$( (PATH="$PATH_NO_OE"; command -v jq >/dev/null && echo yes || echo no) )"
 ck  "0 で終わる"            "0" "$rc3"
 ckc "件数を言う"            "$out3" "生きた委譲子が 1 件ある"
 ckc "閉じない理由にしない"  "$out3" "閉じない理由にはしない"
