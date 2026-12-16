@@ -1,6 +1,6 @@
 {
   "name": "hub-cloud-guard",
-  "description": "破壊コマンドのブロック・force push のブロック・Conventional Commits の形のチェックを、cloud のセッション（CLAUDE_CODE_REMOTE=true）でだけ動かす hook。手元では sync で配った ~/.claude の hook が同じものを動かすので、二重にならないよう何もしない。",
+  "description": "破壊コマンドのブロック・force push のブロック・Conventional Commits の形のチェックを、cloud のセッション（CLAUDE_CODE_REMOTE=true）の hub のリポジトリの中でだけ動かす hook。手元では sync で配った ~/.claude の hook が同じものを動かすので、二重にならないよう何もしない。ほかのリポジトリでも何もしない。",
   "author": {
     "name": "stlwolf",
     "url": "https://github.com/stlwolf"

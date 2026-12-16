@@ -10,7 +10,7 @@
     {
       "name": "hub-cloud-guard",
       "source": "./canonical/hooks",
-      "description": "破壊コマンドのブロック・force push のブロック・Conventional Commits の形のチェックを、cloud のセッション（CLAUDE_CODE_REMOTE=true）でだけ動かす hook。"
+      "description": "破壊コマンドのブロック・force push のブロック・Conventional Commits の形のチェックを、cloud のセッション（CLAUDE_CODE_REMOTE=true）の hub のリポジトリの中でだけ動かす hook。"
     }
   ]
 }
