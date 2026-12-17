@@ -13,11 +13,17 @@
 #
 # 出す情報は 5 つだけ（lifecycle-end / stall は推論しない ＝ DJ-188-2 尊重）:
 #   - 往復回数（TRIPS）  : 関係内の message_sent 数
-#   - 配送（DELIVERY）   : 直近 message の delivery_signal（suspected_miss|none、delivered は名乗らない）
-#                          **#336 以降、新しい記録では常に none である** — message_sent を finalize より
-#                          前（literal 注入の直後）に書くようになり、finalize の観測を焼く経路が消えた。
-#                          過去レコードには unknown / suspected_miss が残るので混在する。到達を送信 1 件
-#                          ごとに見るなら oe-confirm（受領印との nonce 突合・#336）を使う。
+#   - 配送（DELIVERY）   : 直近 message に取り込み印（prompt_received・#299）が在るか（#302）。
+#                            取り込み印あり = 送信の nonce と一致する印を、宛先ペイン自身が出している
+#                            取り込み印なし = nonce は在るが、その印がまだ無い（未着とは限らない）
+#                            判定不可       = nonce の無い送信で、判定できない（未着ではない）
+#                          **delivery_signal は判定にも表示にも使わない。** #299 の実測でこの値は配送の
+#                          成否と逆を指しており、#336 以降の記録では常に none で情報を持たない。過去の
+#                          値（suspected_miss / none / unknown）は、当時の判定の根拠が残っていないので
+#                          訂正できない。nonce の無い送信は、値が何であっても 判定不可 と出す。
+#                          取り込み印は「会話に着いた」の層で、PENDING と ack 行が数える受領印
+#                          （report_received・「読んだ」の層）とは別である。窓や遅延まで含めて送信
+#                          1 件ごとに見るなら oe-confirm（#336）を使う。
 #   - preview            : 直近 message の先頭 ~100 字
 #   - 送信元生存（LIVE） : 子(worker)ペインの mux 存在 query 結果（alive|gone|?）。
 #                          report の送信元 ＝ 子なので「報告者がまだ居るか」を honest に示す。
@@ -130,7 +136,7 @@ liveness_of() {
 # --- 投影（jq・slurp）: overview/inbox=1 関係 1 行（新しい順）/ timeline=1 送信 1 行（時系列）---
 # フィールド区切りは US (\u001f)。tab だと IFS 空白扱いで連続 tab が折り畳まれ空フィールド（空 label 等）が
 # 消えて列ズレする（実装SO cursor 指摘）。US は非空白なので read -r が空フィールドを保持する。
-# overview/inbox 列順: child_pane, parent_pane, child_label, parent_label, trips, deliv, miss, pending, preview
+# overview/inbox 列順: child_pane, parent_pane, child_label, parent_label, trips, deliv, pending, preview
 #                      （pending は inbox のみ意味を持つ。overview は "-"）
 # timeline 列順:       turn, ts, dir, deliv, child_pane, parent_pane, child_label, parent_label, preview
 #                      （受領印は turn="-", dir="ack" の行として interleave）
@@ -165,6 +171,12 @@ project() {
             receiver:.value.from.pane, origin:.value.to.pane,
             rlab:(.value.from.label // ""), olab:(.value.to.label // ""),
             covers:(.value.covers_count // 0), frontier:(.value.covers_last_ts // "") } ] ) as $acks
+    # 取り込み印（prompt_received・#299）: nonce -> その印を出したペインの列（#302）。
+    # 配送欄はこの印で決め、delivery_signal は読まない（#299 の実測で配送の成否と逆を指していた）。
+    # 文字列でない nonce と、object でない from は印として数えない（壊れた記録で投影全体を落とさない）。
+    | ( reduce ( .[] | select(.type=="prompt_received")
+                 | select((.nonce | type) == "string" and .nonce != "") ) as $r
+          ({}; .[$r.nonce] = ((.[$r.nonce] // []) + [ ($r.from.pane? // "") ])) ) as $rcpt_panes
     # 各 message を親/子へ向き付け（直接 parent リンク優先 → role → fallback）。
     | ( [ $indexed[] | select(.value.type=="message_sent")
         | .key as $idx | .value as $m
@@ -177,7 +189,15 @@ project() {
               dir:   (if $m.to.pane==$r.p then "report" elif $m.to.pane==$r.c then "kick" else "→" end),
               clab_m: (if $r.c==$m.from.pane then $m.from.label else $m.to.label end),
               plab_m: (if $r.p==$m.from.pane then $m.from.label else $m.to.label end),
-              deliv: ($m.delivery_signal // "none"),
+              # #302: nonce の無い送信は判定できない。#299 は suspected_miss の書き込みを止めた（P0）
+              # あとで nonce を足した（P1）ので、反転していた期間の記録は nonce を持たず、ここに入る。
+              # nonce が在れば、宛先ペイン自身の印だけを数える。nonce の一致だけで「あり」にすると、別の
+              # ペインが同じタグを submit しただけで着いた扱いになる（oe-undelivered / oe-confirm と同じ規則）。
+              deliv: ( ( ($m.delivery_receipt | if type == "object" then .nonce else null end)
+                         | if type == "string" then . else "" end ) as $n
+                       | if $n == "" then "判定不可"
+                         elif any(($rcpt_panes[$n] // [])[]; . != "" and . == $m.to.pane) then "取り込み印あり"
+                         else "取り込み印なし" end ),
               # #224: タグ列/box/court の無害化は write-time（event-bus）＋ read-time（下流の
               # bash ループが oe_sanitize_conversation を通す）で行う。ここの jq cntrl→space は
               # 「US 区切りを join 前に潰す protocol 防御」＝別役割なので温存する（US 混入で列ズレ防止）。
@@ -214,7 +234,6 @@ project() {
                 plab: ( ($plabel[$p]) // (if ($g|length)>0 then $g[-1].plab_m else "" end) // "" ),
                 trips: ($g|length),
                 deliv: (if ($g|length)>0 then $g[-1].deliv else "-" end),
-                miss:  ([ $g[] | select(.deliv=="suspected_miss") ] | length),
                 pend:  (if $mode=="inbox"
                         then ((($g|length) - $recv) | if . < 0 then 0 else . end | tostring)
                         else "-" end),
@@ -222,7 +241,7 @@ project() {
                 lts:   (if ($g|length)>0 then $g[-1].ts else "" end),
                 lidx:  (if ($g|length)>0 then $g[-1].idx else -1 end) } ]
         | sort_by(.lts, .lidx) | reverse
-        | .[] | [ .c, .p, (.clab | fold_cntrl), (.plab | fold_cntrl), (.trips|tostring), .deliv, (.miss|tostring), .pend, .prev ] | join("\u001f")
+        | .[] | [ .c, .p, (.clab | fold_cntrl), (.plab | fold_cntrl), (.trips|tostring), .deliv, .pend, .prev ] | join("\u001f")
       end
   '
 }
@@ -231,6 +250,25 @@ project() {
 disp() {
   local pane="$1" label="$2"
   if [[ -n "$label" ]]; then printf '%s (%s)' "$label" "$pane"; else printf '%s' "$pane"; fi
+}
+
+# #302: 配送欄の値を表示幅でそろえる。値が全角なので、printf の %-Ns（locale によってバイト数か
+# 文字数で数える）に任せると後ろの列がずれる。値は project の jq が出す 3 つと "-" だけなので、
+# 表示幅は決め打ちにする。
+pad_delivery() { # <value> <width>
+  local cols
+  case "$1" in
+    取り込み印あり|取り込み印なし) cols=14 ;;
+    判定不可) cols=8 ;;
+    *) cols="${#1}" ;;
+  esac
+  printf '%s%*s' "$1" "$(( $2 > cols ? $2 - cols : 0 ))" ''
+}
+
+# #302: 配送欄の読み方を表の後ろに 1 行添える（oe-undelivered の RECEIPT と同じ置き方）。
+# 「取り込み印なし」と「判定不可」を未着と読ませないためで、どちらも未着の断定ではない。
+delivery_legend() {
+  printf 'DELIVERY の読み方: 取り込み印あり=宛先ペインが取り込み印を出した / 取り込み印なし=nonce を載せた送信に印がまだ無い（未着とは限らない・送信 1 件ごとの状態は oe-confirm） / 判定不可=nonce が無く判定できない（未着ではない）\n'
 }
 
 rows="$(project 2>/dev/null)" || { err "failed to project ${OE_EVENT_FILE} (corrupt jsonl?)"; exit 1; }
@@ -255,8 +293,9 @@ if [[ "$MODE" == "timeline" ]]; then
     clab="$(oe_sanitize_conversation "$clab")"
     plab="$(oe_sanitize_conversation "$plab")"
     relation="$(disp "$p" "$plab") → $(disp "$c" "$clab")"
-    printf '%-4s  %-26s  %-7s  %-16s  %-30s  %s\n' "$turn" "$ts" "$dir" "$deliv" "$relation" "$prev"
+    printf '%-4s  %-26s  %-7s  %s  %-30s  %s\n' "$turn" "$ts" "$dir" "$(pad_delivery "$deliv" 16)" "$relation" "$prev"
   done <<< "$rows"
+  delivery_legend
   exit 0
 fi
 
@@ -268,21 +307,22 @@ else
   printf '%-6s  %-5s  %-20s  %-30s  %s\n' "LIVE" "TRIPS" "DELIVERY" "RELATION" "PREVIEW"
 fi
 
-while IFS=$'\037' read -r c p clab plab trips deliv miss pend prev; do
+while IFS=$'\037' read -r c p clab plab trips deliv pend prev; do
   [[ -n "$c" || -n "$p" ]] || continue
   prev="$(oe_sanitize_conversation "$prev")"   # #224: read 側の会話到達面無害化
   # #242: label も同じ行で会話到達面へ出るので preview と同様に無害化する（oe-undelivered と同型）
   clab="$(oe_sanitize_conversation "$clab")"
   plab="$(oe_sanitize_conversation "$plab")"
   live="$(liveness_of "$c")"     # 送信元 ＝ 子(worker)の生存
-  deliv_disp="$deliv"
-  [[ "${miss:-0}" -gt 0 ]] 2>/dev/null && deliv_disp="${deliv} (×${miss})"
+  # #302: suspected_miss の件数（×N）は出さない。反転していた値を数えていたためである。
+  deliv_disp="$(pad_delivery "$deliv" 20)"
   if [[ "$MODE" == "inbox" ]]; then
     # PENDING = 未受領数（0 = すべて受領済み・oe-ack が打った印だけを数える）
     relation="$(disp "$c" "$clab")"
-    printf '%-6s  %-5s  %-7s  %-20s  %-30s  %s\n' "$live" "$trips" "$pend" "$deliv_disp" "$relation" "$prev"
+    printf '%-6s  %-5s  %-7s  %s  %-30s  %s\n' "$live" "$trips" "$pend" "$deliv_disp" "$relation" "$prev"
   else
     relation="$(disp "$p" "$plab") → $(disp "$c" "$clab")"
-    printf '%-6s  %-5s  %-20s  %-30s  %s\n' "$live" "$trips" "$deliv_disp" "$relation" "$prev"
+    printf '%-6s  %-5s  %s  %-30s  %s\n' "$live" "$trips" "$deliv_disp" "$relation" "$prev"
   fi
 done <<< "$rows"
+delivery_legend

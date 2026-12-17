@@ -535,8 +535,8 @@ oe-activity --timeline # 時系列: 関係内の各送信を turn 順に 1 行�
 
 - 出す情報は 5 つだけ（**lifecycle-end / stall は推論しない** ＝ DJ-188-2 尊重）:
   - `TRIPS` … 関係内の `message_sent` 数（往復回数）
-  - `DELIVERY` … 直近 message の `delivery_signal`。**#336 以降、新しい記録では常に `none` である** — `message_sent` を finalize より前（literal 注入の直後）に書くようになり、finalize の観測を焼く経路が無くなったため。過去レコードには `unknown` / `suspected_miss` が残るので、この列は「古い値も混じる履歴」として読む。**到達を見る列ではない**（下の注意を参照）
-  - **【#299 注意】`MISS` 列と `suspected_miss` を未着の根拠に使わないこと。** 実測でこの値は配送失敗と**逆**を指していた（最も厳しい突合で `suspected_miss` 側 244/250=97.6% が到達確認・`none` 側 162/217=74.7%）。#299 P0 で書き込みは止めたが、**過去レコードには 342 件残っており本ビューはそれを数え続ける。** 到達を見るなら `oe-undelivered`（受領印基準・#299 P4）を使う。この列の是正は #299 のスコープ外（surface のみ）
+  - `DELIVERY` … 直近 message に**取り込み印**（`prompt_received`・#299）が在るか（#302）。値は3つである。`取り込み印あり` は、送信の nonce と一致する印を宛先ペイン自身が出している。`取り込み印なし` は、nonce は在るがその印がまだ無い（**未着とは限らない**）。`判定不可` は、nonce の無い送信で判定できない（**未着ではない**）。表の後ろに、この読み方を1行添える。取り込み印は「会話に着いた」の層で、`PENDING` と ack 行が数える受領印（`report_received`・「読んだ」の層）とは別である。窓や遅延まで含めて送信1件ごとに見るなら `oe-confirm`（#336）を使う
+  - **【#302】`delivery_signal` は判定にも表示にも使わない。** 実測でこの値は配送失敗と**逆**を指していた（最も厳しい突合で `suspected_miss` 側 244/250=97.6% が到達確認・`none` 側 162/217=74.7%・#299）。#336 以降の記録では常に `none` で、情報を持たない。#302 より前は、この列に `delivery_signal` をそのまま出し、`suspected_miss` の件数を `(×N)` で添えていた。過去の値は、当時の判定の根拠が残っていないので訂正できない。nonce の無い送信は、値が何であっても `判定不可` と出す
   - `PREVIEW` … 直近 message 先頭 ~100 字
   - `LIVE` … 子(worker)ペインの mux 存在 query（`alive`|`gone`|`?`）。report の送信元＝子なので「報告者がまだ居るか」を honest に示す。ended/stalled の分類はしない（在る=alive / 無い=gone / tmux 不在=?）
   - `PENDING`（inbox・#206A） … 自分宛て message のうち**未受領**の数（0=すべて受領済み）。`report_received` の frontier snapshot（`covers_count`/`covers_last_ts`）から read 時導出: `K = min(covers_count, |ts ≤ covers_last_ts|)` の先頭 K 件が received・複数 ack は max K（単調・巻き戻りなし）。受領は推論しない — actor が `oe-ack` で打った印だけを数える

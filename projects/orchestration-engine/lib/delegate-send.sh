@@ -301,7 +301,7 @@ oe_send_line() {
     # delivery_signal は常に `none`。finalize より前に書くので finalize の観測は載らない。#299 の
     # 実測でこの signal は配送の成否と**逆**を指していた（rc=3 側の 97.6% が到達確認済み）ため、
     # 判定に使う consumer は無い（oe-undelivered は明示的に不使用）。表示していた oe-activity の
-    # DELIVERY 列は常に `none` になる（README と oe-activity の注記に反映済み）。
+    # DELIVERY 列も、#302 でこの値を読むのをやめ、取り込み印（prompt_received）で決めている。
     if declare -F oe_event_message_sent >/dev/null 2>&1; then
       oe_event_message_sent "${TMUX_PANE:-}" "$pane" "$text" "none" "$nonce" || true
     fi
