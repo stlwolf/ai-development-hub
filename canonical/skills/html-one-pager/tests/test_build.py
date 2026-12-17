@@ -2568,6 +2568,11 @@ class ExternalLoads(unittest.TestCase):
         self.check('<style>.x { background-image: image-set("https://evil.example/a.png" 1x); }</style>', 1)
         self.check('<div style="background: url(//evil.example/a.png)"></div>', 1)
 
+    def test_empty_style_attribute(self):
+        # mermaid-cli の SVG は style="" を多く持つ。空の style で落ちず、ほかの style の URL は見る
+        self.check('<p style="">a</p><p style=\'\'>b</p>', 0)
+        self.check('<p style="">a</p><div style="background:url(https://evil.example/a.png)"></div>', 1)
+
     def test_links_and_fragments_are_not_loads(self):
         self.check('<a href="https://evil.example/">リンク</a><svg><use href="#icon"/></svg>'
                    '<svg><image href="data:image/svg+xml;base64,AAAA"/></svg>', 0)
