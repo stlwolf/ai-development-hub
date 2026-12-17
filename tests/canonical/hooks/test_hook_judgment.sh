@@ -369,6 +369,54 @@ t E allow bd - "$dense"
 short_lines="cat <<'EOF'"; i=0
 while (( i < 4090 )); do short_lines="$short_lines${NL}git"; i=$((i + 1)); done
 t E allow bd - "$short_lines${NL}EOF"
+# 置換を密に並べた行（#436）。判定が正しいこと（8 KB 前後）と、置換の数に比例する時間で済むこと
+rep() { # rep <単位> <回数>: 単位を回数だけ並べた文字列を REP に入れる（倍々に足す）
+  local unit="$1" n="$2"
+  REP=''
+  while (( n > 0 )); do
+    if (( n & 1 )); then REP+="$unit"; fi
+    unit+="$unit"; n=$((n >> 1))
+  done
+}
+rep '$()' 2700;     t E allow bd - "rm -rf node_modules $REP"
+rep '$()' 2700;     t E deny  bd rm-destructive "rm -rf node_modules $REP; rm -rf /"
+rep '`a`' 2700;     t E deny  bd rm-destructive "rm -rf node_modules $REP /"
+rep '$(echo a) ' 800; t E deny bd git-reset-hard "echo $REP\$(git reset --hard)"
+rep '${a}' 2000;    t E deny  bd rm-destructive "rm -rf x$REP /"
+rep '$()' 2700;     t E allow fp - "git push origin x $REP"
+rep '`a`' 2700;     t E deny  fp force-push "git push origin x $REP --force"
+
+# lin <群> <単位> <回数> <前置き>: 前置き + 単位を「回数」だけ並べた行と「その4倍」だけ並べた行を
+# block-destructive に判定させ、CPU 時間（user + sys）が LIN_MAX 倍未満なら PASS（#436）。
+# 置換の数に比例すれば約4倍。変更前は置換ごとに外側の語と segment を写し直していて、16 KB から
+# 64 KB で 6〜10 倍に伸びた。小さい行は2回測って短い方を使う（揺れで比が大きく出ないように）。
+LIN_MAX=6
+lin_run() { # lin_run <コマンド>: CPU 秒を LIN_T に、終了コードを LIN_RC に入れる
+  local in TIMEFORMAT='%3U %3S'
+  in="$(jq -cn --arg c "$1" '{tool_input:{command:$c}}')"
+  LIN_RC=0
+  { time { printf '%s' "$in" | timeout 60 env HOOK_FIRING_DIR="$STATE" CLAUDE_PROJECT_DIR=/tmp "$HB" "$BD" >/dev/null 2>&1 || LIN_RC=$?; }; } 2>"$_TMP_DIR/lin_time"
+  LIN_T="$(awk '{ printf "%.3f", $1 + $2 }' "$_TMP_DIR/lin_time")"
+}
+lin() {
+  local group="$1" unit="$2" n="$3" head="$4" small big a b why="" gi
+  rep "$unit" "$n"; small="$head$REP"
+  rep "$unit" "$((n * 4))"; big="$head$REP"
+  lin_run "$small"; a="$LIN_T"; [[ "$LIN_RC" == 0 ]] || why="rc=$LIN_RC on the small line"
+  lin_run "$small"; if awk -v x="$LIN_T" -v y="$a" 'BEGIN { exit !(x < y) }'; then a="$LIN_T"; fi
+  lin_run "$big"; b="$LIN_T"; [[ "$LIN_RC" == 0 ]] || why="${why:+$why; }rc=$LIN_RC on the big line"
+  awk -v a="$a" -v b="$b" -v m="$LIN_MAX" 'BEGIN { exit !(b < a * m) }' \
+    || why="${why:+$why; }cpu ${a}s -> ${b}s (x${LIN_MAX} or more for x4 the units)"
+  gi="$(gidx "$group")"
+  if [[ -z "$why" ]]; then
+    PASS=$((PASS + 1)); GP[gi]=$((GP[gi] + 1))
+    echo "  PASS [$group] bd linear: '$unit' x$n (${#small} bytes) ${a}s -> x$((n * 4)) (${#big} bytes) ${b}s"
+  else
+    FAIL=$((FAIL + 1)); GF[gi]=$((GF[gi] + 1))
+    echo "  FAIL [$group] bd linear: '$unit' x$n -> x$((n * 4))  -- $why"
+  fi
+}
+lin E '$()' 5300 'rm -rf node_modules '
 
 echo "[F] 回帰の捕捉（差分検査で見つかった形と、再承認で範囲に入れた抜け。錨は再承認前の PR 先端で落ちること）"
 US=$'\037'

@@ -222,7 +222,7 @@ _CMD_US_CANDIDATES=$'\037\036\035\034\001\002\003\004\005\006\016\017\020\021\02
 CMD_US=''
 
 CMD_QUEUE=(); CMD_QDEPTH=(); CMD_QMODE=()
-CMD_SEGS=(); CMD_SEGN=(); CMD_SEGLVL=(); CMD_TOKS=()
+CMD_SEGS=(); CMD_TOKS=()
 CMD_JUDGED=''           # segment の中で判定を済ませた名前（同じ名前は後ろの引数の部分集合なので1回で足りる）
 
 # 既知の名前が1つも無い行は走査しない（早い経路）。文字列置換を使わず正規表現1回で見る
@@ -237,8 +237,14 @@ cmd_fast_skip() {
 # ---- 走査器の状態（cmd_scan の中だけで使う。関数の外から読まない） ----
 # _C_SEG = いまの segment（token を CMD_US でつないだ文字列）。_C_SEGN = その token の数。
 # _C_DEFER = この segment の置換の中の語（segment を閉じるときに末尾に足す）。
+# 置換に入るとき、外側の _C_SEG・_C_DEFER・_C_TOK は写して積まず、外側の slot（_C_SL）の
+# _C_PSEG・_C_PDEF・_C_PTOK の末尾へ足して空にする（いまの値は「slot の分 + 変数の分」）。
+# 写して積むと、置換を密に並べた行で置換ごとに長い文字列を写し、長さの2乗以上に伸びる（#436）。
+# slot は置換（p/b/r/q）ごとに1つで、${ } は外側の slot を使い続ける。_C_PIN は、その slot で
+# 閉じた segment の語（置換を閉じるときに外側の「置換の中の語」へ足す）。
 _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_Q=''; _C_DROP=0; _C_DEPTH=0; _C_CURDEPTH=0; _C_RD=0; _C_WB=1
-_C_ST_SEG=(); _C_ST_SEGN=(); _C_ST_DEFER=(); _C_ST_DEFERN=(); _C_ST_TOK=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_NSEG=()
+_C_SL=0; _C_PSEG=(''); _C_PDEF=(''); _C_PTOK=(''); _C_PIN=(''); _C_PINN=(0)
+_C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_SL=()
 _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=()
 
 # 今の token を segment に加える。転送の相手（_C_DROP=1）なら捨てる。
@@ -248,10 +254,10 @@ _cmd_tok_end() {
       _C_DROP=0
     fi
   elif [[ -n "$_C_TOK" || "$_C_TOKQ" == 1 ]]; then
-    if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US$_C_TOK"; else _C_SEG="$_C_TOK"; fi
+    if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US${_C_PTOK[_C_SL]}$_C_TOK"; else _C_SEG="${_C_PTOK[_C_SL]}$_C_TOK"; fi
     _C_SEGN=$((_C_SEGN + 1))
   fi
-  _C_TOK=''; _C_TOKQ=0
+  _C_TOK=''; _C_TOKQ=0; _C_PTOK[_C_SL]=''
   _C_WB=1
 }
 
@@ -260,13 +266,19 @@ _cmd_tok_end() {
 _cmd_seg_end() {
   _cmd_tok_end
   if (( _C_DEFERN > 0 )); then
-    if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US$_C_DEFER"; else _C_SEG="$_C_DEFER"; fi
+    if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US${_C_PDEF[_C_SL]}$_C_DEFER"; else _C_SEG="${_C_PDEF[_C_SL]}$_C_DEFER"; fi
     _C_SEGN=$((_C_SEGN + _C_DEFERN))
   fi
   if (( _C_SEGN > 0 )); then
-    CMD_SEGS+=("$_C_SEG"); CMD_SEGN+=("$_C_SEGN"); CMD_SEGLVL+=("$_C_DEPTH")
+    _C_SEG="${_C_PSEG[_C_SL]}$_C_SEG"
+    CMD_SEGS+=("$_C_SEG")
+    if (( _C_SL > 0 )); then
+      if (( _C_PINN[_C_SL] > 0 )); then _C_PIN[_C_SL]+="$CMD_US$_C_SEG"; else _C_PIN[_C_SL]="$_C_SEG"; fi
+      _C_PINN[_C_SL]=$((_C_PINN[_C_SL] + _C_SEGN))
+    fi
   fi
   _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_DROP=0
+  _C_PSEG[_C_SL]=''; _C_PDEF[_C_SL]=''
 }
 
 # 置換や算術式や ${ } に入る。外側の状態を積む。
@@ -277,10 +289,12 @@ _cmd_push() { # $1 = 種類
   if (( _C_DEPTH >= CMD_MAX_NEST )); then
     deny "Command nesting too deep to analyze (substitutions nested over ${CMD_MAX_NEST} levels); blocked conservatively: $cmd" "nesting-limit"
   fi
-  _C_ST_SEG+=("$_C_SEG"); _C_ST_SEGN+=("$_C_SEGN"); _C_ST_DEFER+=("$_C_DEFER"); _C_ST_DEFERN+=("$_C_DEFERN")
-  _C_ST_TOK+=("$_C_TOK"); _C_ST_TOKQ+=("$_C_TOKQ")
-  _C_ST_Q+=("$_C_Q"); _C_ST_KIND+=("$1"); _C_ST_DROP+=("$_C_DROP"); _C_ST_RD+=("$_C_RD"); _C_ST_NSEG+=("${#CMD_SEGS[@]}")
+  _C_ST_SEGN+=("$_C_SEGN"); _C_ST_DEFERN+=("$_C_DEFERN"); _C_ST_TOKQ+=("$_C_TOKQ"); _C_ST_SL+=("$_C_SL")
+  _C_ST_Q+=("$_C_Q"); _C_ST_KIND+=("$1"); _C_ST_DROP+=("$_C_DROP"); _C_ST_RD+=("$_C_RD")
   if [[ "$1" != v ]]; then
+    _C_PSEG[_C_SL]+="$_C_SEG"; _C_PDEF[_C_SL]+="$_C_DEFER"; _C_PTOK[_C_SL]+="$_C_TOK"
+    _C_SL=$((_C_DEPTH + 1))
+    _C_PSEG[_C_SL]=''; _C_PDEF[_C_SL]=''; _C_PTOK[_C_SL]=''; _C_PIN[_C_SL]=''; _C_PINN[_C_SL]=0
     _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_TOK=''; _C_TOKQ=0; _C_DROP=0
   fi
   _C_Q=''; _C_RD=0; _C_WB=1
@@ -288,32 +302,30 @@ _cmd_push() { # $1 = 種類
 }
 
 # 置換の閉じ。中身の最後の segment を閉じ、外側の状態に戻る。
-# p/b/r/q: 中の segment（この深さで登録したものだけ。さらに深い置換の語はそこに含まれている）
+# p/b/r/q: 中の segment（この slot で閉じたものだけ。さらに深い置換の語はそこに含まれている）
 #   の語を外側の segment の「置換の中の語」に足す（中の語も外側の引数になる）。
 #   置換を含んだ語は字面に $( ) や ` ` を残し引用扱いにする（絶対パスに見せない・既知の名前に当てない）。
+#   外側の語・segment・置換の中の語の途中までは外側の slot に残っているので、変数は空から続ける。
 # v: 語は続きなので segment は触らない。
 _cmd_pop() {
-  local k=$((_C_DEPTH - 1)) kind n0 m
+  local k=$((_C_DEPTH - 1)) kind s
   kind="${_C_ST_KIND[k]}"
   if [[ "$kind" == v ]]; then
     _C_Q="${_C_ST_Q[k]}"; _C_RD="${_C_ST_RD[k]}"; _C_TOKQ=1
   else
     _cmd_seg_end
-    n0="${_C_ST_NSEG[k]}"
-    _C_SEG="${_C_ST_SEG[k]}"; _C_SEGN="${_C_ST_SEGN[k]}"; _C_DEFER="${_C_ST_DEFER[k]}"; _C_DEFERN="${_C_ST_DEFERN[k]}"
-    m=$n0
-    while (( m < ${#CMD_SEGS[@]} )); do
-      if (( CMD_SEGLVL[m] == _C_DEPTH )); then
-        if (( _C_DEFERN > 0 )); then _C_DEFER+="$CMD_US${CMD_SEGS[m]}"; else _C_DEFER="${CMD_SEGS[m]}"; fi
-        _C_DEFERN=$((_C_DEFERN + CMD_SEGN[m]))
-      fi
-      m=$((m + 1))
-    done
-    _C_TOK="${_C_ST_TOK[k]}"; _C_TOKQ=1
-    case "$kind" in p) _C_TOK+=')' ;; b) _C_TOK+='`' ;; r) _C_TOK+='))' ;; q) _C_TOK+=']' ;; esac
+    s=$_C_SL; _C_SL="${_C_ST_SL[k]}"
+    _C_SEG=''; _C_SEGN="${_C_ST_SEGN[k]}"; _C_DEFER=''; _C_DEFERN="${_C_ST_DEFERN[k]}"
+    if (( _C_PINN[s] > 0 )); then
+      if (( _C_DEFERN > 0 )); then _C_DEFER="$CMD_US${_C_PIN[s]}"; else _C_DEFER="${_C_PIN[s]}"; fi
+      _C_DEFERN=$((_C_DEFERN + _C_PINN[s]))
+    fi
+    _C_PIN[s]=''; _C_PINN[s]=0
+    _C_TOKQ=1
+    case "$kind" in p) _C_TOK=')' ;; b) _C_TOK='`' ;; r) _C_TOK='))' ;; q) _C_TOK=']' ;; esac
     _C_Q="${_C_ST_Q[k]}"; _C_DROP="${_C_ST_DROP[k]}"; _C_RD="${_C_ST_RD[k]}"
   fi
-  unset '_C_ST_SEG[k]' '_C_ST_SEGN[k]' '_C_ST_DEFER[k]' '_C_ST_DEFERN[k]' '_C_ST_TOK[k]' '_C_ST_TOKQ[k]' '_C_ST_Q[k]' '_C_ST_KIND[k]' '_C_ST_DROP[k]' '_C_ST_RD[k]' '_C_ST_NSEG[k]'
+  unset '_C_ST_SEGN[k]' '_C_ST_DEFERN[k]' '_C_ST_TOKQ[k]' '_C_ST_SL[k]' '_C_ST_Q[k]' '_C_ST_KIND[k]' '_C_ST_DROP[k]' '_C_ST_RD[k]'
   _C_DEPTH=$((_C_DEPTH - 1))
   _C_WB=0
 }
@@ -499,7 +511,8 @@ cmd_scan() {
   n=${#s}
   buf="${s:0:_C_BUF}"
   _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_Q="${3:-}"; _C_DROP=0; _C_DEPTH=0; _C_RD=0; _C_WB=1
-  _C_ST_SEG=(); _C_ST_SEGN=(); _C_ST_DEFER=(); _C_ST_DEFERN=(); _C_ST_TOK=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_NSEG=()
+  _C_SL=0; _C_PSEG=(''); _C_PDEF=(''); _C_PTOK=(''); _C_PIN=(''); _C_PINN=(0)
+  _C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_SL=()
   _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=()
   while (( i < n )); do
     # _cmd_fill $((_C_WIN + 3)) と同じ（1周ごとの関数呼び出しを省く）
@@ -511,7 +524,8 @@ cmd_scan() {
     fi
     # 引用符の外で、語の途中でも転送の相手待ちでもなければ、「語と空白だけの並び」を窓ごとに
     # まとめて IFS の単語分割で語にする（C で動く）。短い語を大量に並べた行でも費用は窓の数に比例する。
-    if [[ -z "$st" && -z "$_C_TOK" && "$_C_TOKQ" == 0 && "$_C_DROP" == 0 ]]; then
+    # 語が空かは ${#_C_TOK} で見る（"$_C_TOK" と書くと周回ごとに長い語を写し、長さの2乗になる。#436）
+    if [[ -z "$st" && "$_C_TOKQ" == 0 && "$_C_DROP" == 0 ]] && (( ${#_C_TOK} == 0 )); then
       chunk="${buf:i-base:_C_WIN}"
       run="${chunk%%["$_C_SET_MT"]*}"
       # 並びが空白で終わっていなければ、最後の語は途中で切れている（窓の端か、\ $ ' " などの
@@ -664,10 +678,10 @@ cmd_scan() {
         if [[ "$_C_DROP" == 1 ]]; then
           if [[ -n "$_C_TOK" || "$_C_TOKQ" == 1 ]]; then _C_DROP=0; fi
         elif [[ -n "$_C_TOK" || "$_C_TOKQ" == 1 ]]; then
-          if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US$_C_TOK"; else _C_SEG="$_C_TOK"; fi
+          if (( _C_SEGN > 0 )); then _C_SEG+="$CMD_US${_C_PTOK[_C_SL]}$_C_TOK"; else _C_SEG="${_C_PTOK[_C_SL]}$_C_TOK"; fi
           _C_SEGN=$((_C_SEGN + 1))
         fi
-        _C_TOK=''; _C_TOKQ=0; _C_WB=1; i=$((i + 1))
+        _C_TOK=''; _C_TOKQ=0; _C_PTOK[_C_SL]=''; _C_WB=1; i=$((i + 1))
         ;;
       $'\n')
         _cmd_seg_end; i=$((i + 1))
@@ -872,7 +886,7 @@ cmd_analyze() { # $1 = コマンド全文, $2 = 判定の関数名
     if (( d > CMD_MAX_DEPTH )); then
       deny "Command nesting too deep to analyze (bash -c / eval); blocked conservatively: $cmd" "nesting-limit"
     fi
-    CMD_SEGS=(); CMD_SEGN=(); CMD_SEGLVL=()
+    CMD_SEGS=()
     cmd_scan "$text" "$d" "${CMD_QMODE[qi]}"
     qi=$((qi + 1))
     for seg in ${CMD_SEGS[@]+"${CMD_SEGS[@]}"}; do
