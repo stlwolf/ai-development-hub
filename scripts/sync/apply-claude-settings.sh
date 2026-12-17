@@ -139,13 +139,15 @@ while IFS=$'\t' read -r pointer op handler src_file src_pointer; do
         fi
         # 値が null であることと、パスが無いことを区別する。区別しないと、
         # 正本に置いた null を適用できない。
+        # object の値は括弧で囲む。jq 1.8 より前は、値に or などの演算子を
+        # 囲まずに書くと構文エラーになる（#805）。
         # shellcheck disable=SC2016  # jq プログラムなのでシェルに展開させない
         if ! probe="$(jq -c --arg p "${src_pointer}" '
               def ptr2path($p): if $p == "" then []
                 else ($p | ltrimstr("/") | split("/")
                       | map(gsub("~1"; "/") | gsub("~0"; "~"))) end;
               (ptr2path($p)) as $path
-              | {found: ([paths] | any(. == $path)) or ($path | length) == 0,
+              | {found: (([paths] | any(. == $path)) or (($path | length) == 0)),
                  value: getpath($path)}' "${abs_src}" 2>/dev/null)"; then
             error "  正本ファイルを読めません: ${pointer} → ${src_file}"
             resolve_failed=true; continue
