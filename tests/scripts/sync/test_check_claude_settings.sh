@@ -13,13 +13,13 @@ set -uo pipefail
 #       依存していないことをここで担保する）
 #   - 上位スコープの同名項目で、マージされる項目と負ける項目の文言が分かれること
 #   - settings.json が無い / symlink / 壊れている場合に差分として報告すること
+#   - 宣言に項目を足しても、緑の土台（build_green）を書き換えずに済むこと（#454）
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 CHECK="$REPO_ROOT/scripts/sync/check-claude-settings.sh"
-HOOKS_SRC="$REPO_ROOT/canonical/hooks/claude.hooks.json"
+DECL="$REPO_ROOT/canonical/claude/settings.harness.json"
 SL_SRC="$REPO_ROOT/canonical/claude/statusline/claude.statusline.json"
-VALUES_SRC="$REPO_ROOT/canonical/claude/settings.values.json"
 
 [[ -x "$CHECK" ]] || { echo "FAIL: check script not found: $CHECK"; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
@@ -43,15 +43,33 @@ fresh() {
 }
 run() { OUT="$("$CHECK" --settings "$ST" --project-root "$PROJ" 2>&1)"; RC=$?; }
 
-# 宣言どおりの settings.json を組み立てる（拍動 producer がそのまま入った形）。
+# shellcheck disable=SC2016  # jq プログラムなのでシェルに展開させない
+JQ_PTR='def ptr2path($p): $p | ltrimstr("/") | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~"));'
+
+# build_green [宣言] — 宣言どおりの settings.json を $ST に組み立てる。
+#   項目は宣言から導く。名指しで並べると、宣言に項目を足すたびにここを書き換えることになる（#454）。
+#   - replace / merge-object / union-array: 正本の値をそのまま置く。
+#   - handler: 正本の値をそのまま置く。statusline-wrap なら拍動 producer がそのまま入った形で、
+#     手元に statusLine が無いときに apply が書く形と同じになる。check の一致の述語を写して
+#     期待を作ると、check と同じ誤りを共有するので写さない。述語が正本そのままを一致と
+#     認めない handler を足したら、[1] が落ちて知らせる。
+#   - absent: 置かない。
+#   正本を引けなければ FAIL を数え、$ST は書かない（緑の土台を黙って欠けさせない）。
 build_green() {
-  jq -n \
-    --argjson hooks "$(jq -c '.hooks' "$HOOKS_SRC")" \
-    --argjson sl "$(jq -c '.statusLine' "$SL_SRC")" \
-    --argjson dav "$(jq -c '.disableAgentView' "$VALUES_SRC")" \
-    --argjson idc "$(jq -c '.idleCompaction' "$VALUES_SRC")" \
-    --argjson cpd "$(jq -c '.cleanupPeriodDays' "$VALUES_SRC")" \
-    '{hooks: $hooks, statusLine: $sl, disableAgentView: $dav, idleCompaction: $idc, cleanupPeriodDays: $cpd}' > "$ST"
+  local decl="${1:-$DECL}" doc='{}' ptr op file sptr src val
+  while IFS=$'\t' read -r ptr op file sptr; do
+    [[ "$op" == "absent" ]] && continue
+    src="$file"; [[ "$src" != /* ]] && src="$REPO_ROOT/$src"
+    # 値が false / null のときも引けたことにする。パスが無いときだけ失敗にする。
+    if ! val="$(jq -c --arg p "$sptr" "$JQ_PTR"' ptr2path($p) as $path
+                | if any(paths; . == $path) then getpath($path) else error("no path") end' "$src" 2>/dev/null)"; then
+      echo "  FAIL: build_green: 正本を引けない: $ptr → $file#$sptr"; FAIL=$((FAIL+1)); return 1
+    fi
+    if ! doc="$(jq -c --arg p "$ptr" --argjson v "$val" "$JQ_PTR"' setpath(ptr2path($p); $v)' <<< "$doc")"; then
+      echo "  FAIL: build_green: 組み立てられない: $ptr"; FAIL=$((FAIL+1)); return 1
+    fi
+  done < <(jq -r '.items[] | [.pointer, .op, (.source.file // "-"), (.source.pointer // "-")] | @tsv' "$decl")
+  printf '%s\n' "$doc" > "$ST"
 }
 
 # ============================================================================
@@ -413,6 +431,35 @@ run
 ck  "exit 1" "1" "$RC"
 ckc "上書きとして出る" "$OUT" "上書き cleanupPeriodDays が settings.local.json にもあります"
 ncc "マージされるとは言わない" "$OUT" "追加 cleanupPeriodDays"
+
+echo "[33] 宣言に項目を足しても、build_green を書き換えずに緑の settings を作る（#454）"
+# 宣言の写しに、op の違う項目を足す。正本は一時ディレクトリに置き、絶対パスで指す。
+# build_green が項目を名指しで並べていると、足した項目が「未適用」になってここが落ちる。
+fresh c33
+printf '%s' '{"probeReplace":{"nested":{"k":[1,"two",null,false]}},"probeMerge":{"a":false,"b":null,"c":[1]},"probeUnion":["x",{"y":false}]}' > "$CASE/probe.values.json"
+jq --arg f "$CASE/probe.values.json" '.items += [
+    {pointer: "/hub454Replace", op: "replace", scope_behavior: "override",
+     source: {file: $f, pointer: "/probeReplace"}},
+    {pointer: "/hub454Nest/inner", op: "replace", scope_behavior: "override",
+     source: {file: $f, pointer: "/probeReplace"}},
+    {pointer: "/hub454Merge", op: "merge-object", scope_behavior: "override",
+     source: {file: $f, pointer: "/probeMerge"}},
+    {pointer: "/hub454Union", op: "union-array", scope_behavior: "merge",
+     source: {file: $f, pointer: "/probeUnion"}},
+    {pointer: "/hub454Absent", op: "absent", scope_behavior: "override"}
+  ]' "$DECL" > "$CASE/decl.json"
+ck  "宣言の写しが5項目増えた" "$(( $(jq '.items | length' "$DECL") + 5 ))" "$(jq '.items | length' "$CASE/decl.json")"
+build_green "$CASE/decl.json"
+OUT="$("$CHECK" --settings "$ST" --project-root "$PROJ" --declaration "$CASE/decl.json" 2>&1)"; RC=$?
+ck  "exit 0" "0" "$RC"
+# absent の行の「宣言どおり存在しません」と取り違えないよう、結論の行で見る。
+ckc "結論が宣言どおり" "$OUT" "claude settings: 宣言どおり"
+ncc "未適用の項目が無い" "$OUT" "未適用 "
+while IFS= read -r p; do
+  ckc "$p が一致" "$OUT" "一致 $p"
+done < <(jq -r '.items[].pointer' "$CASE/decl.json")
+ck  "absent の項目は置かない" "false" "$(jq -r 'has("hub454Absent")' "$ST")"
+ck  "入れ子の pointer にも正本の値が入る" '{"nested":{"k":[1,"two",null,false]}}' "$(jq -c '.hub454Nest.inner' "$ST")"
 
 echo ""
 echo "=== PASS=$PASS FAIL=$FAIL ==="
