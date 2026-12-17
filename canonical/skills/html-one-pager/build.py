@@ -3290,7 +3290,8 @@ def external_loads(fragment):
                 if _external(url):
                     found.append(("<%s %s>" % (tag, a.group(1).lower()), url))
     css = [m.group(1) for m in _STYLE_BLOCK_RE.finditer(fragment)]
-    css += [m.group(1) or m.group(2) for m in _STYLE_ATTR_RE.finditer(fragment)]
+    # 空の style="" では group(1) が "" になる。or でつなぐと group(2) の None を拾って落ちる
+    css += [m.group(1) if m.group(1) is not None else m.group(2) for m in _STYLE_ATTR_RE.finditer(fragment)]
     for block in css:
         for m in _CSS_URL_RE.finditer(html.unescape(block)):
             if _external(m.group(0)):
