@@ -12,9 +12,11 @@
 #   2. shellcheck が無ければ apt で入れる（CLAUDE.md がシェルスクリプトの変更で求める）
 #   3. scripts/sync/sync-bin.sh で hub の CLI を ~/bin に張り、--check で全件がそろったかを
 #      確かめ、~/bin を PATH に足す行を ~/.bashrc に1度だけ書く
+#   4. ~/.bashrc を読まない Claude の Bash ツールでも引けるよう、~/bin の CLI へのリンクを
+#      /usr/local/bin にも張る（#791。張る先は CLOUD_SETUP_SYSTEM_BIN_DIR で差し替えられる）
 #
 # 手元では走らせない:
-#   --cloud を付けたときだけ動く。手元のホームの ~/.bashrc や ~/bin には触らせない。
+#   --cloud を付けたときだけ動く。手元のホームの ~/.bashrc や ~/bin、/usr/local/bin には触らせない。
 #
 # Usage:
 #   scripts/cloud/setup.sh --cloud
@@ -53,7 +55,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$CLOUD" -ne 1 ]]; then
-  err "--cloud が無いので止めます。手元で走らせると、ホームの ~/.bashrc と ~/bin を書き換えます"
+  err "--cloud が無いので止めます。手元で走らせると、ホームの ~/.bashrc と ~/bin、/usr/local/bin を書き換えます"
   exit 2
 fi
 
@@ -151,6 +153,43 @@ elif prepend_path_line; then
 else
   err "PATH: ~/.bashrc に書けなかった（元のファイルには触っていない）"
   FAILED=$((FAILED + 1))
+fi
+
+# 4. Bash ツールの PATH（#791）
+# Claude の Bash ツールのシェルは ~/.bashrc を読まないので、上の行だけでは ~/bin の CLI を名前で引けない。
+# Bash ツールの PATH に入っている /usr/local/bin にも、~/bin に張った CLI へのリンクを張る。
+# 張る先が書けるディレクトリでなければ何も作らない。張る先に、~/bin の同じ名前を指すリンクでないもの
+# （ファイルや、ほかを指すリンク）が先にあれば触らない。どちらも知らせて 1 で終わる。
+# ~/bin に無い名前は張らない（欠けていることは上の --check が知らせる）。
+SYSTEM_BIN="${CLOUD_SETUP_SYSTEM_BIN_DIR:-/usr/local/bin}"
+if [[ ! -d "$SYSTEM_BIN" || ! -w "$SYSTEM_BIN" ]]; then
+  err "Bash ツールの PATH: $SYSTEM_BIN に書けないので、リンクを張らない"
+  FAILED=$((FAILED + 1))
+elif ! CMD_NAMES="$(bash "$REPO/scripts/sync/sync-bin.sh" --list)"; then
+  err "Bash ツールの PATH: sync-bin.sh --list が失敗した"
+  FAILED=$((FAILED + 1))
+else
+  SKIPPED=0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    src="$HOME/bin/$name"
+    dst="$SYSTEM_BIN/$name"
+    [[ -e "$src" ]] || continue
+    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+      continue
+    elif [[ -e "$dst" || -L "$dst" ]]; then
+      err "Bash ツールの PATH: $dst にほかのものがあるので触らない"
+      SKIPPED=$((SKIPPED + 1))
+    elif ! ln -s "$src" "$dst"; then
+      err "Bash ツールの PATH: $dst にリンクを張れなかった"
+      SKIPPED=$((SKIPPED + 1))
+    fi
+  done <<< "$CMD_NAMES"
+  if [[ "$SKIPPED" -eq 0 ]]; then
+    info "Bash ツールの PATH: ~/bin の CLI を $SYSTEM_BIN にも張った"
+  else
+    FAILED=$((FAILED + 1))
+  fi
 fi
 
 [[ "$FAILED" -eq 0 ]] || exit 1

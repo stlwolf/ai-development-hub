@@ -10,6 +10,9 @@ set -uo pipefail
 #   - --cloud が無ければ何もせずに止まる
 #   - リンクを作り、hub の CLI を ~/bin に張り、~/.bashrc の先頭に PATH の行を1度だけ書く
 #   - 2回流しても ~/.bashrc の行が増えない
+#   - ~/.bashrc を読まないシェル（Claude の Bash ツール）でも引けるよう、~/bin の CLI を
+#     PATH に入っているディレクトリ（/usr/local/bin）にもリンクする（#791）。張る先は
+#     CLOUD_SETUP_SYSTEM_BIN_DIR で一時ディレクトリに差し替え、本物の /usr/local/bin には触らない
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -28,7 +31,10 @@ ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((
 
 HUB="$_TMP_DIR/ai-development-hub"
 FAKE_HOME="$_TMP_DIR/home"
-mkdir -p "$HUB" "$FAKE_HOME"
+# 張る先の /usr/local/bin の代わり。下のどの呼び出しも本物の /usr/local/bin を書き換えないよう export する。
+SYS_BIN="$_TMP_DIR/usr-local-bin"
+export CLOUD_SETUP_SYSTEM_BIN_DIR="$SYS_BIN"
+mkdir -p "$HUB" "$FAKE_HOME" "$SYS_BIN"
 cp -R "$REPO_ROOT/scripts" "$REPO_ROOT/canonical" "$HUB/"
 mkdir -p "$HUB/projects"
 # sync-bin.sh の CMD_SOURCES が指す project をそろえる（--check が全件を見るので）。
@@ -48,6 +54,7 @@ ck  "exit 2" "2" "$RC"
 ckc "理由を言う" "$OUT" "--cloud が無い"
 ck  ".bashrc を作らない" "no" "$([[ -e "$FAKE_HOME/.bashrc" ]] && echo yes || echo no)"
 ck  "リンクを作らない" "no" "$([[ -e "$HUB/.claude" ]] && echo yes || echo no)"
+ck  "張る先の bin に何も置かない" "0" "$(find "$SYS_BIN" -mindepth 1 | wc -l | tr -d ' ')"
 
 echo "[2] リンク・CLI・PATH をそろえる"
 run --cloud
@@ -61,10 +68,20 @@ ck  "git status が空" "" "$(git -C "$HUB" status --short)"
 
 ckc "CLI の全件を確かめたと言う" "$OUT" "全件がそろっていることを確かめた"
 
+echo "[2b] ~/.bashrc を読まないシェルでも、PATH にある張る先から CLI を引ける（#791）"
+N_CMDS="$(bash "$HUB/scripts/sync/sync-bin.sh" --list | wc -l | tr -d ' ')"
+ck  "oe を張る先に ~/bin へのリンクで張る" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
+ck  "CLI の全件を張る" "$N_CMDS" "$(find "$SYS_BIN" -mindepth 1 -maxdepth 1 -type l | wc -l | tr -d ' ')"
+ck  ".bashrc を読まずに oe を引ける" "$SYS_BIN/oe" \
+  "$(cd / && HOME="$FAKE_HOME" PATH="$SYS_BIN:/usr/bin:/bin" bash -c 'command -v oe')"
+ck  "張った oe が動く" "0" "$(cd / && PATH="$SYS_BIN:/usr/bin:/bin" oe --help >/dev/null 2>&1; echo $?)"
+
 echo "[3] 2回流しても同じ"
 run --cloud
 ck  "exit 0" "0" "$RC"
 ck  "PATH の行が増えない" "1" "$(grep -c 'ai-development-hub cloud setup' "$FAKE_HOME/.bashrc")"
+ck  "張る先のリンクが増えない" "$N_CMDS" "$(find "$SYS_BIN" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+ck  "oe のリンクは同じ先" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
 
 echo "[3b] 先頭で return する ~/.bashrc でも、非対話の bash で oe が見つかる"
 # よくある ~/.bashrc の形。前の版が末尾に足した行も残っている。
@@ -136,6 +153,29 @@ run --cloud
 ck  "exit 0" "0" "$RC"
 ck  "行は PATH の行の1つだけ" "1" "$(wc -l < "$FAKE_HOME/.bashrc" | tr -d ' ')"
 ck  "PATH の行が先頭" "yes" "$(head -n 1 "$FAKE_HOME/.bashrc" | grep -qF 'ai-development-hub cloud setup' && echo yes || echo no)"
+
+echo "[3g] 張る先にリンクでないものや、ほかを指すリンクが先にあれば、触らずに 1 で知らせる（#791）"
+rm -f "$SYS_BIN/oe" "$SYS_BIN/wez"
+printf '%s\n' 'not hub' > "$SYS_BIN/oe"
+cp "$SYS_BIN/oe" "$_TMP_DIR/oe.before"
+ln -s /nonexistent/other-wez "$SYS_BIN/wez"
+run --cloud
+ck  "exit 1" "1" "$RC"
+ckc "oe に触らないと言う" "$OUT" "$SYS_BIN/oe"
+ckc "wez に触らないと言う" "$OUT" "$SYS_BIN/wez"
+ck  "リンクでないものがバイト単位で変わらない" "same" \
+  "$(cmp -s "$_TMP_DIR/oe.before" "$SYS_BIN/oe" && echo same || echo changed)"
+ck  "ほかを指すリンクは変わらない" "/nonexistent/other-wez" "$(readlink "$SYS_BIN/wez")"
+ck  "ほかの CLI は張ったまま" "$FAKE_HOME/bin/oe-tree" "$(readlink "$SYS_BIN/oe-tree")"
+rm -f "$SYS_BIN/oe" "$SYS_BIN/wez"
+
+echo "[3h] 張る先のディレクトリが無ければ、作らずに 1 で知らせる（#791）"
+OUT="$(HOME="$FAKE_HOME" CLOUD_SETUP_SYSTEM_BIN_DIR="$_TMP_DIR/no-such-bin" bash "$SETUP" --cloud 2>&1)"; RC=$?
+ck  "exit 1" "1" "$RC"
+ckc "書けないと言う" "$OUT" "$_TMP_DIR/no-such-bin"
+ck  "ディレクトリを作らない" "no" "$([[ -e "$_TMP_DIR/no-such-bin" ]] && echo yes || echo no)"
+run --cloud
+ck  "張る先を戻すと exit 0" "0" "$RC"
 
 echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
 rm -rf "$HUB/projects/wezterm-ai-mode"
