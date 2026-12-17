@@ -146,6 +146,30 @@ class TestR3(unittest.TestCase):
         res = check("x.md", "結果→次へ進む。\n手順を読む★次へ進む。\n手順〔初めの案〕を直す。\n")
         self.assertEqual(found(res), [(1, "R3", "→"), (2, "R3", "★"), (3, "R3", "〔〕")])
 
+    def test_emphasis_does_not_hide_symbols(self):
+        plain = check("x.md", "結果 → 次へ進む。\n手順を読む★次へ進む。\n手順〔初めの案〕を直す。\n")
+        bold = check("x.md", "**結果** → **次へ進む**。\n*手順を読む*★__次へ進む__。\n~~手順~~〔初めの案〕**を直す**。\n")
+        self.assertEqual(found(plain), [(1, "R3", "→"), (2, "R3", "★"), (3, "R3", "〔〕")])
+        self.assertEqual(found(bold), found(plain))
+
+    def test_hard_timeout_keeps_findings_found_so_far(self):
+        calls = []
+        orig = jw.check_segment
+
+        def stub(relpath, no, text, prose, allow, rules):
+            calls.append(no)
+            if len(calls) == 2:
+                raise jw.HardTimeout()
+            return orig(relpath, no, text, prose, allow, rules)
+
+        jw.check_segment = stub
+        try:
+            res = jw.check_file_text("x.md", "結果→次へ進む。\n手順を読む★次へ進む。\n", use_r5=False)
+        finally:
+            jw.check_segment = orig
+        self.assertTrue(res.timed_out)
+        self.assertEqual(found(res), [(1, "R3", "→")])
+
     def test_symbols_not_between_japanese_do_not_hit(self):
         res = check("x.md", "★ 必ず読む。\n読む ★\n「SO モード」節〔§4.1〕。\n（例〔§4.1〕）\n")
         self.assertEqual(found(res), [])

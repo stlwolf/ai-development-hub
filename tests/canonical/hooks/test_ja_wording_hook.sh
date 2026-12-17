@@ -275,12 +275,20 @@ echo "== 標準入力が閉じられなくても 3 秒以内に終わる"
 before=$(tally claude error)
 start=$("$PY" -c 'import time; print(time.time())')
 set +e
-{ payload_create "$R/ok.md"; sleep 5; } | "$HB" "$CL" > "$OUT" 2>/dev/null
-RC=$?
+# パイプの右側で、hook が終わった時刻と終了コードを書き残す（左側の書き手は 5 秒待つので、
+# パイプ全体の時間では hook がいつ終わったかが分からない）
+{ payload_create "$R/ok.md"; sleep 5; } | {
+  "$HB" "$CL" > "$OUT" 2>/dev/null
+  echo "$?" > "$R/hook-rc"
+  "$PY" -c 'import time; print(time.time())' > "$R/hook-end"
+}
 set -e
 end=$("$PY" -c 'import time; print(time.time())')
+RC=$(cat "$R/hook-rc")
+hook_end=$(cat "$R/hook-end")
 ck "閉じない標準入力: exit 0" 0 "$RC"
-ck "閉じない標準入力: 本体は 3 秒以内に終わる（error に数える）" $((before + 1)) "$(tally claude error)"
+ck "閉じない標準入力: error に数える" $((before + 1)) "$(tally claude error)"
+ck "閉じない標準入力: 本体は 3 秒以内に終わる" 1 "$("$PY" -c "print(1 if $hook_end - $start <= 3.0 else 0)")"
 ck "閉じない標準入力: 何も出さない" none "$(out_shape)"
 ck "閉じない標準入力: 全体は 5 秒の書き手と同じ程度で終わる" 1 "$("$PY" -c "print(1 if $end - $start <= 6.0 else 0)")"
 

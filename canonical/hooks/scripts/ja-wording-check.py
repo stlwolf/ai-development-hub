@@ -143,6 +143,9 @@ _INLINE_CODE = re.compile(r"(`+)(.+?)\1")
 _URL = re.compile(r"https?://[^\s)>\]」]+")
 _LINK_TARGET = re.compile(r"\]\([^)]*\)")
 _HTML_COMMENT = re.compile(r"<!--.*?-->")
+# 強調の記法（`**`・`*`・`~~`・`__`）。外してから規則を当てる。強調しただけで記号の前後が日本語でなくなり、
+# R3 が返らなくなるのを防ぐため。
+_EMPHASIS = re.compile(r"\*{1,3}|~~|__")
 _MENTION = re.compile(r"「[^」]*」|『[^』]*』")
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 
@@ -191,6 +194,7 @@ def _strip_markdown_line(line):
         text = text.split("-->", 1)[1]
     text = _LINK_TARGET.sub("]", text)
     text = _URL.sub(" ", text)
+    text = _EMPHASIS.sub("", text)
     return text
 
 
@@ -578,14 +582,21 @@ def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=No
     res = Result()
     allow = allow or AllowList()
     deadline = deadline or Deadline(2.0)
-    segments = extract_segments(relpath, lines, targets)
-    res.segments = len(segments)
-    seen = set()
-    for no, text, prose in segments:
-        for f in check_segment(relpath, no, text, prose, allow, rules):
-            if f.key() not in seen:
-                seen.add(f.key())
-                res.findings.append(f)
+    segments = []
+    try:
+        segments = extract_segments(relpath, lines, targets)
+        res.segments = len(segments)
+        seen = set()
+        for no, text, prose in segments:
+            for f in check_segment(relpath, no, text, prose, allow, rules):
+                if f.key() not in seen:
+                    seen.add(f.key())
+                    res.findings.append(f)
+    except HardTimeout:
+        # 強制の打ち切りが検査の途中で来ても、このファイルでそこまでに見つけた指摘を残して返す（DJ-8）
+        res.timed_out = True
+        res.skipped_rules.append("検査の残り（時間の上限）")
+        return res
     if not use_r5 or "R5" not in rules or not segments:
         return res
     if not repo_root:
@@ -614,7 +625,7 @@ def check_lines(relpath, lines, targets, repo_root=None, allow=None, deadline=No
             return res
         for w in missing:
             res.findings.append(Finding(relpath, by_word[w], "R5", w, R5_HINT))
-    except Timeout:
+    except (Timeout, HardTimeout):
         res.timed_out = True
         res.skipped_rules.append("R5（時間の上限）")
     return res

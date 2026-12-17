@@ -762,10 +762,13 @@ def measure_timing(scratch):
             with open(sp, "w", encoding="utf-8") as fh:
                 fh.write(SAMPLE_DOC)
             measure_sample_repo(name, root, sp, hfdir, out)
-        hub_sample = os.path.join(REPO, "tmp", "741-ja-wording", "_measure-sample.md")
-        os.makedirs(os.path.dirname(hub_sample), exist_ok=True)
+        hub_dir = os.path.join(REPO, "tmp", "741-ja-wording")
+        os.makedirs(hub_dir, exist_ok=True)
+        # 実行ごとに別の名前にする。同じ worktree で測定を並べて回しても、互いのファイルを消さず、
+        # 前からある同じ名前のファイルも上書きしない。
+        fd, hub_sample = tempfile.mkstemp(prefix="_measure-sample-", suffix=".md", dir=hub_dir)
         try:
-            with open(hub_sample, "w", encoding="utf-8") as fh:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(SAMPLE_DOC)
             measure_sample_repo("hub（worktree）", REPO, hub_sample, hfdir, out)
         finally:
