@@ -474,5 +474,31 @@ out="$( cd "$DIRTY" && "$REVIEW" --base master 2>/dev/null )"
 ck "未追跡のファイル: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
 rm -f "$DIRTY/untracked.txt"
 
+echo "[#520] tmp/ を ignore していないリポジトリでも、SO の出力先を未コミットの変更に数えない"
+NOIGN="$_TMP_DIR/noignorerepo"
+make_repo "$NOIGN"
+NOIGN="$( cd "$NOIGN" && git rev-parse --show-toplevel )"
+for round in 1 2; do
+  out="$( cd "$NOIGN" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+  ck "ignore なし ${round}回目: rc=0" "0" "$rc"
+  ck "ignore なし ${round}回目: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+  ck "ignore なし ${round}回目: 警告なし" "no" "$(grep -qF 'worktree_dirty' "$err_out" && echo yes || echo no)"
+done
+ck "前提: 前の回の出力先が未追跡で残っている" "yes" \
+  "$(grep -qF '?? tmp/' <<< "$(git -C "$NOIGN" status --porcelain)" && echo yes || echo no)"
+mkdir -p "$NOIGN/tmp/so-20260101-000000" "$NOIGN/tmp/oe-refute-X"
+printf 'x\n' > "$NOIGN/tmp/so-20260101-000000/codex-stdout.txt"
+printf 'x\n' > "$NOIGN/tmp/oe-refute-X/codex-stdout.txt"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "so-compare と oe-refute の出力先も数えない" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+printf 'note\n' > "$NOIGN/tmp/notes.md"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "出力先でない tmp/ のファイルは数える" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$NOIGN/tmp/notes.md"
+printf 'note\n' > "$NOIGN/tmp/oe-review-notes.md"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "出力先と名前が似たファイル（ディレクトリでない）は数える" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$NOIGN/tmp/oe-review-notes.md"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

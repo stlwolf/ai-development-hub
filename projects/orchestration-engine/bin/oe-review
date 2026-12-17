@@ -168,10 +168,13 @@ DIFF_CONTENT="$(git -C "$WORKSPACE" diff "$DIFF_RANGE" 2>/dev/null || true)"
 
 # --- 作業ツリーの状態（#520） ---
 # 上の bind が成り立つのは inline した diff だけで、レーンは -w の作業ツリーのファイルを読む。
-# 未コミットの変更（staged・未追跡を含む。gitignore 済みの tmp/ の出力先は数えない）があると、
+# 未コミットの変更（staged・未追跡を含む。gitignore 済みのものは数えない）があると、
 # 記録する reviewed_sha / diff_hash と、レーンが読んだコードが食い違う。止めずに記録と警告で開示する。
 # 出力先を作る前・so-compare を起動する前に見る。
-if ! WORKTREE_STATUS="$(git -C "$WORKSPACE" status --porcelain 2>/dev/null)"; then
+# SO の出力先（tmp/so-* ・tmp/oe-refute-* ・tmp/oe-review-* のディレクトリ。oe-lane-explain が集める型と同じ）は
+# 数えない。tmp/ を ignore していないリポジトリでは、数えると前の回の自分の出力先で毎回 true になる。
+if ! WORKTREE_STATUS="$(git -C "$WORKSPACE" status --porcelain -- . \
+    ':(top,exclude)tmp/so-*/*' ':(top,exclude)tmp/oe-refute-*/*' ':(top,exclude)tmp/oe-review-*/*' 2>/dev/null)"; then
   err "git status failed in ${WORKSPACE}; cannot tell whether the worktree matches ${REVIEWED_SHA}"; exit 2
 fi
 WORKTREE_DIRTY=false

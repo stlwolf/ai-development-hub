@@ -87,7 +87,7 @@ oe-review [--lanes N] [--base <ref>] [--context <doc>]
 - `--base <ref>` … diff の base ref（`base...HEAD` をレビュー対象に）。省略時は自動解決: `OE_REVIEW_BASE` > `origin/HEAD` > `master` > `main`。解決不能/不在/差分ゼロは exit 2
 - `--context <doc>` … 追加コンテキスト（issue 要件等）を反証プロンプトに inline するファイル
 - 出力（stdout JSON）: `{verdict, reason, lens:"impl", lanes, dissent:[{lane,verdict,note}], reviewed_sha, diff_base, diff_hash, changed_files_count, output_dir, audit_id, so_rc, worktree_dirty}`。`so_rc` は so-compare の終了コード
-- **作業ツリーの状態**: レーンは `-w` の作業ツリーのファイルを読むので、未コミットの変更（staged・未追跡を含む）があると `reviewed_sha` / `diff_hash` とレーンが読んだコードが食い違う。起動時に `git status --porcelain` で見て、変更があれば `worktree_dirty: true` を JSON と audit に記録し、stderr に警告する（止めはしない・#520）
+- **作業ツリーの状態**: レーンは `-w` の作業ツリーのファイルを読むので、未コミットの変更（staged・未追跡を含む）があると `reviewed_sha` / `diff_hash` とレーンが読んだコードが食い違う。起動時に `git status --porcelain` で見て（SO の出力先 `tmp/so-*`・`tmp/oe-refute-*`・`tmp/oe-review-*` のディレクトリは数えない）、変更があれば `worktree_dirty: true` を JSON と audit に記録し、stderr に警告する（止めはしない・#520）
 - **diff バインド**: `reviewed_sha`(HEAD) / `diff_base` / `diff_hash`(=`base...HEAD` 内容の `git hash-object`) を JSON と audit に記録。将来ゲートが「**現 HEAD diff に対する**実装SO が在るか」を機械判定でき、stale-SO false-pass（変更前のコードに実行済→その後コード変更）を防ぐ
 - **設計SO との識別**: 別 verb・別 audit stream（`oe-review.jsonl`）・`event_type=oe_review`・`lens=impl`・diff バインドの有無で構造的に識別可能（`oe-refute` の `oe_refute` / rubric とは別物）
 - **diff 注入**: reviewed diff を反証プロンプトに注入（`OE_REVIEW_DIFF_MAX_BYTES`=既定 30000 以内なら inline、超過時は changed-files＋base ref＋「`git diff <base>...HEAD` をレビューせよ」指示で workspace フォールバック）
