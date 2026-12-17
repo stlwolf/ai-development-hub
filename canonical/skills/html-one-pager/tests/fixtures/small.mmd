@@ -1,0 +1,17 @@
+%% 凡例: 実線=同期 / 破線=非同期 / オレンジ=本システム / 緑=データ / グレー=外部
+graph TD
+    user(["👤 メンバー"])
+    subgraph S ["🎯 本システム"]
+        api["API サーバ"]
+        db[("DB")]
+    end
+    mail["メール配信"]
+    user -->|HTTPS| api
+    api -->|SQL| db
+    api -.->|Webhook| mail
+    classDef focus fill:#FFE4B5,stroke:#FF8C00,stroke-width:2px,color:#000
+    classDef data fill:#E8F5E9,stroke:#2E7D32,color:#000
+    classDef ext fill:#ECEFF1,stroke:#607D8B,color:#000
+    class api focus
+    class db data
+    class mail ext

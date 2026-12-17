@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "title": "TaskFlow の構成の見取り図",
+  "kind": "map",
+  "status": "live",
+  "why": "TaskFlow に通知の経路を足す前に、今の構成のどこが外部と話しているかを、図で一度にそろえて見るため。",
+  "source": {
+    "repo": "taskflow",
+    "repo_url": "https://github.com/example-org/taskflow",
+    "issue": 42
+  },
+  "links": [
+    {"label": "issue #42", "url": "https://github.com/example-org/taskflow/issues/42"}
+  ],
+  "sections": []
+}

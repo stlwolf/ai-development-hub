@@ -1,0 +1,34 @@
+/* 図（diagram.py が Mermaid を作る時点で SVG にした figure.hp-diagram）の見た目。本文に図のあるページにだけ入る（#813）。
+   diagram.py は SVG の中の <style> を外し、classDef の色をページの色のトークンに置き換える。線・字・枠はここで型の色にそろえ、
+   明るい表示と暗い表示の両方で読めるようにする。mermaid-cli の SVG の class（node・cluster・flowchart-link・edgeLabel など）に頼る */
+.hp-diagram { margin: 0; display: grid; gap: 10px; min-width: 0; }
+.hp-diagram-canvas { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+/* 幅は描いた幅（--w。diagram.py が書く）まで。狭い画面では 70% までしか縮めず、枠の中を横に送る（字が小さくなりすぎないため）。
+   字の大きさは mermaid-cli が字の幅を測った 16px にそろえる（変えると箱から字がはみ出す） */
+.hp-diagram-canvas svg { display: block; margin: 0 auto; width: 100%; max-width: var(--w, 100%); height: auto;
+  font-family: var(--font-body); font-size: 16px; color: var(--ink); }
+@media (max-width: 640px) { .hp-diagram-canvas svg { min-width: calc(var(--w, 0px) * .7); } }
+.hp-diagram-canvas svg text, .hp-diagram-canvas svg tspan { fill: currentColor; }
+.hp-diagram-canvas svg .node .label text, .hp-diagram-canvas svg .edgeLabel text { text-anchor: middle; }
+/* classDef の無い箱。classDef の色は箱のインラインの style（!important）が勝つ */
+.hp-diagram-canvas svg .node rect, .hp-diagram-canvas svg .node circle, .hp-diagram-canvas svg .node ellipse,
+.hp-diagram-canvas svg .node polygon, .hp-diagram-canvas svg .node path { fill: var(--surface); stroke: var(--muted); stroke-width: 1px; }
+.hp-diagram-canvas svg .cluster rect { fill: transparent; stroke: var(--line); stroke-width: 1.5px; stroke-dasharray: 6 4; rx: 6px; }
+.hp-diagram-canvas svg .cluster-label text, .hp-diagram-canvas svg .cluster text { fill: var(--muted); }
+.hp-diagram-canvas svg .flowchart-link, .hp-diagram-canvas svg .edgePaths .path { stroke: var(--muted); fill: none; }
+.hp-diagram-canvas svg .edge-thickness-normal { stroke-width: 1.2px; }
+.hp-diagram-canvas svg .edge-thickness-thick { stroke-width: 3px; }
+.hp-diagram-canvas svg .edge-pattern-dashed { stroke-dasharray: 4 3; }
+.hp-diagram-canvas svg .edge-pattern-dotted { stroke-dasharray: 2 3; }
+.hp-diagram-canvas svg .marker, .hp-diagram-canvas svg .arrowheadPath { fill: var(--muted); stroke: var(--muted); }
+.hp-diagram-canvas svg .edgeLabel rect, .hp-diagram-canvas svg .labelBkg { fill: var(--surface); opacity: .92; }
+.hp-diagram-canvas svg .edgeLabel text, .hp-diagram-canvas svg .edgeLabel tspan { fill: var(--muted); }
+/* 図の下: 題（図が言う1つのこと）・凡例（Mermaid の `%% 凡例:` の行から作る）・Mermaid の元 */
+.hp-diagram figcaption { font-weight: 700; }
+.hp-diagram-legend { margin: 0; color: var(--muted); font-size: .92em; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.hp-diagram-sw { display: inline-block; width: .9em; height: .9em; border-radius: 3px; border: 1.5px solid; vertical-align: -.1em; margin-right: 4px; }
+.hp-diagram-ln { display: inline-block; width: 1.8em; border-top: 2px solid var(--muted); vertical-align: .3em; margin-right: 4px; }
+.hp-diagram-ln.hp-diagram-dash { border-top-style: dashed; }
+.hp-diagram-src { font-size: .92em; }
+.hp-diagram-src summary { cursor: pointer; color: var(--muted); }
+.hp-diagram-src pre { margin: 6px 0 0; overflow-x: auto; padding: 10px 12px; background: var(--code-bg); border-radius: 6px; font-family: var(--font-mono); font-size: 13px; }
