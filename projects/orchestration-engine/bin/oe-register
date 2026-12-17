@@ -498,7 +498,7 @@ fi
 
 # ============================================================================
 # link
-is_live "$TARGET" || { echo "oe-register: target ${TARGET} is not a live pane (try: oe-list)" >&2; exit 1; }
+is_live "$TARGET" || { echo "oe-register: target ${TARGET} is not a live pane (try: oe list)" >&2; exit 1; }
 
 if entry_exists "$TARGET"; then
   if tparent="$(read_parent "$TARGET")"; then
