@@ -8,7 +8,11 @@ prediction: "指摘された値だけが通るようになり、列挙しきれ�
 source:
   ref: "docs/orchestration-engine/episodes/2026-08-13-episode-298-so-meta-recording.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-10
+    ref: "#741"
+    state: followed
+    note: "教訓に従い、誤って当たった語（守り方・打ち切る・席・張り直し・守りたい）を名簿に足さず、規則の当て方を狭めるか表から外した。この順を decision と hook の指摘の文にも書いた（episode の S7・S11・S18）"
 exclusions:
   - "検査の目的が「危険な入力を止める」側の場合（信頼できない入力のゲート）。そこでは許可集合の列挙が正しく、拒否集合の列挙のほうが迂回されうる（`01KYCQV7SD6BVBWVCRFYJH9TYG` が扱う向き）。本 item が当たるのは、値を忠実に保存することが目的で、落とすことが損失になる側だけである"
   - "許可すべき値の集合が仕様として閉じている場合（enum・固定語彙）。この場合は列挙が正しく、外部から来る未知の値は本当に拒否してよい"

@@ -1,0 +1,4 @@
+# 日本語の言い回しの検査（canonical/hooks/scripts/ja-wording-check.py・#741）の許可の名簿。
+# 1行に「規則<TAB>語<TAB>理由」。path:<glob> の行はそのパスのファイルを検査から外す。理由の欄が空の行は読まない。
+# 語を足す前に、規則の当て方を狭めて直せるかを先に見る。
+path:tests/canonical/hooks/fixtures/ja-wording/*		検査のテストの材料。言い回しをわざと含む
