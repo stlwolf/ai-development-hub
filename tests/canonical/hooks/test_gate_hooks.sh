@@ -200,6 +200,38 @@ run "$CG" "$(cpayload "$REPO6" s1 1)" "$ST6"
 ck "知らせたあとの2回目は通す" "0:" "$RC:$OUT"
 
 # ---------------------------------------------------------------------------
+echo "[4] commit-gate: 同じタスクの完了が並行して届いても、止めるのは1回だけ（#803 の第三者レビュー）"
+REPO7="$_TMP_DIR/repo7"
+git init -q "$REPO7"
+git -C "$REPO7" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+git -C "$REPO7" checkout -q -b feature/race
+echo "a" > "$REPO7/changed.txt"
+RACE_N=8
+race_blocks=0; race_silent=0; race_other=0
+for round in 1 2 3; do
+  ST7="$_TMP_DIR/state7-$round"; RO="$_TMP_DIR/race-$round"
+  mkdir -p "$ST7" "$RO"
+  P7="$(cpayload "$REPO7" "race-s$round" 1)"
+  i=0
+  while [[ $i -lt $RACE_N ]]; do
+    ( rc=0; printf '%s' "$P7" | env TMPDIR="$ST7" "$HB" "$CG" > "$RO/out.$i" 2>/dev/null || rc=$?; echo "$rc" > "$RO/rc.$i" ) &
+    i=$((i + 1))
+  done
+  wait
+  i=0
+  while [[ $i -lt $RACE_N ]]; do
+    o="$(cat "$RO/out.$i")"; r="$(cat "$RO/rc.$i")"
+    if [[ "$r" == "0" && -z "$o" ]]; then race_silent=$((race_silent + 1))
+    elif [[ "$r" == "0" && "$(printf '%s' "$o" | jq -r '.decision' 2>/dev/null)" == "block" ]]; then race_blocks=$((race_blocks + 1))
+    else race_other=$((race_other + 1)); fi
+    i=$((i + 1))
+  done
+done
+ck "3回とも、$RACE_N 本のうち止めるのは1本だけ" "3" "$race_blocks"
+ck "残りは何も出さずに exit 0" "$((3 * RACE_N - 3))" "$race_silent"
+ck "そのほかの終わり方は無い" "0" "$race_other"
+
+# ---------------------------------------------------------------------------
 echo ""
 echo "PASS: $PASS / FAIL: $FAIL"
 [[ "$FAIL" -eq 0 ]]

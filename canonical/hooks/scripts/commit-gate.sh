@@ -113,7 +113,10 @@ Skip-Reason format: Skip-Reason: {WIP / batch with next step / investigation onl
 
   # 印は知らせる文を作り終えてから、止める直前に残す。先に残すと、途中で落ちたときに
   # 印だけが残り、知らせないまま次の完了を通してしまう。残せないときは止めない。
-  if ! : > "$marker" 2>/dev/null; then
+  # 同じタスクの完了が並行して届いても止めるのを1回にするため、印は noclobber（set -C）で
+  # 排他的に作り、作れた1本だけが止める。bash の noclobber は、ファイルが無いときは O_EXCL で
+  # 開くので、先に誰かが作っていれば失敗する（bash 3.2 の redir.c の noclobber_open も同じ）。
+  if ! ( set -C; : > "$marker" ) 2>/dev/null; then
     silent_exit
   fi
 
