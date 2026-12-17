@@ -336,7 +336,7 @@ _wez_layout_apply() {
 _wez_layout_root_window() {
   local root="$1"
   local json
-  json=$(wezterm cli list --format json 2>/dev/null) || return 0
+  json=$(wezterm cli --no-auto-start list --format json 2>/dev/null) || return 0
   jq -r --arg root "$root" '
     (map(select((.pane_id | tostring) == $root)) | .[0].window_id) // empty
   ' <<< "$json" 2>/dev/null || true

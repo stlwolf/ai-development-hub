@@ -115,7 +115,7 @@ _wez_sort_by_mtime() {
 _wez_try_connect() {
   local sock="$1"
   local output
-  if output=$(WEZTERM_UNIX_SOCKET="$sock" wezterm cli list --format json 2>/dev/null); then
+  if output=$(WEZTERM_UNIX_SOCKET="$sock" wezterm cli --no-auto-start list --format json 2>/dev/null); then
     local pane_count
     if command -v jq >/dev/null 2>&1; then
       pane_count=$(echo "$output" | jq 'length' 2>/dev/null) || pane_count=0
