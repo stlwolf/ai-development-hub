@@ -87,6 +87,9 @@ if [ "\${1:-}" = "split-window" ]; then printf 'split %s\n' "\$*" >> "$CALL_LOG"
 if [ "\${1:-}" = "list-panes" ]; then printf '%%10\n%%11\n%%12\n%%77\n'; exit 0; fi
 exit 0
 EOF
+# #717: 常駐の見張りは PATH の launchctl list で読む（lib/handoff-state.sh の oe_hs_watchdogs。OE_LAUNCHCTL を通らない）。
+# 本物の launchd を読まないよう、失敗するだけの偽物を置く
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl"
 chmod +x "$STUB"/*
 export OE_HANDOFF_REGISTER="$STUB/register" OE_HANDOFF_SELFCHECK="$STUB/selfcheck"
 export OE_HANDOFF_SEND="$STUB/send" OE_HANDOFF_TMUX="$STUB/tmux" OE_HANDOFF_CLAUDE="claude"

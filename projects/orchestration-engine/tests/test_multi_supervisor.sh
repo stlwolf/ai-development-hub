@@ -79,7 +79,10 @@ EOF
 # shellcheck disable=SC2016  # 偽の gh の中身。${GH_PRS} は偽の gh が動くときに展開する
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${GH_PRS:-}" | grep -v "^$" || true\nexit 0\n' > "$STUB/gh"
 printf '#!/usr/bin/env bash\nprintf %s\\\\n %s\nexit 1\n' "'%s'" "'[{\"check\":\"watchdog-freshness\",\"verdict\":\"ok\",\"detail\":\"x\"}]'" > "$STUB/selfcheck"
-chmod +x "$STUB/tmux" "$STUB/gh" "$STUB/selfcheck"
+# #717: 常駐の見張りは PATH の launchctl list で読む（lib/handoff-state.sh の oe_hs_watchdogs。OE_LAUNCHCTL を通らない）。
+# 本物の launchd を読まないよう、失敗するだけの偽物を置く
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl"
+chmod +x "$STUB/tmux" "$STUB/gh" "$STUB/selfcheck" "$STUB/launchctl"
 export PATH="$STUB:$PATH" OE_HANDOFF_SELFCHECK="$STUB/selfcheck" OE_HANDOFF_TMUX="$STUB/tmux"
 export GH_PRS='501 draft=false A の PR'   # open PR は A のもの（作者で絞られない）
 

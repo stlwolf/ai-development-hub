@@ -141,14 +141,24 @@ run_hook "$(jq -cn --arg n "$NONCE" --arg t "$_TMP_DIR/big-exec.jsonl" '{session
 ck "大きな exec の記録でも記録しない（head の SIGPIPE で値を落とさない）" "$n1" "$(wc -l < "$EVFILE" | tr -d ' ')"
 ck "source が vscode の対話の会話では記録する" "prompt_received" "$(last_ev | jq -r .type)"
 
+# selfcheck は引数に関わらず画面の目印の検査で tmux の全ペインを読む（bin/oe-selfcheck の check_marker_window）。
+# 本物の tmux の画面で合否が変わらないよう、[8] から [13] の selfcheck は、ペインを1枚も返さず呼ばれた引数を
+# 記録するだけの偽の tmux を PATH の先頭に置いて回す（#717）。
+NOTMUX_BIN="$_TMP_DIR/notmux"; mkdir -p "$NOTMUX_BIN"
+NOTMUX_LOG="$_TMP_DIR/notmux.log"; : > "$NOTMUX_LOG"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$NOTMUX_LOG" > "$NOTMUX_BIN/tmux"
+chmod +x "$NOTMUX_BIN/tmux"
+
 echo "[8] oe-selfcheck: 陽性対照が無いときに ok を名乗らない（0 件を不在の証拠にしない）"
 [[ -x "$SELFCHECK" ]] || { echo "  SKIP: oe-selfcheck 不在"; }
 if [[ -x "$SELFCHECK" ]]; then
   EMPTY="$_TMP_DIR/empty"; mkdir -p "$EMPTY/projects" "$EMPTY/beat" "$EMPTY/state"
   echo '{}' > "$EMPTY/settings.json"
-  out="$(OE_EVENT_DIR="$EMPTY/state" OE_HEARTBEAT_DIR="$EMPTY/beat" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" OE_EVENT_DIR="$EMPTY/state" OE_HEARTBEAT_DIR="$EMPTY/beat" \
          OE_TRANSCRIPT_DIR="$EMPTY/projects" OE_CLAUDE_SETTINGS="$EMPTY/settings.json" \
          "$SELFCHECK" --json 2>/dev/null)"
+  ck "画面の目印の検査は偽の tmux を読む（本物のペインを読まない）" "yes" \
+     "$(grep -q '^list-panes' "$NOTMUX_LOG" && echo yes || echo no)"
   ck "transcript 0 件 → indeterminate（ok ではない）" "indeterminate" \
      "$(printf '%s' "$out" | jq -r '.[] | select(.check=="transcript-format") | .verdict')"
   ck "sidecar 0 件 → indeterminate"                   "indeterminate" \
@@ -177,7 +187,7 @@ if [[ -x "$SELFCHECK" ]]; then
       from:{pane:"%59",role:"parent",label:"b"},to:{pane:"%66",role:"child",label:"k"},
       preview:"hi",delivery_signal:"unknown",delivery_receipt:{nonce:$n}}' > "$WIRED/state/oe-events.jsonl"
   SC_NOW=1782954000
-  out="$(HOME="$WIRED" OE_EVENT_DIR="$WIRED/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$WIRED" OE_EVENT_DIR="$WIRED/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$WIRED/settings.json" \
          OE_SELFCHECK_NOW_EPOCH="$SC_NOW" "$SELFCHECK" --json 2>/dev/null)"
   ck "送信あり受領印 0 → broken" "broken" \
@@ -189,7 +199,7 @@ if [[ -x "$SELFCHECK" ]]; then
     '{ts:"2026-07-02T00:00:01+00:00",type:"prompt_received",
       from:{pane:"%66",role:"",label:""},to:{pane:"%59",role:"",label:""},nonce:$n}' \
     >> "$WIRED/state/oe-events.jsonl"
-  out="$(HOME="$WIRED" OE_EVENT_DIR="$WIRED/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$WIRED" OE_EVENT_DIR="$WIRED/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$WIRED/settings.json" \
          OE_SELFCHECK_NOW_EPOCH="$SC_NOW" "$SELFCHECK" --json 2>/dev/null)"
   ck "受領印を足すと ok（検査が生きている陽性対照）" "ok" \
@@ -228,7 +238,7 @@ if [[ -x "$SELFCHECK" ]]; then
   # now = 直近送信の十分あと（猶予 60 秒を超える）
   # 2026-07-02T10:00:00+00:00 = 1782986400。猶予（60秒）を超える now と、超えない now を用意する。
   NOWE=1782990000    # +1h
-  out="$(HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$DEC/settings.json" \
          OE_SELFCHECK_RECENT_SENDS=1 OE_SELFCHECK_NOW_EPOCH="$NOWE" \
          "$SELFCHECK" --json 2>/dev/null)"
@@ -237,7 +247,7 @@ if [[ -x "$SELFCHECK" ]]; then
 
   echo "[12] oe-selfcheck: 送った直後（猶予内）は broken と読まない"
   NOWE2=1782986405   # +5s（猶予内）
-  out="$(HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$DEC/settings.json" \
          OE_SELFCHECK_RECENT_SENDS=1 OE_SELFCHECK_NOW_EPOCH="$NOWE2" \
          "$SELFCHECK" --json 2>/dev/null)"
@@ -247,7 +257,7 @@ if [[ -x "$SELFCHECK" ]]; then
   echo "[13] oe-selfcheck: 受領印が別ペインからでは ok にしない"
   jq -cn --arg n "$NEW1" '{ts:"2026-07-02T10:00:01+00:00",type:"prompt_received",from:{pane:"%98",role:"",label:""},to:{pane:"",role:"",label:""},nonce:$n}' \
     >> "$DEC/state/oe-events.jsonl"
-  out="$(HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$DEC/settings.json" \
          OE_SELFCHECK_RECENT_SENDS=1 OE_SELFCHECK_NOW_EPOCH="$NOWE" \
          "$SELFCHECK" --json 2>/dev/null)"
@@ -260,7 +270,7 @@ if [[ -x "$SELFCHECK" ]]; then
   ck "hook を通すと受領印が 1 行増える" "1" \
      "$(jq -rs '[ .[] | select(.type=="prompt_received") | select(.nonce==$n) | select(.from.pane=="%66") ] | length' \
         --arg n "$NEW1" < <(jq -R 'fromjson? // empty' "$DEC/state/oe-events.jsonl") 2>/dev/null)"
-  out="$(HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
+  out="$(PATH="$NOTMUX_BIN:$PATH" HOME="$DEC" OE_EVENT_DIR="$DEC/state" OE_HEARTBEAT_DIR="$_TMP_DIR/none" \
          OE_TRANSCRIPT_DIR="$_TMP_DIR/none" OE_CLAUDE_SETTINGS="$DEC/settings.json" \
          OE_SELFCHECK_RECENT_SENDS=1 OE_SELFCHECK_NOW_EPOCH="$NOWE" \
          "$SELFCHECK" --json 2>/dev/null)"

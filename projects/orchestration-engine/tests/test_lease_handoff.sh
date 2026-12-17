@@ -81,7 +81,15 @@ case "${1:-}" in
 esac
 exit 0
 EOF
-chmod +x "$STUB/register" "$STUB/selfcheck" "$STUB/tmux"
+# #717: PATH から呼ばれるほかの外の道具も、初めから偽物にする。oe-vitals は PATH の wez で owner に知らせる（(G) は
+# 知らせる場面を通る）。prepare と take は open PR を PATH の gh で、常駐の見張りを PATH の launchctl list で読む
+# （lib/handoff-state.sh。この launchctl は OE_LAUNCHCTL を通らない）。wez は呼ばれた引数を記録するだけで、(H) は
+# この記録で回数を数える。gh は open PR を返さず、launchctl は失敗する。
+WEZ_LOG="$_TMP_DIR/wez.log"; : > "$WEZ_LOG"
+printf '#!/usr/bin/env bash\necho "wez $*" >> "%s"\nexit 0\n' "$WEZ_LOG" > "$STUB/wez"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB/gh"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl"
+chmod +x "$STUB/register" "$STUB/selfcheck" "$STUB/tmux" "$STUB/wez" "$STUB/gh" "$STUB/launchctl"
 export PATH="$STUB:$PATH" OE_HANDOFF_REGISTER="$STUB/register" OE_HANDOFF_SELFCHECK="$STUB/selfcheck" OE_HANDOFF_TMUX="$STUB/tmux"
 
 PASS=0; FAIL=0
@@ -308,8 +316,7 @@ ckc "OE_VITALS_LEASE_ID で指せる" "$out" "現統括 %11は健全"
 # #671 の「統括ごとの board から自分の統括の lease を選ぶ」場面は tests/test_oe_vitals.sh の [26] が見る
 
 echo "=== (H) oe-vitals: death の重複抑止のキーは lease と binding の組（#355 T-10）==="
-WEZ_LOG="$_TMP_DIR/wez.log"; : > "$WEZ_LOG"
-printf '#!/usr/bin/env bash\necho "wez $*" >> "%s"\nexit 0\n' "$WEZ_LOG" > "$STUB/wez"; chmod +x "$STUB/wez"
+: > "$WEZ_LOG"   # 偽の wez はファイルの初めに置いてある。(G) までの知らせは数えない
 wez_n() { awk 'END{print NR}' "$WEZ_LOG"; }
 rm -rf "$OE_LEASE_DIR" "$OE_HEARTBEAT_DIR" "$OE_EVENT_DIR/oe-vitals"; mkdir -p "$OE_LEASE_DIR" "$OE_HEARTBEAT_DIR"
 reset_proc
@@ -333,7 +340,6 @@ rm -rf "$OE_EVENT_DIR/oe-vitals"
 out="$(OE_VITALS_NOTIFY=0 vit)"
 ck  "OE_VITALS_NOTIFY=0 なら知らせない" "2" "$(wez_n)"
 ckc "OE_VITALS_NOTIFY=0 でも判定の行は出す" "$out" "death"
-rm -f "$STUB/wez"
 
 echo "=== (I) #671: 名前のある統括の交代（引き継ぎ文書の既定・席の宣言と lease の対応・label・セッション名） ==="
 rm -rf "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR" "$HOME/.claude/state/session-title"; mkdir -p "$OE_LEASE_DIR" "$OE_DELEGATE_STATE_DIR"

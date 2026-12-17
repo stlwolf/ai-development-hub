@@ -45,6 +45,8 @@ cat > "$STUB_BIN/gh" <<'EOF'
 exit 0
 EOF
 chmod +x "$STUB_BIN/gh"
+# #717: 常駐の見張りは PATH の launchctl list で読む（lib/handoff-state.sh の oe_hs_watchdogs）。本物の launchd を読まないよう、失敗するだけの偽物を置く
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/launchctl"; chmod +x "$STUB_BIN/launchctl"
 export PATH="$STUB_BIN:$PATH"
 
 # --- #710: prepare は自分のプロセス（CLAUDE_PID）を binding に持つ統括の lease に退任の申告を書き、前任のペインの
