@@ -835,7 +835,7 @@ oe-selfcheck --json   # 機械可読
 | `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか | 入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
 | `hook-contract` | 受領印 hook が配線され、実際に印を出しているか | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
 | `transcript-format` | 受け手の記録から `promptSource=typed` を取り出せるか | 最新 transcript から1件以上 |
-| `pane-session-bridge` | heartbeat sidecar が pane を持つか | sidecar が1件以上 |
+| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
 | `retention-horizon` | 受け手側の記録をどこまで遡れるか | 値の報告のみ（良し悪しを判定しない） |
 | `vitals-freshness` | 見張り `oe-vitals` の job の最終走査（`${OE_EVENT_DIR}/oe-vitals/latest.json`）が上限（既定 2700 秒・15分の走査の3回分・`OE_SELFCHECK_VITALS_MAX_AGE_SEC`）より新しいか（#726）。ok でも、拍動が見つからない統括と、直近2時間で半分以上の回に見つからなかった統括の数を添える | 記録が無い・時刻を読めないときは `indeterminate`。job が止まったことを job 自身は言えないので、別の主体のこの検査が古さを読む |
 
@@ -982,6 +982,7 @@ oe-vitals -h | --help
 | `OE_VITALS_NOW_EPOCH` | oe-vitals: now（epoch 秒）の上書き。主にテストの鮮度決定論化用 | （`date +%s`） |
 | `OE_BOARD_FILE` | oe-vitals: 1人を見る走査で統括スコープ化に使う board（`現統括` pane を含む）の path。未設定なら scope 不能で no-op（`--all` は使わない） | （なし） |
 | `OE_SELFCHECK_VITALS_MAX_AGE_SEC` | oe-selfcheck: `vitals-freshness` が ok とする最終走査の古さの上限（秒） | `2700` |
+| `OE_SELFCHECK_BEAT_WINDOW_SEC` | oe-selfcheck: `pane-session-bridge` が数える sidecar の古さの上限（秒） | `86400` |
 | `OE_LAUNCHCTL` | 見張りの job の再登録（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ job を登録し直さない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも job を登録し直さない | `/bin/launchctl` |
 | `OE_HEARTBEAT_DIR` | oe-vitals が読む sidecar dir（**producer PR-A と共有**の env ノブ） | `~/.claude/state/oe-heartbeat` |
 

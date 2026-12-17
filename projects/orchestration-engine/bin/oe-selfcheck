@@ -294,23 +294,53 @@ check_transcript_format() {
   add "transcript-format" "ok" "新しい ${n} 本のうち ${with_typed} 本から typed ターンを計 ${typed_total} 件取れる"
 }
 
-# --- 4. pane↔session の橋: heartbeat sidecar が pane を持っているか ---
-# 陽性対照: sidecar が1つでも在ること。1つも無ければ indeterminate。
+# --- 4. pane↔session の橋: 直近に書かれた heartbeat sidecar が pane を持っているか ---
+# 陽性対照: statusLine か hook が直近に書いた sidecar が1つでも在ること。1つも無ければ indeterminate。
+#
+# 初版は置き場の sidecar を全部数え、1件でも pane を持てば ok にしていた（#525）。sidecar は session ごとに
+# 1ファイルで、書き手は消さない。そのため `$TMUX_PANE` が伝わっていた頃の1件が残っていれば、伝播が止まって
+# いまの sidecar がすべて `pane:""` になっても ok のままだった。hook-contract が直近の窓で避けたのと同じ罠である。
+#
+# 直した形: 数えるのは、`ts` が直近の窓（既定 86400 秒・OE_SELFCHECK_BEAT_WINDOW_SEC）に入る sidecar だけにする。
+#   - `ts` が数でない sidecar は数えない（いつ書かれたかが分からない）。
+#   - 未来の `ts` も数えない（lib/heartbeat-resolve.sh と同じ扱い。時計が戻ると、未来の1件が直近として残り続ける）。
+#   - 拍動の床（`floor:true`・engine が lease の名前で書く）も数えない。床は pane が無ければ書かれないので、
+#     書き手の環境に `$TMUX_PANE` が伝わったかどうかを示さない。
+# 窓に1件も無いときは indeterminate にする。セッションが動いていないのか、書き手が止まったのかを、sidecar だけ
+# では区別できない。
 check_pane_bridge() {
   [[ -d "$BEAT_DIR" ]] || { add "pane-session-bridge" "indeterminate" "sidecar の置き場が無い: ${BEAT_DIR:-（決まらない: HOME 未設定・OE_HEARTBEAT_DIR も未指定）}"; return; }
-  local total=0 withpane=0 f
+  local window now_epoch total=0 recent=0 withpane=0 f row ts floor pane
+  window="${OE_SELFCHECK_BEAT_WINDOW_SEC:-86400}"
+  case "$window" in ''|*[!0-9]*) window=86400 ;; esac
+  now_epoch="${OE_SELFCHECK_NOW_EPOCH:-$(date +%s)}"
+  case "$now_epoch" in ''|*[!0-9]*) now_epoch="$(date +%s)" ;; esac
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     total=$((total + 1))
-    [[ -n "$(jq -r '.pane // ""' "$f" 2>/dev/null)" ]] && withpane=$((withpane + 1))
+    row="$(jq -r 'select(type == "object")
+                  | [ (.ts | if type == "number" then tostring else "" end),
+                      (if .floor == true then "1" else "0" end),
+                      (.pane // "" | tostring) ]
+                  | join("\u001f")' "$f" 2>/dev/null)" || row=""
+    IFS=$'\037' read -r ts floor pane <<< "$row"
+    case "$ts" in ''|*[!0-9]*) continue ;; esac
+    [[ "$floor" == "1" ]] && continue
+    [[ "$ts" -le "$now_epoch" ]] || continue
+    [[ $((now_epoch - ts)) -le "$window" ]] || continue
+    recent=$((recent + 1))
+    [[ -n "$pane" ]] && withpane=$((withpane + 1))
   done < <(find "$BEAT_DIR" -name '*.json' -type f 2>/dev/null)
   if [[ "$total" -eq 0 ]]; then
     add "pane-session-bridge" "indeterminate" "sidecar が 0 件（statusLine が動いていない可能性と区別できない）"; return
   fi
-  if [[ "$withpane" -eq 0 ]]; then
-    add "pane-session-bridge" "broken" "sidecar は ${total} 件あるが pane がすべて空（\$TMUX_PANE が伝播していない）"; return
+  if [[ "$recent" -eq 0 ]]; then
+    add "pane-session-bridge" "indeterminate" "sidecar は ${total} 件あるが、直近 ${window} 秒に statusLine か hook が書いたものが無い（古いもの・時刻を読めないもの・拍動の床は数えない。セッションが動いていないのか、書き手が止まったのかを区別できない）"; return
   fi
-  add "pane-session-bridge" "ok" "${total} 件中 ${withpane} 件が pane を持つ"
+  if [[ "$withpane" -eq 0 ]]; then
+    add "pane-session-bridge" "broken" "直近 ${window} 秒に書かれた sidecar ${recent} 件の pane がすべて空（\$TMUX_PANE が伝播していない）"; return
+  fi
+  add "pane-session-bridge" "ok" "直近 ${window} 秒に書かれた sidecar ${recent} 件中 ${withpane} 件が pane を持つ"
 }
 
 # --- 5. 保持期間: 受け手側の記録をどこまで遡れるか ---
