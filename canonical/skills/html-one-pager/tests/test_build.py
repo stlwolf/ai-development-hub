@@ -2369,8 +2369,11 @@ class BodyLooks(unittest.TestCase):
         sec = re.search(r"^## 本文（`--body`）の見た目\n(.*?)^## ", text, re.S | re.M).group(1)
         listed = set(re.findall(r"`(hp-[a-z0-9-]+)`", sec))
         self.assertGreaterEqual(len(listed), 10)
-        with open(build.CSS, encoding="utf-8") as fh:
-            defined = set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
+        defined = set()
+        # 図の class（hp-diagram）は、図のあるページにだけ入る diagram.css が持つ
+        for css in (build.CSS, build.DIAGRAM_CSS):
+            with open(css, encoding="utf-8") as fh:
+                defined |= set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
         self.assertEqual(listed - defined, set())
 
     def test_bare_rules_only_touch_elements_without_class(self):
