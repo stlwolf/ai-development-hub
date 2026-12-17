@@ -1,0 +1,599 @@
+From c628b3aad5076582917638cc585c3a26535b7382 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 18:19:21 +0000
+Subject: [PATCH] =?UTF-8?q?fix(wez):=20WEZTERM=5FUNIX=5FSOCKET=20=E3=81=8C?=
+ =?UTF-8?q?=E5=8F=A4=E3=81=84=E3=81=A8=E3=81=8D=E3=81=AF=E3=80=81=E8=AD=A6?=
+ =?UTF-8?q?=E5=91=8A=E3=82=92=E5=87=BA=E3=81=97=E3=81=A6=E3=82=BD=E3=82=B1?=
+ =?UTF-8?q?=E3=83=83=E3=83=88=E3=81=AE=E8=87=AA=E5=8B=95=E6=A4=9C=E5=87=BA?=
+ =?UTF-8?q?=E3=81=AB=E6=88=BB=E3=82=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+WEZTERM_UNIX_SOCKET のソケットが無いと、wez は自動検出に進まずに exit 1 で
+止まっていた。ファイルだけが残っていて応答しないときも、接続の確認で exit 2 に
+なった。WezTerm を起動し直すと、長く生きるシェルや tmux のグローバルな環境に
+前のソケットのパスが残るので、どのサブコマンドも動かなくなっていた。
+
+- wez_discover_socket は、変数のソケットが応答するときだけそれを使い、
+  使えなければ自動検出に進む。--socket は、これまでどおり失敗したら即エラー。
+- 戻したことと選んだソケットを、discover・pane・notify・layout の stderr に
+  警告で出す（_wez_warn_stale_env_socket）。discover の --quiet と --json では
+  出さない。戻った先も無いときは、これまでの終了コードで止まり、警告に変数の
+  名前と古い値が出る。
+- tests/test_wez_stale_socket_env.sh を足した。mock の wezterm と本物の Unix
+  ソケットのファイルで、4つのサブコマンドを子プロセスとして確かめる。
+- #431 の選択肢 (b) を推奨案として仮置きした。ADR-008（Proposed）に記録し、
+  ADR-002 の frontmatter に一部を置き換えた印を足した。README の優先順位の
+  説明を直し、2026-05-13 の episode の「対応不要」に訂正の注記を足した。
+
+実物の WezTerm では確かめていない。
+
+Refs #431
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014WDoRg2cAtJEi7GFwuMCFX
+---
+ projects/wezterm-ai-mode/README.md            |   2 +-
+ .../ADR-002-socket-selection-strategy.md      |   1 +
+ .../ADR-008-stale-env-socket-fallback.md      |  65 ++++
+ .../docs/episodes/2026-05-13-phase1-e2e.md    |   2 +
+ projects/wezterm-ai-mode/lib/discover.sh      |  48 ++-
+ projects/wezterm-ai-mode/lib/layout.sh        |   1 +
+ projects/wezterm-ai-mode/lib/notify.sh        |   1 +
+ projects/wezterm-ai-mode/lib/pane.sh          |   1 +
+ .../tests/test_wez_stale_socket_env.sh        | 313 ++++++++++++++++++
+ 9 files changed, 424 insertions(+), 10 deletions(-)
+ create mode 100644 projects/wezterm-ai-mode/docs/decisions/ADR-008-stale-env-socket-fallback.md
+ create mode 100755 projects/wezterm-ai-mode/tests/test_wez_stale_socket_env.sh
+
+diff --git a/projects/wezterm-ai-mode/README.md b/projects/wezterm-ai-mode/README.md
+index a8106e3..8ec59f3 100644
+--- a/projects/wezterm-ai-mode/README.md
++++ b/projects/wezterm-ai-mode/README.md
+@@ -65,7 +65,7 @@ Options:
+ 2. `WEZTERM_UNIX_SOCKET` 環境変数
+ 3. `~/.local/share/wezterm/gui-sock-*` からの自動検出
+ 
+-明示指定（1, 2）が失敗した場合はフォールバックせず即エラー。自動検出（3）では複数ソケットがある場合に mtime 降順 + 接続確認のハイブリッド方式で最適なものを選択する。
++`--socket`（1）が失敗した場合はフォールバックせず即エラー。`WEZTERM_UNIX_SOCKET`（2）のソケットが無いか応答しない場合は、警告を stderr に出して自動検出（3）に戻る（WezTerm を起動し直すと、長く生きるシェルや tmux に古い値が残るため。#431・ADR-008）。自動検出（3）では複数ソケットがある場合に mtime 降順 + 接続確認のハイブリッド方式で最適なものを選択する。
+ 
+ **JSON 出力スキーマ** (`--json`):
+ 
+diff --git a/projects/wezterm-ai-mode/docs/decisions/ADR-002-socket-selection-strategy.md b/projects/wezterm-ai-mode/docs/decisions/ADR-002-socket-selection-strategy.md
+index c90175e..8d5b39e 100644
+--- a/projects/wezterm-ai-mode/docs/decisions/ADR-002-socket-selection-strategy.md
++++ b/projects/wezterm-ai-mode/docs/decisions/ADR-002-socket-selection-strategy.md
+@@ -2,6 +2,7 @@
+ title: "ADR-002: 複数ソケット選択戦略 — ハイブリッド方式"
+ date: 2026-04-19
+ type: decision
++superseded_by: "Partially superseded by ADR-008-stale-env-socket-fallback.md（Proposed）— オーバーライド優先順位の 2.（WEZTERM_UNIX_SOCKET）だけを置き換える。変数のソケットが無いか応答しないときは、即エラーにせず、警告を出して自動検出に戻る（#431）。1.（--socket）と 3.（自動検出）は変えない。"
+ related:
+   - type: implements
+     ref: ../plans/2026-04-19-kickoff-wez-entrypoint-discover.md
+diff --git a/projects/wezterm-ai-mode/docs/decisions/ADR-008-stale-env-socket-fallback.md b/projects/wezterm-ai-mode/docs/decisions/ADR-008-stale-env-socket-fallback.md
+new file mode 100644
+index 0000000..38fd723
+--- /dev/null
++++ b/projects/wezterm-ai-mode/docs/decisions/ADR-008-stale-env-socket-fallback.md
+@@ -0,0 +1,65 @@
++---
++title: "ADR-008: 古い WEZTERM_UNIX_SOCKET は、警告を出して自動検出に戻す"
++date: 2026-12-18
++type: decision
++related:
++  - type: parent_issue
++    ref: "https://github.com/stlwolf/ai-development-hub/issues/431"
++    reason: "WEZTERM_UNIX_SOCKET が古いと wez が自動検出に戻らず失敗する"
++  - type: supersedes
++    ref: ADR-002-socket-selection-strategy.md
++    reason: "オーバーライド優先順位の 2.（WEZTERM_UNIX_SOCKET も失敗したら即エラー）だけを置き換える。--socket と自動検出の決まりは変えない"
++  - type: depends_on
++    ref: "https://github.com/stlwolf/ai-development-hub/issues/673"
++    reason: "変数のソケットへの接続を試すとき、wezterm cli が mux サーバを自動で起動しないようにする（--no-auto-start）"
++tags: [socket, selection, wezterm, error-handling, stale-env]
++---
++
++# ADR-008: 古い WEZTERM_UNIX_SOCKET は、警告を出して自動検出に戻す
++
++## ステータス
++
++Proposed（owner の確認待ち）。夜間の無人の作業で、#431 の選択肢 (b) を推奨案として仮置きした。owner が確かめたら Accepted にする。
++
++## 判断
++
++`WEZTERM_UNIX_SOCKET` のソケットが無いとき、またはファイルはあっても応答しないときは、即エラーにせず自動検出に戻る。戻したことと、選んだソケットを stderr に警告で出す。`--socket` の明示は、これまでどおり失敗したら即エラーにする。
++
++ADR-002 のオーバーライド優先順位は、次のように変わる。
++
++1. `--socket <path>` フラグ（変えない。失敗したらフォールバックせず即エラー）
++2. `WEZTERM_UNIX_SOCKET` 環境変数（変える。ソケットがあり、`wezterm cli --no-auto-start list` に応答するときだけ使う。使えなければ 3. に進む）
++3. 自動検出（変えない。ADR-002 のハイブリッド方式）
++
++## コンテキスト
++
++ADR-002 は、`--socket` と `WEZTERM_UNIX_SOCKET` を同じ「明示の指定」として扱い、失敗したら即エラーにすると決めていた。人の指定ミスを黙って握りつぶさないための決まりである。
++
++ところが `WEZTERM_UNIX_SOCKET` は、人がコマンドに書く指定ではなく、WezTerm が自分の起こしたペインに渡す、引き継がれた状態である。WezTerm を起動し直すと、長く生きるシェル、Claude Code のセッション、tmux サーバのグローバルな環境に、前のソケットのパスが残る。#431 の本文とコメントは、この形の失敗を 2026-04-20 から 2026-11-19 までに5回記録している。2026-04-20 と 2026-11-19 の記録では、`unset WEZTERM_UNIX_SOCKET` すると自動検出で通った。古い値は、例外ではなく普通に起きる失敗の形になっている。
++
++## 選択肢
++
++#431 の本文（#20 の 2026-04-20 のコメントから写したもの）と、2026-11-19 のコメントから。
++
++- **(a)** `--auto-fallback` フラグを足す。変数が古いときだけ自動検出に戻る
++- **(b)** 変数が古いときは、警告を出して自動検出に戻す（既定の振る舞いを変える）
++- **(c)** `--socket auto` の指定子を足し、意図を明示させる
++- **(d)** 何もしない。`unset` で済ませる
++- **(e)** tmux の `update-environment` に `WEZTERM_UNIX_SOCKET` を足す（dotfiles の側）
++
++## 理由
++
++- (a) と (c) は、呼ぶ側がフラグを付け忘れると、これまでと同じに失敗する。古い値を持つシェルやエージェントは、自分の値が古いことを知らないので、付ける理由に気づけない。
++- (d) では、再発が続く。2026-05-13 の episode が「自動回復する。対応不要」と書いたあとに4回起きている（#431 の本文の表の3回と、2026-11-19 のコメントの1回）。
++- (e) は、attach し直したあとに開くペインにしか効かない。すでに開いているペインのシェルは古い値のままである（#431 の 2026-11-19 のコメント）。`wez` の側の手当てを代えるものではない。
++- (b) は、呼ぶ側を変えずに、すべてのサブコマンド（`discover`・`pane`・`notify`・`layout`）で直る。黙って握りつぶさないという ADR-002 の狙いは、戻したことと選んだソケットを警告に出すことで保つ。人がコマンドに書く `--socket` は、これまでどおり即エラーにする。
++
++## 結果
++
++- `wez_discover_socket` は、変数のソケットに `_wez_try_connect` で接続を試し、応答しなければ自動検出に進む。この関数は黙ったままにする（ADR-002 の DJ-3）。警告は、CLI の各ハンドラが `_wez_warn_stale_env_socket` で出す。`wez discover --quiet` と `--json` では出さない。
++- 戻った先にも使えるソケットが無いときは、これまでどおりの終了コード（1: 見つからない、2: 接続できない）で止まる。警告に変数の名前と古い値が出るので、`wez pane`・`wez notify`・`wez layout` でも原因が読める。
++- 変数のソケットに接続を試すので、#673 の `--no-auto-start` が前提になる。付けないと、残ったソケットのファイルに接続を試した時点で、そのパスに mux サーバを起動しうる。
++- 変数のソケットが応答するときは、1回多く `wezterm cli list` を呼ぶ（このあとの `wez_verify_connection` と合わせて2回）。
++- WezTerm が複数動いているときは、そのセッションとは別の WezTerm のソケットを選ぶことがありうる（推測）。自動検出は mtime の新しい順に、接続できた最初のソケットを選ぶ。選んだソケットは警告に出るので、人は気づける。
++- `WEZTERM_PANE` も同じように古くなりうるが、この決定の範囲の外である（#431 の 2026-11-19 のコメント）。
++- 検証は `tests/test_wez_stale_socket_env.sh`（mock の `wezterm` と、本物の Unix ソケットのファイルを使う）。実物の WezTerm では確かめていない。
+diff --git a/projects/wezterm-ai-mode/docs/episodes/2026-05-13-phase1-e2e.md b/projects/wezterm-ai-mode/docs/episodes/2026-05-13-phase1-e2e.md
+index bb7a6f2..70560f1 100644
+--- a/projects/wezterm-ai-mode/docs/episodes/2026-05-13-phase1-e2e.md
++++ b/projects/wezterm-ai-mode/docs/episodes/2026-05-13-phase1-e2e.md
+@@ -80,6 +80,8 @@ wez pane kill "$pid"                                   # Step 7
+ 
+ CC セッションが起動元 WezTerm より長生きした場合、または別 WezTerm を起動した場合にのみ再発。`wez discover` は `WEZTERM_UNIX_SOCKET` 環境変数を Priority 2 で参照し、ソケット存在チェック（`-S`）を経て auto-detect にフォールバックする設計のため、発生時も自動回復する。対応不要。
+ 
++> **訂正（2026-12-18・#431）**: 上の段落は、書いた時点からコードと合っていなかった。当時の `discover.sh` は、変数が空でなく `-S` が通らないと、自動検出に進まずに exit 1 を返していた。この分岐は `discover.sh` を最初に入れたコミット（`5f995fe`）から変わっていない。この「対応不要」のあとも、同じ失敗が続いた（#431 の再発の記録）。#431 で、変数のソケットが無いか応答しないときは、警告を出して自動検出に戻すように直した（ADR-008）。
++
+ #### B: capture 装飾混入（3ツール共通）
+ 
+ tmux statusbar、starship プロンプト装飾が `wez pane capture` の出力に混入。マーカー方式（`echo __MARKER__` → grep）で回避可能。Phase 2 の `--raw` オプションとして [#20 バックログ](https://github.com/stlwolf/ai-development-hub/issues/20) に維持。
+diff --git a/projects/wezterm-ai-mode/lib/discover.sh b/projects/wezterm-ai-mode/lib/discover.sh
+index afed128..b5c18c0 100644
+--- a/projects/wezterm-ai-mode/lib/discover.sh
++++ b/projects/wezterm-ai-mode/lib/discover.sh
+@@ -32,19 +32,48 @@ wez_discover_socket() {
+     return "${WEZ_EXIT_NOT_FOUND}"
+   fi
+ 
+-  # Priority 2: WEZTERM_UNIX_SOCKET environment variable
+-  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]]; then
+-    if [[ -S "$WEZTERM_UNIX_SOCKET" ]]; then
+-      printf '%s\n' "$WEZTERM_UNIX_SOCKET"
+-      return "${WEZ_EXIT_SUCCESS}"
+-    fi
+-    return "${WEZ_EXIT_NOT_FOUND}"
++  # Priority 2: WEZTERM_UNIX_SOCKET environment variable.
++  # Used only when it is a socket that answers. The variable is inherited state
++  # (WezTerm sets it for the panes it spawns), so it goes stale when WezTerm is
++  # restarted under a long-lived shell or tmux server. A stale value (path gone,
++  # or a dead socket file left behind) falls through to auto-detect instead of
++  # failing (#431, ADR-008). This function stays silent (DJ-3); CLI handlers
++  # report the fallback with _wez_warn_stale_env_socket.
++  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]] && [[ -S "$WEZTERM_UNIX_SOCKET" ]] \
++    && _wez_try_connect "$WEZTERM_UNIX_SOCKET" >/dev/null 2>&1; then
++    printf '%s\n' "$WEZTERM_UNIX_SOCKET"
++    return "${WEZ_EXIT_SUCCESS}"
+   fi
+ 
+   # Priority 3: auto-detect from socket directory
+   _wez_auto_detect_socket
+ }
+ 
++# Report on stderr that WEZTERM_UNIX_SOCKET was not usable and which socket was
++# resolved instead (#431, ADR-008). Called by CLI handlers right after
++# wez_discover_socket. No-op when --socket was given, when the variable is unset,
++# or when the variable's own socket is the one that was resolved.
++# Args:
++#   $1 - message prefix ("pane: ", "notify: ", "layout: ", or "" for discover)
++#   $2 - explicit socket path from --socket (may be empty)
++#   $3 - socket resolved by wez_discover_socket (empty when discovery failed)
++_wez_warn_stale_env_socket() {
++  local prefix="$1"
++  local explicit_socket="$2"
++  local resolved="$3"
++
++  [[ -z "$explicit_socket" ]] || return 0
++  [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]] || return 0
++  [[ "$resolved" != "$WEZTERM_UNIX_SOCKET" ]] || return 0
++  command -v wezterm >/dev/null 2>&1 || return 0
++
++  if [[ -n "$resolved" ]]; then
++    wez_warn "${prefix}WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); fell back to auto-detected socket: ${resolved}"
++  else
++    wez_warn "${prefix}WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); auto-detect found no usable socket"
++  fi
++}
++
+ # Auto-detect socket using hybrid selection (DJ-2: mtime sort + connection verify).
+ # Outputs:
+ #   stdout: socket path on success
+@@ -203,12 +232,11 @@ wez_cmd_discover() {
+ 
+   local socket exit_code=0
+   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
++  [[ "$stderr_enabled" == true ]] && _wez_warn_stale_env_socket "" "$opt_socket" "$socket"
+   if [[ $exit_code -ne 0 ]]; then
+     if [[ "$stderr_enabled" == true ]]; then
+       if [[ -n "$opt_socket" ]]; then
+         wez_error "Specified socket not found: ${opt_socket}"
+-      elif [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]]; then
+-        wez_error "WEZTERM_UNIX_SOCKET socket not found: ${WEZTERM_UNIX_SOCKET}"
+       elif [[ $exit_code -eq "${WEZ_EXIT_CONN_FAIL}" ]]; then
+         wez_error "Sockets found but all failed connection verification"
+       else
+@@ -262,6 +290,8 @@ Options:
+   -h, --help       Show this help
+ 
+ Override priority: --socket > WEZTERM_UNIX_SOCKET env var > auto-detect
++A stale WEZTERM_UNIX_SOCKET (socket missing or not answering) falls back to
++auto-detect with a warning on stderr. --socket never falls back.
+ 
+ Exit codes:
+   0    Success
+diff --git a/projects/wezterm-ai-mode/lib/layout.sh b/projects/wezterm-ai-mode/lib/layout.sh
+index 91db58f..2d8fcf4 100644
+--- a/projects/wezterm-ai-mode/lib/layout.sh
++++ b/projects/wezterm-ai-mode/lib/layout.sh
+@@ -438,6 +438,7 @@ wez_cmd_layout() {
+   # Socket discovery and export (once, mirrors wez_cmd_pane).
+   local socket exit_code=0
+   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
++  _wez_warn_stale_env_socket "layout: " "$opt_socket" "$socket"
+   if [[ $exit_code -ne 0 ]]; then
+     case $exit_code in
+       "${WEZ_EXIT_NO_WEZTERM}")
+diff --git a/projects/wezterm-ai-mode/lib/notify.sh b/projects/wezterm-ai-mode/lib/notify.sh
+index f548975..b82812c 100644
+--- a/projects/wezterm-ai-mode/lib/notify.sh
++++ b/projects/wezterm-ai-mode/lib/notify.sh
+@@ -234,6 +234,7 @@ wez_cmd_notify() {
+ 
+   local socket exit_code=0
+   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
++  _wez_warn_stale_env_socket "notify: " "$opt_socket" "$socket"
+   if [[ $exit_code -ne 0 ]]; then
+     case $exit_code in
+       "${WEZ_EXIT_NO_WEZTERM}")
+diff --git a/projects/wezterm-ai-mode/lib/pane.sh b/projects/wezterm-ai-mode/lib/pane.sh
+index 57e03f6..eefe484 100644
+--- a/projects/wezterm-ai-mode/lib/pane.sh
++++ b/projects/wezterm-ai-mode/lib/pane.sh
+@@ -823,6 +823,7 @@ wez_cmd_pane() {
+   # Socket discovery and export
+   local socket exit_code=0
+   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
++  _wez_warn_stale_env_socket "pane: " "$opt_socket" "$socket"
+   if [[ $exit_code -ne 0 ]]; then
+     case $exit_code in
+       "${WEZ_EXIT_NO_WEZTERM}")
+diff --git a/projects/wezterm-ai-mode/tests/test_wez_stale_socket_env.sh b/projects/wezterm-ai-mode/tests/test_wez_stale_socket_env.sh
+new file mode 100755
+index 0000000..9099a0c
+--- /dev/null
++++ b/projects/wezterm-ai-mode/tests/test_wez_stale_socket_env.sh
+@@ -0,0 +1,313 @@
++#!/usr/bin/env bash
++set -uo pipefail
++
++# test_wez_stale_socket_env.sh — WEZTERM_UNIX_SOCKET が古いとき、wez が警告を出して
++# ソケットの自動検出に戻ることを検証する (#431)
++#
++# 決まり（ADR-008）:
++#   - WEZTERM_UNIX_SOCKET のソケットが無い、または応答しないときは、自動検出に戻る。
++#     戻したことと選んだソケットを stderr に出す。
++#   - WEZTERM_UNIX_SOCKET のソケットが応答するときは、これまでどおりそれを使う。
++#   - --socket の明示は、これまでどおり失敗したらその場でエラーにする（自動検出に戻らない）。
++#
++# 方式:
++#   - PATH 先頭に mock `wezterm` を置く。接続先（WEZTERM_UNIX_SOCKET）が「生きている
++#     ソケットの一覧」(LIVE_SOCKETS) に載っているときだけ応答し、載っていなければ exit 1。
++#   - HOME を一時ディレクトリに向け、自動検出が見る ~/.local/share/wezterm/ を作る。
++#   - bin/wez を子プロセスとして呼ぶ（discover / pane / notify / layout が同じ解決を通ることを見る）。
++#
++# 本物の Unix ソケットのファイルを作るのに python3 を使う（test_wez_layout.sh と同じ）。
++# python3 が無い環境では、全体を skip する。
++
++SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
++PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
++WEZ="$PROJECT_DIR/bin/wez"
++
++if ! command -v python3 >/dev/null 2>&1; then
++  printf 'SKIP: python3 not installed; stale-socket tests need real Unix socket files\n' >&2
++  exit 0
++fi
++
++_TMP_DIR="$(mktemp -d)"
++trap 'rm -rf "$_TMP_DIR"' EXIT
++mkdir -p "$_TMP_DIR/pathbin"
++
++FAKE_HOME="$_TMP_DIR/home"
++SOCK_DIR="$FAKE_HOME/.local/share/wezterm"
++ELSEWHERE="$_TMP_DIR/elsewhere"
++LIVE_SOCKETS="$_TMP_DIR/live-sockets"
++ERR_FILE="$_TMP_DIR/stderr.txt"
++
++# --- Fixture: `wezterm cli list --format json` の出力 ---
++# tty_name は実在しないパスにする（wez notify が本物の端末へ書き込まないようにする）。
++FIXTURE="$_TMP_DIR/fixture.json"
++cat > "$FIXTURE" <<'JSON'
++[
++  {"window_id":0,"tab_id":0,"pane_id":1,"is_active":true,"tty_name":"/nonexistent/tty"}
++]
++JSON
++
++# --- mock wezterm ---
++cat > "$_TMP_DIR/pathbin/wezterm" <<EOF
++#!/usr/bin/env bash
++if ! grep -qxF -- "\${WEZTERM_UNIX_SOCKET:-}" "$LIVE_SOCKETS" 2>/dev/null; then
++  echo "mock wezterm: cannot connect to \${WEZTERM_UNIX_SOCKET:-<unset>}" >&2
++  exit 1
++fi
++if [[ "\${1:-}" != "cli" ]]; then
++  echo "mock wezterm: unexpected args: \$*" >&2
++  exit 1
++fi
++shift
++if [[ "\${1:-}" == "--no-auto-start" ]]; then
++  shift
++fi
++case "\${1:-}" in
++  list)          cat "$FIXTURE" ;;
++  split-pane)    printf '%s\n' "42" ;;
++  send-text)     cat > /dev/null ;;
++  activate-pane) : ;;
++  kill-pane)     : ;;
++  *)
++    echo "mock wezterm: unexpected args: \$*" >&2
++    exit 1
++    ;;
++esac
++exit 0
++EOF
++chmod +x "$_TMP_DIR/pathbin/wezterm"
++
++export PATH="$_TMP_DIR/pathbin:$PATH"
++
++# --- ソケットの用意 ---
++# make_socket <path>: 本物の Unix ソケットのファイルを作る（listen はしない）。
++# 相対パスで bind する（ソケットのパスの長さの上限に当たらないようにする）。
++make_socket() {
++  mkdir -p "$(dirname "$1")"
++  python3 - "$1" <<'PY'
++import os
++import socket
++import sys
++
++d, name = os.path.split(sys.argv[1])
++os.chdir(d)
++s = socket.socket(socket.AF_UNIX)
++s.bind(name)
++s.close()
++PY
++}
++# 生きているソケット（mock が応答する）と、ファイルだけが残ったソケット（応答しない）
++add_live() { make_socket "$1"; printf '%s\n' "$1" >> "$LIVE_SOCKETS"; }
++add_dead() { make_socket "$1"; }
++reset_world() {
++  rm -rf "$SOCK_DIR" "$ELSEWHERE"
++  mkdir -p "$SOCK_DIR" "$ELSEWHERE"
++  : > "$LIVE_SOCKETS"
++}
++
++# --- Test harness ---
++PASS=0
++FAIL=0
++fail() { printf 'FAIL: %s\n' "$1" >&2; FAIL=$((FAIL + 1)); }
++ok()   { printf 'ok: %s\n' "$1"; PASS=$((PASS + 1)); }
++
++# run_wez <WEZTERM_UNIX_SOCKET の値 | UNSET> <wez の引数...>
++# 結果は RC（終了コード）・OUT（stdout）・ERR（stderr）に入る。
++RC=0
++OUT=""
++ERR=""
++run_wez() {
++  local env_sock="$1"
++  shift
++  if [[ "$env_sock" == "UNSET" ]]; then
++    OUT="$(unset WEZTERM_UNIX_SOCKET; HOME="$FAKE_HOME" WEZTERM_PANE=1 "$WEZ" "$@" 2>"$ERR_FILE")"
++    RC=$?
++  else
++    OUT="$(HOME="$FAKE_HOME" WEZTERM_PANE=1 WEZTERM_UNIX_SOCKET="$env_sock" "$WEZ" "$@" 2>"$ERR_FILE")"
++    RC=$?
++  fi
++  ERR="$(cat "$ERR_FILE")"
++}
++
++# wez の4つのサブコマンド。どれも同じソケットの解決を通る。
++# layout apply は jq が要るので、jq が無い環境では外す。
++SUBCOMMANDS=("discover" "pane list" "notify title body")
++if command -v jq >/dev/null 2>&1; then
++  SUBCOMMANDS+=("layout apply parent-children")
++else
++  printf 'skip: layout apply cases (jq absent)\n'
++fi
++
++# expect_fallback <name> <古い値> <選ばれるはずのソケット>
++# 直前の run_wez が成功し、stderr に、変数の名前・古い値・選んだソケットが出ていることを見る。
++expect_fallback() {
++  local name="$1" stale="$2" chosen="$3"
++  if [[ "$RC" -ne 0 ]]; then
++    fail "$name: expected exit 0 (fallback to auto-detect), got $RC (stderr: $ERR)"
++    return
++  fi
++  if [[ "$ERR" != *"WEZTERM_UNIX_SOCKET"* || "$ERR" != *"$stale"* || "$ERR" != *"$chosen"* ]]; then
++    fail "$name: stderr must name WEZTERM_UNIX_SOCKET, the stale path and the chosen socket (stderr: $ERR)"
++    return
++  fi
++  ok "$name"
++}
++
++# ============================================================
++# 1) 変数が、存在しないパスを指している → 警告を出して自動検出に戻る（全サブコマンド）
++# ============================================================
++reset_world
++LIVE="$SOCK_DIR/gui-sock-200"
++STALE="$SOCK_DIR/gui-sock-100"   # ファイルは無い（前の WezTerm のソケット）
++add_live "$LIVE"
++
++for sub in "${SUBCOMMANDS[@]}"; do
++  # shellcheck disable=SC2086  # サブコマンドと引数に分けるため、わざと分割させる
++  run_wez "$STALE" $sub
++  expect_fallback "missing path: wez $sub falls back to auto-detect" "$STALE" "$LIVE"
++done
++
++# discover は、選んだソケットを stdout に返す
++run_wez "$STALE" discover
++if [[ "$RC" -eq 0 && "$OUT" == "$LIVE" ]]; then
++  ok "missing path: wez discover prints the auto-detected socket"
++else
++  fail "missing path: wez discover expected stdout '$LIVE' (rc=$RC out='$OUT')"
++fi
++
++# ============================================================
++# 2) 変数のパスにソケットのファイルは残っているが、応答しない → 同じく自動検出に戻る
++# ============================================================
++reset_world
++LIVE="$SOCK_DIR/gui-sock-200"
++DEAD="$ELSEWHERE/gui-sock-100"   # 自動検出が見ない場所に残ったファイル
++add_live "$LIVE"
++add_dead "$DEAD"
++
++for sub in "${SUBCOMMANDS[@]}"; do
++  # shellcheck disable=SC2086
++  run_wez "$DEAD" $sub
++  expect_fallback "dead socket file: wez $sub falls back to auto-detect" "$DEAD" "$LIVE"
++done
++
++# 残ったファイルが自動検出の置き場にあっても、応答するほうを選ぶ
++reset_world
++LIVE="$SOCK_DIR/gui-sock-200"
++DEAD="$SOCK_DIR/gui-sock-100"
++add_live "$LIVE"
++add_dead "$DEAD"
++run_wez "$DEAD" pane list
++expect_fallback "dead socket file in socket dir: wez pane list picks the live socket" "$DEAD" "$LIVE"
++
++# ============================================================
++# 3) discover の --quiet / --json は、戻ったときも stderr を出さない（DJ-3）
++# ============================================================
++reset_world
++LIVE="$SOCK_DIR/gui-sock-200"
++STALE="$SOCK_DIR/gui-sock-100"
++add_live "$LIVE"
++
++run_wez "$STALE" discover --quiet
++if [[ "$RC" -eq 0 && "$OUT" == "$LIVE" && -z "$ERR" ]]; then
++  ok "quiet: wez discover --quiet falls back silently"
++else
++  fail "quiet: expected rc=0, stdout '$LIVE', empty stderr (rc=$RC out='$OUT' stderr='$ERR')"
++fi
++
++run_wez "$STALE" discover --json
++if [[ "$RC" -eq 0 && "$OUT" == *"$LIVE"* && -z "$ERR" ]]; then
++  ok "json: wez discover --json falls back silently"
++else
++  fail "json: expected rc=0, socket '$LIVE' in JSON, empty stderr (rc=$RC out='$OUT' stderr='$ERR')"
++fi
++
++# ============================================================
++# 4) 戻った先にも使えるソケットが無い → これまでどおりの終了コードで止まり、
++#    stderr に変数の名前と古い値が出る（原因が読み取れる）
++# ============================================================
++# 4a) 自動検出の置き場が空 → exit 1
++reset_world
++STALE="$SOCK_DIR/gui-sock-100"
++for sub in "${SUBCOMMANDS[@]}"; do
++  # shellcheck disable=SC2086
++  run_wez "$STALE" $sub
++  if [[ "$RC" -eq 1 && "$ERR" == *"WEZTERM_UNIX_SOCKET"* && "$ERR" == *"$STALE"* ]]; then
++    ok "nothing to fall back to: wez $sub exits 1 and names the variable"
++  else
++    fail "nothing to fall back to: wez $sub expected exit 1 + WEZTERM_UNIX_SOCKET and '$STALE' in stderr (rc=$RC stderr: $ERR)"
++  fi
++done
++
++# 4b) 置き場のソケットがどれも応答しない → exit 2
++reset_world
++STALE="$ELSEWHERE/gui-sock-100"
++add_dead "$SOCK_DIR/gui-sock-201"
++add_dead "$SOCK_DIR/gui-sock-202"
++run_wez "$STALE" pane list
++if [[ "$RC" -eq 2 && "$ERR" == *"WEZTERM_UNIX_SOCKET"* && "$ERR" == *"$STALE"* ]]; then
++  ok "only dead sockets: wez pane list exits 2 and names the variable"
++else
++  fail "only dead sockets: expected exit 2 + WEZTERM_UNIX_SOCKET and '$STALE' in stderr (rc=$RC stderr: $ERR)"
++fi
++
++# 4c) 変数のソケットが応答せず、置き場にあるのもそのファイルだけ → exit 2（接続できない）
++reset_world
++DEAD="$SOCK_DIR/gui-sock-100"
++add_dead "$DEAD"
++run_wez "$DEAD" pane list
++if [[ "$RC" -eq 2 ]]; then
++  ok "only the variable's own dead socket: wez pane list exits 2"
++else
++  fail "only the variable's own dead socket: expected exit 2 (rc=$RC stderr: $ERR)"
++fi
++
++# ============================================================
++# 5) 変数のソケットが応答する → これまでどおりそれを使う（警告なし）
++# ============================================================
++reset_world
++ENV_LIVE="$ELSEWHERE/gui-sock-100"
++OTHER_LIVE="$SOCK_DIR/gui-sock-200"
++add_live "$ENV_LIVE"
++add_live "$OTHER_LIVE"
++run_wez "$ENV_LIVE" discover
++if [[ "$RC" -eq 0 && "$OUT" == "$ENV_LIVE" && "$ERR" != *"WARNING"* ]]; then
++  ok "live variable: wez discover keeps using WEZTERM_UNIX_SOCKET without a warning"
++else
++  fail "live variable: expected rc=0, stdout '$ENV_LIVE', no warning (rc=$RC out='$OUT' stderr: $ERR)"
++fi
++
++# ============================================================
++# 6) --socket の明示は、失敗したらその場でエラー（自動検出に戻らない）
++# ============================================================
++reset_world
++LIVE="$SOCK_DIR/gui-sock-200"
++MISSING="$SOCK_DIR/gui-sock-100"
++DEAD="$ELSEWHERE/gui-sock-300"
++add_live "$LIVE"
++add_dead "$DEAD"
++
++run_wez UNSET discover --socket "$MISSING"
++if [[ "$RC" -eq 1 && "$ERR" == *"Specified socket not found"* ]]; then
++  ok "explicit --socket: missing path is an immediate error (no fallback)"
++else
++  fail "explicit --socket: expected exit 1 + 'Specified socket not found' (rc=$RC stderr: $ERR)"
++fi
++
++run_wez UNSET pane --socket "$DEAD" list
++if [[ "$RC" -eq 2 ]]; then
++  ok "explicit --socket: dead socket is a connection error (no fallback)"
++else
++  fail "explicit --socket: expected exit 2 for a dead socket (rc=$RC stderr: $ERR)"
++fi
++
++# --socket があるときは、変数が古くても警告を出さない（--socket が優先）
++run_wez "$MISSING" discover --socket "$LIVE"
++if [[ "$RC" -eq 0 && "$OUT" == "$LIVE" && "$ERR" != *"WARNING"* ]]; then
++  ok "explicit --socket: wins over a stale variable without a warning"
++else
++  fail "explicit --socket: expected rc=0, stdout '$LIVE', no warning (rc=$RC out='$OUT' stderr: $ERR)"
++fi
++
++# ============================================================
++printf '\n=== Results: %d passed, %d failed ===\n' "$PASS" "$FAIL"
++[[ "$FAIL" -eq 0 ]]
+-- 
+2.43.0
+
