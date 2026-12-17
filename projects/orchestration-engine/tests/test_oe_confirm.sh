@@ -458,6 +458,70 @@ run 1789129200 --reports "$RD8" --notify >/dev/null         # 書き直された
 run 1789129200 --reports "$RD8" --notify >/dev/null         # 安定した回
 ck  "書き直しを通知する" "1" "$(grep -c 'report-legacy\.md' "$WEZ_LOG" || true)"
 
+echo "[23] #498: lease の無い子のキーに子を起こした時刻を足し、同じペイン番号の前の子のキーで新しい子の消滅を抑えない"
+# 陽性対照の足場: 前の tmux サーバの %72 の子は、番号だけのキーで通知済み。キーの形を切り替えた時刻（11:00）より
+# あとに、同じ番号 %72 で lease の無い子を起こし、その子が消えた。
+mkfix f23
+mkdir -p "$EVDIR/oe-confirm"
+printf '1789124400\n' > "$EVDIR/oe-confirm/pane-key-since"
+printf 'pane|%%72\n' > "$EVDIR/oe-confirm/seen"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%72","label":"#new"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "番号だけのキーが残っていても、あとから起こした子の消滅を知らせる" "1" "$(grep -c '%72' "$WEZ_LOG" || true)"
+ckc "通知済みのキーに子を起こした時刻が入る" "$(cat "$EVDIR/oe-confirm/seen")" 'pane|%72|spawned:2026-09-11T12:00:00+00:00'
+run 1789129200 --notify >/dev/null
+ck  "同じ子は二度知らせない" "1" "$(grep -c '%72' "$WEZ_LOG" || true)"
+# tmux を起こし直したあと、同じ番号でもう一度子を起こし、その子も消えた
+printf '{"type":"child_spawned","ts":"2026-09-11T12:10:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%72","label":"#newer"}}\n' >> "$EVFILE"
+run 1789129200 --notify >/dev/null
+ck  "同じ番号で起こし直した子の消滅も知らせる（合わせて2回）" "2" "$(grep -c '%72' "$WEZ_LOG" || true)"
+ck  "同じ番号の lease の無い子は1件に数える" "1" "$(run 1789129200 --json | jq -r '.panes_gone')"
+ckc "出すのはいちばん新しく起こした子" "$(run 1789129200)" "#newer"
+ncc "前の子は出さない" "$(run 1789129200)" "#new("
+# 切り替えの時刻より前に起こした子は、番号だけのキーで通知済みなら二度知らせない（[21] の後半と同じ決まり）
+mkfix f23b
+mkdir -p "$EVDIR/oe-confirm"
+printf '1789128600\n' > "$EVDIR/oe-confirm/pane-key-since"           # 12:10
+printf 'pane|%%73\n' > "$EVDIR/oe-confirm/seen"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%73","label":"#old"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "切り替えより前に起こした子は、番号だけのキーで通知済みなら知らせない" "0" "$(grep -c '%73' "$WEZ_LOG" || true)"
+# 切り替えの時刻は、--notify の初めての走査が残す。--notify の無い走査は残さない
+mkfix f23c
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%74","label":"#first"}}\n' >> "$EVFILE"
+run 1789129200 >/dev/null
+ck  "--notify の無い走査は切り替えの時刻を残さない" "0" "$( [[ -e "$EVDIR/oe-confirm/pane-key-since" ]] && echo 1 || echo 0 )"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "--notify の初めての走査が切り替えの時刻を残す" "1789129200" "$(cat "$EVDIR/oe-confirm/pane-key-since" 2>/dev/null || true)"
+ck  "通知済みのキーが無い子は知らせる" "1" "$(grep -c '%74' "$WEZ_LOG" || true)"
+run 1789129800 --notify >/dev/null
+ck  "切り替えの時刻は書き直さない" "1789129200" "$(cat "$EVDIR/oe-confirm/pane-key-since" 2>/dev/null || true)"
+
+echo "[24] #498: 子ペイン消滅の知らせの本文に | を入れない（wez notify は | を含む本文を終了コード64で断る）"
+# 本物の wez notify と同じく、タイトルか本文に | があれば送らずに 64 を返す偽物（projects/wezterm-ai-mode/lib/notify.sh の検査）
+STRICTBIN="$_TMP_DIR/strictbin"; mkdir -p "$STRICTBIN"
+cp "$STUB_BIN/tmux" "$STRICTBIN/tmux"
+cat > "$STRICTBIN/wez" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}\${3:-}" in *'|'*) exit 64 ;; esac
+printf '%s\n' "\$*" >> "$WEZ_LOG"
+exit 0
+EOF
+chmod +x "$STRICTBIN/wez"
+mkfix f24
+LC="CCCCCCCCCCCCCCCCCCCCCCCCCC"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%75","label":"#lease","lease_id":"%s","generation":1}}\n' "$LC" >> "$EVFILE"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:01:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%76","label":"#nolease"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+env PATH="$STRICTBIN:$PATH" OE_EVENT_DIR="$EVDIR" OE_CONFIRM_NOW_EPOCH=1789129200 bash "$OE_CONFIRM" --notify >/dev/null 2>&1
+ck  "lease のある子の消滅が wez notify を通る" "1" "$(grep -c "lease:${LC}" "$WEZ_LOG" || true)"
+ck  "lease の無い子の消滅が wez notify を通る" "1" "$(grep -c '%76' "$WEZ_LOG" || true)"
+ckc "届いたので seen に書く（lease のある子）" "$(cat "$EVDIR/oe-confirm/seen" 2>/dev/null || true)" "pane|%75|lease:${LC}"
+ckc "届いたので seen に書く（lease の無い子）" "$(cat "$EVDIR/oe-confirm/seen" 2>/dev/null || true)" 'pane|%76|spawned:2026-09-11T12:01:00+00:00'
+
 echo ""
 echo "=== test_oe_confirm: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]
