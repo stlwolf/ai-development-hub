@@ -14,6 +14,7 @@ set -uo pipefail
 #   - 上位スコープの同名項目で、マージされる項目と負ける項目の文言が分かれること
 #   - settings.json が無い / symlink / 壊れている場合に差分として報告すること
 #   - 宣言に項目を足しても、緑の土台（build_green）を書き換えずに済むこと（#454）
+#   - 宣言の項目の正本の向き先が変わったら落ちること（#454）
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
@@ -460,6 +461,23 @@ while IFS= read -r p; do
 done < <(jq -r '.items[].pointer' "$CASE/decl.json")
 ck  "absent の項目は置かない" "false" "$(jq -r 'has("hub454Absent")' "$ST")"
 ck  "入れ子の pointer にも正本の値が入る" '{"nested":{"k":[1,"two",null,false]}}' "$(jq -c '.hub454Nest.inner' "$ST")"
+
+echo "[34] 宣言の各項目の正本の向き先を名指しで固定する（#454）"
+# build_green も check も、正本を宣言の source から引く。宣言が別の正本（たとえば
+# codex.hooks.json）を指しても、両方が同じ誤った値を読むので緑のままになる（実測）。
+# 名指しで組み立てていたころの build_green はこれで落ちていたので、向き先をここで固定する。
+# 挙げた項目だけを見るので、宣言に項目を足しても落ちない。向き先を変えるときは、
+# ここも一緒に直す（apply のテストの [50]〜[52] と同じ考え方）。
+while IFS=' ' read -r p want; do
+  ck  "$p の正本は $want" "$want" \
+      "$(jq -r --arg p "$p" '[.items[] | select(.pointer == $p) | "\(.source.file)#\(.source.pointer)"] | join(",")' "$DECL")"
+done <<'PINEOF'
+/hooks canonical/hooks/claude.hooks.json#/hooks
+/statusLine canonical/claude/statusline/claude.statusline.json#/statusLine
+/disableAgentView canonical/claude/settings.values.json#/disableAgentView
+/idleCompaction canonical/claude/settings.values.json#/idleCompaction
+/cleanupPeriodDays canonical/claude/settings.values.json#/cleanupPeriodDays
+PINEOF
 
 echo ""
 echo "=== PASS=$PASS FAIL=$FAIL ==="
