@@ -17,3 +17,4 @@
 | 5 | `05-owner-words-decisions-questions.md` | 方向性に関わる issue に散らばった owner の言葉・決まったこと・未決の問い18個と、その依存 |
 | 6 | `06-pending-recommendations.md` | 12-02 の夜の調査が5つの issue に残した「owner が決めること」19項目。1件ずつ「答え:」の行に書き込める |
 | 7 | `07-state-stores.md` | engine がいま持つ状態の置き場 28 か所と、1つの委譲を記録だけから復元できるか（研究ノートの最小の部品との対応） |
+| 8 | `08-fixed-task-candidates.md` | 統括の回し方を自分の記録で比べるための、固定の課題の候補 23件（merge 済みの fix の PR から。合否はその PR が足したテスト）。答えが漏れる心配と避け方 |
