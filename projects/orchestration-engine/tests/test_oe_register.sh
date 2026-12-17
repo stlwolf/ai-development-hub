@@ -295,5 +295,99 @@ RC=0; FAKE_LAUNCHCTL_LOG="$L18" TMUX_PANE=%10 bash "$OE_REGISTER" root >/dev/nul
 ck "lease が無くても exit 0"                     "0"   "$RC"
 ck "lease が無ければ「見張られない」と出す"     "yes" "$(grep -q 'この統括は見張られない（自分の lease が無い' "$_TMP_DIR/r18c.err" && echo yes || echo no)"
 
+echo "[19] #510: link は自分の祖先（root を含む）を自分の子にしない（親子の輪を作らない・--force でも断る）"
+run_reg_err() { # <self-pane> <args...> -> RC・stderr は $_TMP_DIR/r19.err
+  local self="$1"; shift
+  RC=0; TMUX_PANE="$self" bash "$OE_REGISTER" "$@" >/dev/null 2>"$_TMP_DIR/r19.err" || RC=$?
+}
+# 親（root）: %1 が root、%2 がその子。%2 の中で link %1 を打つ
+reset_state; export MOCK_LIVE_PANES="%1 %2"
+put_entry %1 "" "#sup"; put_entry %2 %1 "#child"
+run_reg_err "%2" link %1
+ck "親（root）の link は exit 1"                 "1"   "$RC"
+ck "root の parent は空のまま"                   ""    "$(ent_parent %1)"
+ck "自分の parent も変わらない"                  "%1"  "$(ent_parent %2)"
+ck "断った理由（祖先・輪）を出す"                "yes" "$(grep -q 'ancestor' "$_TMP_DIR/r19.err" && grep -q 'cycle' "$_TMP_DIR/r19.err" && echo yes || echo no)"
+run_reg_err "%2" link %1 --force
+ck "--force でも親（root）の link は exit 1"     "1"   "$RC"
+ck "--force でも root の parent は空のまま"      ""    "$(ent_parent %1)"
+# 親の親（root）: %1 > %2 > %3。%3 の中で link %1 を打つ
+reset_state; export MOCK_LIVE_PANES="%1 %2 %3"
+put_entry %1 "" "#sup"; put_entry %2 %1 "#mid"; put_entry %3 %2 "#leaf"
+run_reg_err "%3" link %1
+ck "親の親（root）の link は exit 1"             "1"   "$RC"
+ck "親の親の parent は空のまま"                  ""    "$(ent_parent %1)"
+ck "たどった鎖を出す"                            "yes" "$(grep -qF '(%3 -> %2 -> %1)' "$_TMP_DIR/r19.err" && echo yes || echo no)"
+# root でない祖先: %3 の中で link %2 --force を打つ（--force が無ければ横取りの guard が先に断っていた）
+run_reg_err "%3" link %2 --force
+ck "root でない祖先の link --force は exit 1"    "1"   "$RC"
+ck "祖先の parent は元の親のまま"                "%1"  "$(ent_parent %2)"
+run_reg_err "%3" link %2
+ck "root でない祖先の link は exit 1"            "1"   "$RC"
+ck "横取りでなく、輪になることを理由に出す"      "yes" "$(grep -q 'cycle' "$_TMP_DIR/r19.err" && echo yes || echo no)"
+# あいだの祖先のペインが終わっていても、その行が残っているあいだは祖先として数える（oe-tree も残った行を辺として描く）
+reset_state; export MOCK_LIVE_PANES="%1 %3"     # %2 は居ない（行は残っている）
+put_entry %1 "" "#sup"; put_entry %2 %1 "#mid-gone"; put_entry %3 %2 "#leaf"
+run_reg_err "%3" link %1
+ck "終わった祖先の行を挟んでも exit 1"           "1"   "$RC"
+ck "終わった祖先の行を挟んでも parent は空のまま" ""   "$(ent_parent %1)"
+# 祖先でないペインは今までどおり: 兄弟の root を引き取る・自分の子を冪等に link する
+reset_state; export MOCK_LIVE_PANES="%1 %2 %5"
+put_entry %1 "" "#sup"; put_entry %2 %1 "#child"; put_entry %5 "" "#other-root"
+run_reg_err "%2" link %5
+ck "祖先でない root の link は今までどおり exit 0" "0"  "$RC"
+ck "祖先でない root は自分の子になる"            "%2"  "$(ent_parent %5)"
+run_reg_err "%1" link %2
+ck "自分の子の再 link は今までどおり exit 0"     "0"   "$RC"
+ck "自分の子の parent は自分のまま"              "%1"  "$(ent_parent %2)"
+# もう輪になっている登記（手で直した行など）をたどっても止まる（終わらないループにしない）。
+# macOS には timeout(1) が無いので、20秒で止める見張りを bash で置く（止めたら RC は 0 でなくなる）。
+reset_state; export MOCK_LIVE_PANES="%1 %2 %5"
+put_entry %1 %2 "#a"; put_entry %2 %1 "#b"
+TMUX_PANE="%1" bash "$OE_REGISTER" link %5 >/dev/null 2>&1 & P19=$!
+( sleep 20; kill "$P19" 2>/dev/null ) >/dev/null 2>&1 & W19=$!
+RC=0; wait "$P19" || RC=$?
+kill "$W19" 2>/dev/null; wait "$W19" 2>/dev/null
+ck "輪になった登記の中からの link も止まらずに終わる" "0" "$RC"
+ck "輪の外のペインは自分の子になる"              "%1"  "$(ent_parent %5)"
+# 向きを入れ替える道: 先に自分を root にしてから link する（案内のとおりに打つ）
+reset_state; export MOCK_LIVE_PANES="%1 %2"
+put_entry %1 "" "#sup"; put_entry %2 %1 "#child"
+run_reg_err "%2" link %1
+ck "案内に、先に root にする打ち方を入れる"      "yes" "$(grep -qF "'oe-register root --force'" "$_TMP_DIR/r19.err" && echo yes || echo no)"
+run_reg_err "%2" root --force
+run_reg_err "%2" link %1
+ck "自分を root にしたあとの link は exit 0"     "0"   "$RC"
+ck "向きを入れ替えた親子になる（%1 の親が %2）"  "%2"  "$(ent_parent %1)"
+ck "入れ替えたあとの自分は root のまま"          ""    "$(ent_parent %2)"
+
+echo "[20] #510: link は lease の親子でも輪を作らない（登記の行が消えて、lease の親だけが残っているときも）"
+# 親（%11）と子（%12）がそれぞれ自分の lease を持ち、親が子を link した形から始める（[17] の偽の ps・tmux を使う）。
+S20='Sat Nov  7 12:00:00 2026'
+fake_proc_add 1111 "$S20" claude ttys011 1111; fake_proc_add 1212 "$S20" claude ttys012 1212
+fake_pane_add %11 /dev/ttys011; fake_pane_add %12 /dev/ttys012
+reset_state; export MOCK_LIVE_PANES="%11 %12"
+WS20A="$_TMP_DIR/ws20a"; WS20B="$_TMP_DIR/ws20b"; mkdir -p "$WS20A" "$WS20B"
+lid_of_sid() { CLAUDE_CODE_SESSION_ID="$1" bash "$PROJECT_DIR/bin/oe-lease" whoami 2>/dev/null | jq -r '.lease_id // ""'; }
+lease_parent() { jq -r '.parent_lease_id // ""' "$OE_LEASE_DIR/$1.json" 2>/dev/null || echo MISSING; }
+reg17 1111 sid-p20 %11 root --label cockpit -w "$WS20A"
+reg17 1212 sid-c20 %12 root --label "#c20" -w "$WS20B"
+reg17 1111 sid-p20 %11 link %12
+P20="$(lid_of_sid sid-p20)"; C20="$(lid_of_sid sid-c20)"
+ck "前置き: 親と子の lease がある"               "yes" "$([ -n "$P20" ] && [ -n "$C20" ] && [ "$P20" != "$C20" ] && echo yes || echo no)"
+ck "前置き: 子の登記の親は親のペイン"            "%11" "$(ent_parent %12)"
+ck "前置き: 子の lease の親は親の lease"         "$P20" "$(lease_parent "$C20")"
+# 登記に鎖があるとき: 登記の guard が先に断り、lease の親も書かない
+reg17 1212 sid-c20 %12 link %11
+ck "登記に鎖があれば exit 1"                     "1"   "$RC"
+ck "親の登記の parent は空のまま"                ""    "$(ent_parent %11)"
+ck "親の lease の親は空のまま"                   ""    "$(lease_parent "$P20")"
+# 登記の子の行だけが消えたとき: 登記からは祖先と分からないが、lease の親子では祖先なので、lease の親は書き換えない
+rm -f "$OE_DELEGATE_STATE_DIR/$(keyfor %12).json"
+reg17 1212 sid-c20 %12 link %11
+ck "lease の親は書き換えない（lease の輪を作らない）" "" "$(lease_parent "$P20")"
+ck "子の lease の親は親の lease のまま"          "$P20" "$(lease_parent "$C20")"
+ck "lease の親を書き換えなかった理由を出す"      "yes" "$(grep -q 'lease の親子の輪になるので、lease の親は書き換えません' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

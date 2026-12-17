@@ -228,6 +228,7 @@ oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE
   - exit: 0 付け替えた（表示の反映まで済んだ）/ 1 止まった（断った・戻した・境のあとで止まった・ほかの付け替えが走っている。どれかを出力に書く）/ 2 呼び方の誤り。手順の番号と試験用の差し替えは `lib/supervisor-rename.sh` の冒頭にある
 - `link <%N>` … 相手 %N を自分の下の子として登記（spawn を経ない委譲関係の登記）
 - guard（verb 側・横取り/事故防止）: `link` は target 非生存 / `%self`（self-cycle）/ 生存する別親の子 → 拒否（`--force` で reparent）・orphan は引き取り可・既に自分の子は冪等。`root` は生きた親を持つ委譲子の自己 root 化を拒否（`--force` で明示 re-root）
+- `link` は、target が自分の祖先（登記の `parent_pane` を自分から上へたどって当たるペイン。root を含む）のときも拒否する（#510）。自分の子にすると親子の輪になり、root が消えるためで、`--force` でも上書きしない。終わったペインの行も、GC で消えるまでは辺として数える。親子の向きを入れ替えたいときは、先に自分を `root --force` で root にしてから `link` する。lease の親も、相手の lease が自分の lease の祖先なら書き換えない（登記の行が消えて lease の親だけが残っているときのため）
 - `--label` は LF/CR を fail-fast 拒否。tmux 内必須（`TMUX_PANE`）・jq 必須
 - 既存 verb・lib の write path（`oe_reg_record`）は無変更。本 verb はそれを呼ぶだけ（additive）
 
