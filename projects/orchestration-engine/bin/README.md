@@ -114,7 +114,7 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
 - `--label <#N|name>` … registry 登録ラベル（後で `oe-send <label>` で指す）
 - `--agent <name>` … 子として起こすエージェント（既定 `claude`）。`claude` の1行は `--agent` が無いときと同じ（受入 A-1）。`codex` は `codex --no-daemon -c check_for_update_on_startup=false --approve-for-me -c developer_instructions="…"` に、sandbox の権限（下の段落）を足して起こす（既定の引数は `lib/agent.sh`）
 - `--agent-arg <arg>` … 子の起動時に追加引数を渡す（repeatable）。`--claude-arg` は同じ意味の alias。codex で `-a`・`-s`・`--approve-for-me`・bypass・`--yolo` を渡すと既定の `--approve-for-me` は外れる（同時に指定できないため）
-- elevated の判定（承認ダイジェストが必須になる）: claude は `bypassPermissions`、codex は `--dangerously-bypass-approvals-and-sandbox`・`--yolo`・`-s danger-full-access`
+- elevated の判定（承認ダイジェストが必須になる）: claude は `bypassPermissions`（`--dangerously-skip-permissions`・`--allow-dangerously-skip-permissions`・`--settings`（JSON の文字列もファイルのパスも、値を読まずに）・`--permission-mode bypassPermissions` のどれかがあれば、並びの順と大文字小文字によらず・#493）、codex は `--dangerously-bypass-approvals-and-sandbox`・`--yolo`・`-s danger-full-access`
 - 承認ダイジェストは `agent` と `agent_args` を含む（claude の承認で codex を起こす差し替えは不一致で止まる）
 - tmux 内必須（`TMUX_PANE` から親ペイン取得、`PARENT_TMUX_PANE` を子へ継承）
 - 子ペインは**親ペイン基準で split** する（`tmux split-window -t "$TMUX_PANE"`）。親が別ウィンドウを active にしている間に委譲しても、子は親のウィンドウに生える（`-d` は focus 移動の抑止のみ・#203）

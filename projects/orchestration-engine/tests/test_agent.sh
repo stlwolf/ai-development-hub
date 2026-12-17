@@ -227,6 +227,41 @@ mv "$log_home/backup" "${log_base}_rollout.jsonl"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"thread-test","source":"exec"}}' > "$log_base.jsonl"
 ck "複数の読み取れるログで source が一致しなければ拒む" "4" "$(rc_of source_without_zstd)"
 
+echo "[#493] claude: bypass に届く別の書き方も bypassPermissions と読み、elevated にする"
+# claude_elev <args...> — claude の子のモードを読み、elevated なら yes を出す
+claude_elev() { if oe_agent_mode_is_elevated "$(oe_agent_permission_mode claude "$@")"; then echo yes; else echo no; fi; }
+BYPASS_JSON='{"permissions":{"defaultMode":"bypassPermissions"}}'
+printf '%s\n' "$BYPASS_JSON" > "$_TMP_DIR/bypass-settings.json"
+# 塞ぐ側: --settings は JSON の文字列でもファイルのパスでも、= でつないでも、中身を読まずに在るだけで elevated
+ck "--settings <JSON の文字列> は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude --settings "$BYPASS_JSON")"
+ck "--settings=<JSON の文字列> は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude "--settings=${BYPASS_JSON}")"
+ck "--settings <絶対パス> は elevated" yes "$(claude_elev --settings "$_TMP_DIR/bypass-settings.json")"
+ck "--settings <相対パス> は elevated（子の workspace から読まれるので中身を確かめない）" yes "$(claude_elev --settings ./settings.json)"
+ck "--settings=<パス> は elevated" yes "$(claude_elev "--settings=$_TMP_DIR/bypass-settings.json")"
+ck "--settings の値の大文字小文字は問わない" yes "$(claude_elev --settings '{"permissions":{"defaultMode":"BYPASSPERMISSIONS"}}')"
+ck "--settings で hooks や allow を渡す形も elevated" yes "$(claude_elev --settings '{"permissions":{"allow":["Bash"]},"disableAllHooks":true}')"
+ck "flag の名前の大文字小文字も問わない（--Settings）" yes "$(claude_elev --Settings "$BYPASS_JSON")"
+# 塞ぐ側: 起動のあとで bypass に切り替えられる形
+ck "--allow-dangerously-skip-permissions は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude --allow-dangerously-skip-permissions)"
+ck "--allow-dangerously-skip-permissions --permission-mode auto も elevated" yes "$(claude_elev --allow-dangerously-skip-permissions --permission-mode auto)"
+ck "--ALLOW-DANGEROUSLY-SKIP-PERMISSIONS も elevated" yes "$(claude_elev --ALLOW-DANGEROUSLY-SKIP-PERMISSIONS)"
+# 塞ぐ側: --permission-mode との組み合わせ。後ろの --permission-mode で bypass を下げない
+ck "--dangerously-skip-permissions --permission-mode auto は elevated のまま" yes "$(claude_elev --dangerously-skip-permissions --permission-mode auto)"
+ck "--permission-mode bypassPermissions --permission-mode=auto は elevated のまま" yes "$(claude_elev --permission-mode bypassPermissions --permission-mode=auto)"
+ck "--settings <bypass> --permission-mode default は elevated" yes "$(claude_elev --settings "$BYPASS_JSON" --permission-mode default)"
+ck "--permission-mode auto --settings <bypass> は elevated" yes "$(claude_elev --permission-mode auto --settings "$BYPASS_JSON")"
+ck "--permission-mode の値に flag を食わせても elevated（--permission-mode --dangerously-skip-permissions）" yes "$(claude_elev --permission-mode --dangerously-skip-permissions)"
+ck "--permission-mode の値の大文字小文字は問わない（BYPASSPERMISSIONS）" bypassPermissions "$(oe_agent_permission_mode claude --permission-mode BYPASSPERMISSIONS)"
+ck "--permission-mode=bypasspermissions も bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude --permission-mode=bypasspermissions)"
+# 広げすぎない側: 権限に触れない引数と、bypass でないモードは今までどおり
+ck "引数なしは default のまま" default "$(oe_agent_permission_mode claude)"
+ck "--model と --effort は default のまま" default "$(oe_agent_permission_mode claude --model opus --effort high)"
+ck "--permission-mode auto --add-dir は auto のまま" auto "$(oe_agent_permission_mode claude --permission-mode auto --add-dir /tmp/x)"
+ck "--permission-mode acceptEdits の表示は渡した値のまま" acceptEdits "$(oe_agent_permission_mode claude --permission-mode acceptEdits)"
+ck "--setting-sources は --settings と読まない" no "$(claude_elev --setting-sources user,project)"
+ck "ほかの引数の値の中の文字（--settings・bypassPermissions）は読まない" no "$(claude_elev --append-system-prompt 'see --settings and bypassPermissions' --model bypassPermissions)"
+ck "--permission-mode plan は elevated でない" no "$(claude_elev --permission-mode plan)"
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]]
