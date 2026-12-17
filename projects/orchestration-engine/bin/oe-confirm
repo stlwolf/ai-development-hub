@@ -383,6 +383,8 @@ fi
 # poll ＋ seen-set。**2 回の走査で size と mtime が変わらないこと**を完成条件にする。
 # mtime の古さだけで完成と見ると、writer が open のまま止まった半端な file を新規報告として
 # 読んでしまう。初回は既存を全部 watermark して鳴らさない（初回に過去分が一斉に鳴るのを防ぐ）。
+# 一度出した（または watermark した）file も、size か mtime が変われば書き直された報告と見て、
+# 同じ完成条件を待ってもう一度出す（#501）。見るのは size と mtime だけで、中身は比べない。
 REPORT_NEW=""
 REPORT_STATE_NEXT=""
 scan_reports() {
@@ -432,13 +434,16 @@ scan_reports() {
     prev_size="$(printf '%s' "$prev" | cut -f2)"
     prev_mtime="$(printf '%s' "$prev" | cut -f3)"
     prev_state="$(printf '%s' "$prev" | cut -f4)"
-    if [[ "$prev_state" == "done" ]]; then
+    # done のまま据え置くのは、記録した size と mtime から変わっていないときだけにする。
+    # 変わっていたら、同じ名前に書き直された報告である（レビューのあとの再報告や追記・#501）。
+    # 下の pending へ落とし、新しく現れた file と同じに、安定した次の回でもう一度出す。
+    if [[ "$prev_state" == "done" && "$prev_size" == "$size" && "$prev_mtime" == "$mtime" ]]; then
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"done"$'\n'
       continue
     fi
     if [[ "$prev_size" == "$size" && "$prev_mtime" == "$mtime" ]]; then
       # 2 回の走査で変わらなかった＝書き終わっている。ここで初めて新規として出す。
-      REPORT_NEW+="${base}${SEP}${f}${SEP}${size}"$'\n'
+      REPORT_NEW+="${base}${SEP}${f}${SEP}${size}${SEP}${mtime}"$'\n'
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"done"$'\n'
     else
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"pending"$'\n'
@@ -523,11 +528,13 @@ fi
 
 report_out=""
 if [[ -n "$REPORT_NEW" ]]; then
-  while IFS="$SEP" read -r base path size; do
+  while IFS="$SEP" read -r base path size mtime; do
     [[ -n "$base" ]] || continue
     n_reports=$((n_reports+1))
     report_out+="$(printf '%-24s %s  (%s bytes)  %s' "report-new" "$base" "$size" "$path")"$'\n'
-    notify_hits+=("report|${path}")
+    # 通知済みの記録（seen）のキーは、path に版（size と mtime）を足す（#501）。path だけのキーだと、
+    # 1通目を通知したときの記録が残り、同じ名前に書き直された2通目の通知を抑えてしまう。
+    notify_hits+=("report|${path}|${size}|${mtime}")
   done <<< "$REPORT_NEW"
 fi
 
@@ -571,7 +578,7 @@ if [[ "$NOTIFY" == "1" && "$MUTATE_OK" == "1" && "${#notify_hits[@]}" -gt 0 ]]; 
       delivery) title="oe-confirm: 受領を確認できていない送信"
                 body="$(( WINDOW / 60 )) 分経っても受領を確認できていません（届かなかったとは限りません）: ${key#delivery|}" ;;
       pane)     title="oe-confirm: 子ペインが消えました"; body="${key#pane|}" ;;
-      report)   title="oe-confirm: 新しい report file"; body="${key#report|}" ;;
+      report)   title="oe-confirm: 新しい report file"; body="${key#report|}"; body="${body%|*|*}" ;;
       *)        continue ;;
     esac
     # 通知できたときだけ seen へ焼く。失敗時に先へ焼くと、通知していないのに既読になり
