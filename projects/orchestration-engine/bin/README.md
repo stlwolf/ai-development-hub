@@ -67,8 +67,8 @@ oe-refute --claim <doc> [--lanes N] [--rubric consensus|exploration]
 - `--claim <doc>` … 反証対象の claim doc（markdown）。**必須**。先頭の YAML frontmatter（`---`〜`---`）から `claim`（必須・1 行）/ `rubric`（`exploration`|`consensus`）/ `domain`（任意・無視可）のみパース。閉じ `---` 以降の **body は不透明**に反証レーンへ素通し（ドメイン非依存）
 - `--lanes N` … 反証レーン数（既定 `2`）。`2`→`codex,cursor` / `3`→`codex,claude,cursor`。それ以外は exit 2
 - `--rubric R` … 評価レンズ。`exploration`（breadth=軸5 / grounding=軸3 を第一級）/ `consensus`（問題認識/方針/リスク）。指定時 frontmatter を上書き。どちらも無ければ `exploration`
-- 出力（stdout JSON）: `{verdict, reason, rubric, lanes, dissent:[{lane,verdict,note}], output_dir, audit_id}`。`output_dir` は so-compare 生出力のパス（確定時証跡のアンカー用）、`audit_id` は ULID
-- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）
+- 出力（stdout JSON）: `{verdict, reason, rubric, lanes, dissent:[{lane,verdict,note}], output_dir, audit_id, so_rc}`。`output_dir` は so-compare 生出力のパス（確定時証跡のアンカー用）、`audit_id` は ULID、`so_rc` は so-compare の終了コード（0 全成功 / 1 一部失敗 / 2 全失敗）
+- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）。so-compare の meta がレーンの正常終了を示さないとき（`tool_status` の劣化、`timeout_status` が `timeout_partial` / `error_partial` など、`exit_code` が 0 以外）も、本文の VERDICT に関わらず `error` にし、note に理由を書く（#448・#516）
 - exit: `survived`→0 / `refuted`→3（**Stage A は advisory**・JSON が正本）
 - **so-compare が入力を拒否したら（exit 4）ここで止める**（stderr に理由・exit 2）。通すと 0 レーンの出力から VERDICT が取れず、保守側の集約が `refuted` を作るため、**入力の不備が「設計が反証された」に化ける**（#344）
 - 最小 audit を `<OE_DATA_DIR|project>/audit/oe-refute.jsonl` に 1 行追記
@@ -86,7 +86,7 @@ oe-review [--lanes N] [--base <ref>] [--context <doc>]
 - `--lanes N` … レビューレーン数（既定 `2`）。`2`→`codex,cursor` / `3`→`codex,claude,cursor`。既定で実装者 Claude を抜き多様性担保（設計SO=`oe-refute` と同方針）
 - `--base <ref>` … diff の base ref（`base...HEAD` をレビュー対象に）。省略時は自動解決: `OE_REVIEW_BASE` > `origin/HEAD` > `master` > `main`。解決不能/不在/差分ゼロは exit 2
 - `--context <doc>` … 追加コンテキスト（issue 要件等）を反証プロンプトに inline するファイル
-- 出力（stdout JSON）: `{verdict, reason, lens:"impl", lanes, dissent:[{lane,verdict,note}], reviewed_sha, diff_base, diff_hash, changed_files_count, output_dir, audit_id}`
+- 出力（stdout JSON）: `{verdict, reason, lens:"impl", lanes, dissent:[{lane,verdict,note}], reviewed_sha, diff_base, diff_hash, changed_files_count, output_dir, audit_id, so_rc}`。`so_rc` は so-compare の終了コード
 - **diff バインド**: `reviewed_sha`(HEAD) / `diff_base` / `diff_hash`(=`base...HEAD` 内容の `git hash-object`) を JSON と audit に記録。将来ゲートが「**現 HEAD diff に対する**実装SO が在るか」を機械判定でき、stale-SO false-pass（変更前のコードに実行済→その後コード変更）を防ぐ
 - **設計SO との識別**: 別 verb・別 audit stream（`oe-review.jsonl`）・`event_type=oe_review`・`lens=impl`・diff バインドの有無で構造的に識別可能（`oe-refute` の `oe_refute` / rubric とは別物）
 - **diff 注入**: reviewed diff を反証プロンプトに注入（`OE_REVIEW_DIFF_MAX_BYTES`=既定 30000 以内なら inline、超過時は changed-files＋base ref＋「`git diff <base>...HEAD` をレビューせよ」指示で workspace フォールバック）

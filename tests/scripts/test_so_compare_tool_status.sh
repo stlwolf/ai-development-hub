@@ -133,6 +133,11 @@ so_verdict_aggregate refuted survived
 ck 'mixed aggregation cannot survive' refuted "$SO_VERDICT_VERDICT"
 so_verdict_collect_lanes "$TMP_ROOT/normal" codex
 ck 'normal verdict survives' survived "${SO_VERDICT_LANE_VERDICTS[0]}"
+# #516: 実際の so-compare は、非ゼロで終わったレーンの本文に VERDICT を残す（error_partial）。それを数えない。
+ck '#516 real meta is error_partial' error_partial "$(sed -n 's/^timeout_status=//p' "$TMP_ROOT/process-error/codex-meta.txt")"
+ck '#516 real answer kept a verdict' 'VERDICT: survived' "$(head -1 "$TMP_ROOT/process-error/codex-stdout.txt")"
+so_verdict_collect_lanes "$TMP_ROOT/process-error" codex
+ck '#516 nonzero lane cannot survive' error "${SO_VERDICT_LANE_VERDICTS[0]}"
 so_verdict_collect_lanes "$TMP_ROOT/unreadable" codex
 ck 'unknown observation cannot survive' error "${SO_VERDICT_LANE_VERDICTS[0]}"
 echo "=== tool_status: PASS=$PASS FAIL=$FAIL ==="
