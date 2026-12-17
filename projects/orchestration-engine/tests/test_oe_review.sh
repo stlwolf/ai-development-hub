@@ -442,5 +442,37 @@ ck "rc=1: so_rc=1 が JSON に載る" "1" "$(printf '%s' "$out" | jq -r '.so_rc'
 ck "rc=1: stderr に一部失敗の警告" "yes" "$(grep -qF 'rc=1' "$err_out" && echo yes || echo no)"
 unset SO_FAKE_CODEX_VERDICT SO_FAKE_CURSOR_VERDICT SO_FAKE_CURSOR_META SO_FAKE_RC
 
+echo "[#520] 未コミットの変更があれば、止めずに worktree_dirty を記録し、警告する"
+DIRTY="$_TMP_DIR/dirtyrepo"
+make_repo "$DIRTY"
+DIRTY="$( cd "$DIRTY" && git rev-parse --show-toplevel )"
+# 実際のリポジトリでは oe-review の出力先 tmp/ は gitignore 済。同じ状態にする。
+printf 'tmp/\n' >> "$DIRTY/.git/info/exclude"
+dirty_sha="$(git "${GIT_AUTHOR[@]}" -C "$DIRTY" rev-parse HEAD)"
+err_out="$_TMP_DIR/err-520.txt"
+for round in 1 2; do
+  out="$( cd "$DIRTY" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+  ck "clean ${round}回目: rc=0" "0" "$rc"
+  ck "clean ${round}回目: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+  ck "clean ${round}回目: 警告なし" "no" "$(grep -qF 'worktree_dirty' "$err_out" && echo yes || echo no)"
+done
+printf 'echo fixed\n' >> "$DIRTY/added.sh"
+rm -f "$_TMP_DIR/audit/oe-review.jsonl"
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+ck "tracked の未コミット変更: 止めない（rc=0）" "0" "$rc"
+ck "tracked の未コミット変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+ck "tracked の未コミット変更: reviewed_sha は HEAD のまま" "$dirty_sha" "$(printf '%s' "$out" | jq -r '.reviewed_sha')"
+ck "tracked の未コミット変更: stderr に警告" "yes" "$(grep -qF 'worktree_dirty=true' "$err_out" && echo yes || echo no)"
+ck "tracked の未コミット変更: audit にも worktree_dirty=true" "true" \
+  "$(tail -n 1 "$_TMP_DIR/audit/oe-review.jsonl" 2>/dev/null | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$DIRTY" add added.sh
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>/dev/null )"
+ck "staged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$DIRTY" reset -q --hard
+printf 'x\n' > "$DIRTY/untracked.txt"
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>/dev/null )"
+ck "未追跡のファイル: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$DIRTY/untracked.txt"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
