@@ -669,5 +669,42 @@ ckc "未通知の分に入っていた binding の death を個別に知らせ�
 ckc "知らせず未通知の分にも使わないと出す" "$OUT" "知らせず未通知の分にも使わない"
 ckf "消し直す（知らせ済み）" test ! -e "$EV/oe-vitals/reinstall-pending.json"
 
+echo "[47] #507: 1人を見る走査は、wez が無くて知らせられなかったことを出す（黙って飛ばさない）"
+mkfix f47; board_frontmatter "%158" "完了"; write_sidecar sup "$FRESH" 91 "%158"
+OUT="$(PATH="$NOTOOLS" OE_HEARTBEAT_DIR="$SIDEDIR" OE_BOARD_FILE="$BOARD" OE_EVENT_DIR="$STATEDIR" OE_VITALS_NOW_EPOCH="$NOW" bash "$OE_VITALS" 2>&1)"
+ckc "FLAG は出る" "$OUT" "context 肥大接近"
+ckc "wez が無いので知らせていないと出す" "$OUT" "知らせていない: wez が無い"
+OUT="$(PATH="$NOTOOLS" OE_HEARTBEAT_DIR="$SIDEDIR" OE_BOARD_FILE="$BOARD" OE_EVENT_DIR="$STATEDIR" OE_VITALS_NOW_EPOCH="$NOW" OE_VITALS_NOTIFY=0 bash "$OE_VITALS" 2>&1)"
+ncc "OE_VITALS_NOTIFY=0 なら wez の有無を言わない" "$OUT" "wez が無い"
+: > "$WEZ_LOG"
+OUT="$(run "$NOW" 2>&1)"
+ncc "陽性対照: wez があれば言わない" "$OUT" "wez が無い"
+ck  "陽性対照: wez があれば知らせる" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+OUT="$(PATH="$NOTOOLS" OE_HEARTBEAT_DIR="$SIDEDIR" OE_BOARD_FILE="$BOARD" OE_EVENT_DIR="$STATEDIR" OE_VITALS_NOW_EPOCH="$NOW" bash "$OE_VITALS" 2>&1)"
+ncc "知らせ済み（seen にある）なら wez が無くても言わない" "$OUT" "wez が無い"
+
+echo "[48] #507: board のペインで判定する1人を見る走査は、tmux を使えないとき death を判定していないことを出す"
+mkfix f48; board_frontmatter "%157" "完了"; write_sidecar sup "$STALE" 40 "%157"
+OUT="$(PATH="$NOTOOLS" OE_HEARTBEAT_DIR="$SIDEDIR" OE_BOARD_FILE="$BOARD" OE_EVENT_DIR="$STATEDIR" OE_VITALS_NOW_EPOCH="$NOW" bash "$OE_VITALS" 2>&1)"
+ckc "検知なしと出す（いままでどおり）" "$OUT" "検知なし"
+ckc "tmux を使えないので death を判定していないと出す" "$OUT" "death は判定していない"
+OUT="$(run "$NOW" 2>&1)"
+ckc "陽性対照: tmux があれば同じ足場で death を出す" "$OUT" "プロセス死"
+ncc "陽性対照: tmux があれば言わない" "$OUT" "death は判定していない"
+
+echo "[49] #507: lease で判定する1人を見る走査は、tmux のサーバが分からないとき拍動を探していないことを出す"
+mkall a49
+mksup "$LA1" "$WSA" "" 4 2101 "$SA" sid-a1
+beat sid-a1 "$FRESH" 95 "%21" "$ALIVE_SPID" "$LA1" 4
+single49() { env -u TMUX "$@" OE_LEASE_DIR="$LD" OE_HEARTBEAT_DIR="$HB" OE_EVENT_DIR="$EV" \
+  OE_VITALS_NOW_EPOCH="$NOW" OE_VITALS_LEASE_ID="$LA1" OE_VITALS_NOTIFY=0 bash "$OE_VITALS" 2>&1; }
+OUT="$(single49 PATH="$NOTOOLS")"
+ckc "拍動が見つからないと出す（いままでどおり）" "$OUT" "heartbeat が見つかりません"
+ckc "tmux のサーバが分からないので context% を判定していないと出す" "$OUT" "context% は判定していない"
+ncc "producer の確認へ誘導しない（原因が違う）" "$OUT" "statusLine の producer"
+OUT="$(single49 PATH="$STUB_BIN:$PATH" TMUX="/tmp/fake-tmux,${ALIVE_SPID},0")"
+ckc "陽性対照: tmux のサーバが分かれば同じ足場で context を出す" "$OUT" "context 肥大接近"
+ncc "陽性対照: tmux のサーバが分かれば言わない" "$OUT" "context% は判定していない"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
