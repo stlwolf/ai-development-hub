@@ -173,7 +173,9 @@ DIFF_CONTENT="$(git -C "$WORKSPACE" diff "$DIFF_RANGE" 2>/dev/null || true)"
 # 出力先を作る前・so-compare を起動する前に見る。
 # SO の出力先（tmp/so-* ・tmp/oe-refute-* ・tmp/oe-review-* のディレクトリ。oe-lane-explain が集める型と同じ）は
 # 数えない。tmp/ を ignore していないリポジトリでは、数えると前の回の自分の出力先で毎回 true になる。
-if ! WORKTREE_STATUS="$(git -C "$WORKSPACE" status --porcelain -- . \
+# --untracked-files=all で未追跡のファイルを1つずつ出す。status.showUntrackedFiles=no の設定でも
+# 未追跡のファイルを見落とさず、古い git（2.25.1 で観測）で除外が `?? tmp/` のまとまりに効かない穴も塞ぐ。
+if ! WORKTREE_STATUS="$(git -C "$WORKSPACE" status --porcelain --untracked-files=all -- . \
     ':(top,exclude)tmp/so-*/*' ':(top,exclude)tmp/oe-refute-*/*' ':(top,exclude)tmp/oe-review-*/*' 2>/dev/null)"; then
   err "git status failed in ${WORKSPACE}; cannot tell whether the worktree matches ${REVIEWED_SHA}"; exit 2
 fi
