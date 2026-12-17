@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "ai-development-hub",
+  "description": "ai-development-hub のハーネスのうち、cloud のセッションに届けたいものを plugin として配る（#785）。",
+  "owner": {
+    "name": "stlwolf",
+    "url": "https://github.com/stlwolf"
+  },
+  "plugins": [
+    {
+      "name": "hub-cloud-guard",
+      "source": "./canonical/hooks",
+      "description": "破壊コマンドのブロック・force push のブロック・Conventional Commits の形のチェックを、cloud のセッション（CLAUDE_CODE_REMOTE=true）の hub のリポジトリの中でだけ動かす hook。"
+    }
+  ]
+}
