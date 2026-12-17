@@ -289,13 +289,17 @@ fi
 
 # stub tmux を作る。capture の内容を呼び出し回数で切り替えられるようにして、
 # 「稼働中（内容が変わる）」も模擬できるようにする。
+# #527: screen-marker はペインの前面のプロセスが claude かも見るので、ペインの端末（pane_tty）を返し、
+# その端末の前面のプロセスを claude と答える stub の ps も置く（mk_ps_stub）。
 mk_tmux_stub() { # mk_tmux_stub <dir> <cap1-file> [cap2-file]
   local d="$1" c1="$2" c2="${3:-$2}"
   mkdir -p "$d"
   cat > "$d/tmux" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
-  list-panes) printf '%%1\n'; exit 0 ;;
+  list-panes)
+    case "\$*" in *pane_tty*) printf '%%1 /dev/ttys001\n' ;; *) printf '%%1\n' ;; esac
+    exit 0 ;;
   capture-pane)
     n=\$(cat "$d/.n" 2>/dev/null || echo 0); echo \$((n+1)) > "$d/.n"
     if [ "\$n" -eq 0 ]; then cat "$c1"; else cat "$c2"; fi
@@ -304,6 +308,61 @@ esac
 exit 0
 STUB
   chmod +x "$d/tmux"; rm -f "$d/.n"
+  mk_ps_stub "$d"
+  printf '1001 claude\n' > "$d/fg_ttys001"
+}
+# mk_ps_stub <dir> — 端末ごとの前面のプロセスを <dir>/fg_<端末> の「<pid> <コマンド名>」で答える stub の ps。
+#   ps -t <端末> -o pid=,tpgid=   → 前面のプロセスの行と、同じ tpgid に並ぶ子の行（claude の MCP のサーバなどを模す）
+#   ps -o lstart= -p <pid>        → 開始時刻
+#   ps -o comm= -p <pid>          → コマンド名
+#   fg_<端末> が無い端末は、問い合わせを失敗させる（前面のプロセスを確かめられない）。
+mk_ps_stub() {
+  local d="$1"
+  cat > "$d/ps" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = "-t" ]; then
+  [ -r "$d/fg_\$2" ] || exit 1
+  read -r pid _ < "$d/fg_\$2"
+  printf '%6s %6s\n' "\$pid" "\$pid" "\$((pid + 1))" "\$pid"
+  exit 0
+fi
+pid="\${!#}"
+for f in "$d"/fg_*; do
+  [ -r "\$f" ] || continue
+  read -r p c < "\$f"
+  [ "\$p" = "\$pid" ] || continue
+  case "\$*" in
+    *lstart=*) printf 'Fri Nov  6 02:44:37 2026\n' ;;
+    *comm=*)   printf '%s\n' "\$c" ;;
+  esac
+  exit 0
+done
+exit 1
+STUB
+  chmod +x "$d/ps"
+}
+# mk_tmux_panes <dir> — ペインを複数持つ stub の tmux。<dir>/panes に「<ペイン> <端末>」を1行ずつ置き、
+#   <dir>/cap1_<番号> を1回目の capture、<dir>/cap2_<番号>（無ければ cap1）を2回目以降の capture として返す。
+mk_tmux_panes() {
+  local d="$1"
+  mkdir -p "$d"
+  cat > "$d/tmux" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  list-panes)
+    case "\$*" in *pane_tty*) cat "$d/panes" ;; *) awk '{print \$1}' "$d/panes" ;; esac
+    exit 0 ;;
+  capture-pane)
+    t=""; while [ \$# -gt 0 ]; do [ "\$1" = "-t" ] && t="\$2"; shift; done
+    k="\${t#%}"
+    n=\$(cat "$d/.n_\$k" 2>/dev/null || echo 0); echo \$((n+1)) > "$d/.n_\$k"
+    if [ "\$n" -gt 0 ] && [ -r "$d/cap2_\$k" ]; then cat "$d/cap2_\$k"; else cat "$d/cap1_\$k"; fi
+    exit 0 ;;
+esac
+exit 0
+STUB
+  chmod +x "$d/tmux"; rm -f "$d"/.n_* "$d"/fg_* "$d"/cap1_* "$d"/cap2_* "$d/panes"
+  mk_ps_stub "$d"
 }
 sc_run() { # sc_run <stubdir> — 空の state で selfcheck を回し screen-marker の verdict を返す
   local d="$1"
@@ -336,6 +395,69 @@ if [[ -x "$SELFCHECK" ]]; then
   printf '── ws ──\n❯ \n──────\n  spinner B\n' > "$_TMP_DIR/cap_act2"
   mk_tmux_stub "$SD" "$_TMP_DIR/cap_act1" "$_TMP_DIR/cap_act2"
   ck "稼働中なのに目印が無ければ broken" "broken" "$(sc_run "$SD")"
+fi
+
+# sc_marker_detail <stubdir> — sc_run と同じ回し方で screen-marker の detail を返す
+sc_marker_detail() {
+  local d="$1"
+  PATH="$d:$PATH" OE_EVENT_DIR="$d/none" OE_HEARTBEAT_DIR="$d/none" \
+    OE_TRANSCRIPT_DIR="$d/none" OE_CLAUDE_SETTINGS="$d/none.json" \
+    OE_SELFCHECK_ACTIVITY_INTERVAL=0.05 \
+    "$SELFCHECK" --json 2>/dev/null | jq -r '.[] | select(.check=="screen-marker") | .detail'
+}
+
+echo "[15b] #527: screen-marker は前面のプロセスが claude のペインだけを見る（シェルのペインの文字列で ok にも broken にもしない）"
+if [[ -x "$SELFCHECK" ]]; then
+  PD="$_TMP_DIR/panes"
+  # (a) issue の再現: シェル（プロンプトの記号が ❯）で目印の文字列を grep した出力が下3行に残っている
+  mk_tmux_panes "$PD"
+  printf '%%3 /dev/ttys003\n' > "$PD/panes"
+  printf '❯ grep -rn "esc to interrupt" lib\nlib/delegate-send.sh:84:  local marker=\"esc to interrupt\"\n❯ \n' > "$PD/cap1_3"
+  printf '2003 -zsh\n' > "$PD/fg_ttys003"
+  ck "シェルのペインの目印の文字列で ok にしない（対象が無いので indeterminate）" "indeterminate" "$(sc_run "$PD")"
+
+  # (b) シェルで tail -f が流れ続けている（❯ の行が画面に残る）→ 稼働中の claude と数えず、broken にしない
+  mk_tmux_panes "$PD"
+  printf '%%4 /dev/ttys004\n' > "$PD/panes"
+  printf '❯ tail -f app.log\nline 1\nline 2\n' > "$PD/cap1_4"
+  printf '❯ tail -f app.log\nline 2\nline 3\n' > "$PD/cap2_4"
+  printf '2004 tail\n' > "$PD/fg_ttys004"
+  ck "流れ続けるシェルのペインで broken にしない" "indeterminate" "$(sc_run "$PD")"
+
+  # (c) claude のペインは idle で目印が無い。隣のシェルのペインに目印の文字列がある → claude の画面の目印は観測できていない
+  mk_tmux_panes "$PD"
+  printf '%%1 /dev/ttys001\n%%3 /dev/ttys003\n' > "$PD/panes"
+  printf '── ws ──\n❯ \n──────\n  ? for shortcuts\n' > "$PD/cap1_1"
+  printf '❯ grep -rn "esc to interrupt" lib\nlib/delegate-send.sh:84:  local marker=\"esc to interrupt\"\n❯ \n' > "$PD/cap1_3"
+  printf '1001 claude\n' > "$PD/fg_ttys001"
+  printf '2003 zsh\n' > "$PD/fg_ttys003"
+  ck "シェルの文字列で、claude の画面の目印の不在を隠さない" "indeterminate" "$(sc_run "$PD")"
+
+  # (d) 陽性対照: claude のペインの下3行に目印がある → ok。数える対象は claude のペインの1枚だけ
+  mk_tmux_panes "$PD"
+  printf '%%1 /dev/ttys001\n%%3 /dev/ttys003\n' > "$PD/panes"
+  printf '── ws ──\n❯ \n──────\n  esc to interrupt\n' > "$PD/cap1_1"
+  printf '❯ ls\nREADME.md\n❯ \n' > "$PD/cap1_3"
+  printf '1001 /usr/local/bin/claude\n' > "$PD/fg_ttys001"
+  printf '2003 zsh\n' > "$PD/fg_ttys003"
+  ck "claude のペインの目印なら ok" "ok" "$(sc_run "$PD")"
+  case "$(sc_marker_detail "$PD")" in *"対象 1 枚"*) r=1 ;; *) r=0 ;; esac
+  ck "対象は claude のペインの1枚だけ" "1" "$r"
+
+  # (e) 前面のプロセスを確かめられないペイン（ps が答えない）は対象にしない。その枚数を detail に出す
+  mk_tmux_panes "$PD"
+  printf '%%5 /dev/ttys005\n' > "$PD/panes"
+  printf '── ws ──\n❯ \n──────\n  esc to interrupt\n' > "$PD/cap1_5"
+  ck "前面のプロセスを確かめられないペインの目印で ok にしない" "indeterminate" "$(sc_run "$PD")"
+  case "$(sc_marker_detail "$PD")" in *"確かめられないペイン 1 枚"*) r=1 ;; *) r=0 ;; esac
+  ck "確かめられなかった枚数を言う" "1" "$r"
+
+  # (f) Codex のペイン（入力欄の記号に ❯ を使うことがある）は、この検査の対象に入れない（claude の画面の目印の検査）
+  mk_tmux_panes "$PD"
+  printf '%%6 /dev/ttys006\n' > "$PD/panes"
+  printf '── ws ──\n❯ \n──────\n  esc to interrupt\n' > "$PD/cap1_6"
+  printf '2006 codex\n' > "$PD/fg_ttys006"
+  ck "Codex のペインの目印で ok にしない" "indeterminate" "$(sc_run "$PD")"
 fi
 
 echo "[16] #299: 測定器は delivery_signal の実在値を全部出す（unknown を落とさない）"

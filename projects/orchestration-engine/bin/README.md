@@ -832,7 +832,7 @@ oe-selfcheck --json   # 機械可読
 
 | 検査 | 見るもの | 陽性対照 |
 |---|---|---|
-| `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか | 入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
+| `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか。見るのは、前面のプロセスが claude で `❯` の行を持つペインだけ（#527。シェルと Codex のペイン、前面のプロセスを確かめられないペインは見ない） | 前面のプロセスが claude で入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
 | `hook-contract` | 受領印 hook が配線され、実際に印を出しているか | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
 | `transcript-format` | 受け手の記録から `promptSource=typed` を取り出せるか | 最新 transcript から1件以上 |
 | `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
