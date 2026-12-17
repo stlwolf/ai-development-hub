@@ -68,13 +68,19 @@ so_verdict_extract_verdict() { _so_verdict_extract "$1" verdict; }
 # 一意な判定の後、次のVERDICTラベルまでにある最初のREASON（無ければ空）。
 so_verdict_extract_reason() { _so_verdict_extract "$1" reason; }
 
-# _so_verdict_meta_abnormal <timeout_status> <exit_code>
+# _so_verdict_meta_abnormal <timeout_status> <exit_code> <attempt_state>
 #   #516: so-compare の meta がレーンの正常終了を示さないとき、理由の文言を出す（正常なら何も出さない）。
 #   timeout_partial / error_partial のように本文が残っていても、途中で切れた・非ゼロで終わった
 #   レーンの VERDICT は数えない。キーの無い旧 meta は従来どおり本文だけで判定する。
 #   success_empty は本文が空なので、抽出の側で「出力なし/形式不正」の error になる。
+#   attempt_state（#298）が finished でない meta は試行の途中で止まった記録なので、これも数えない
+#   （so-compare 自身も失敗に数える）。attempt_state の無い旧 meta はこの検査に掛からない。
 _so_verdict_meta_abnormal() {
-  local ts="$1" ec="$2" what
+  local ts="$1" ec="$2" state="${3:-}" what
+  if [[ -n "$state" && "$state" != "finished" ]]; then
+    printf 'レーンの試行が完了していません（attempt_state=%s）。通常SOには数えません' "$state"
+    return 0
+  fi
   case "$ts" in
     ""|success|success_empty)
       if [[ -z "$ec" || "$ec" == "0" ]]; then return 0; fi
@@ -95,11 +101,11 @@ _so_verdict_meta_abnormal() {
 #     SO_VERDICT_REFUTED_COUNT / SO_VERDICT_SURVIVED_COUNT / SO_VERDICT_ERROR_COUNT
 #     SO_VERDICT_TOTAL_LANES
 #   verdict を取れないレーンは error 扱いとし、survived にしない（保守側に倒す）。
-#   <provider>-meta.txt の tool_status（#448）・timeout_status と exit_code（#516）が
+#   <provider>-meta.txt の tool_status（#448）・timeout_status と exit_code と attempt_state（#516）が
 #   正常終了を示さないレーンも、本文の VERDICT に関わらず error にする。
 so_verdict_collect_lanes() {
   local output_dir="$1" providers_csv="$2"
-  local _providers prov stdout_file meta_file v note tool_status timeout_status exit_code abnormal
+  local _providers prov stdout_file meta_file v note tool_status timeout_status exit_code attempt_state abnormal
   SO_VERDICT_LANE_NAMES=()
   SO_VERDICT_LANE_VERDICTS=()
   SO_VERDICT_LANE_NOTES=()
@@ -116,15 +122,17 @@ so_verdict_collect_lanes() {
     tool_status=""
     timeout_status=""
     exit_code=""
+    attempt_state=""
     if [[ -f "$meta_file" ]]; then
       tool_status="$(sed -n 's/^tool_status=//p' "$meta_file")"
       timeout_status="$(sed -n 's/^timeout_status=//p' "$meta_file")"
       exit_code="$(sed -n 's/^exit_code=//p' "$meta_file")"
+      attempt_state="$(sed -n 's/^attempt_state=//p' "$meta_file")"
     fi
     if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
       abnormal="道具の障害または観測不能のため通常SOには数えません"
     else
-      abnormal="$(_so_verdict_meta_abnormal "$timeout_status" "$exit_code")"
+      abnormal="$(_so_verdict_meta_abnormal "$timeout_status" "$exit_code" "$attempt_state")"
     fi
     if [[ -n "$abnormal" ]]; then
       v="error"

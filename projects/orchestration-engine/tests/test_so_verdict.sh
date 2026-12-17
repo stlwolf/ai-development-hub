@@ -67,6 +67,9 @@ check_meta_lane success $'tool=codex\nexit_code=0\ntimeout_status=success\ntool_
 check_meta_lane legacy-meta $'tool=codex\nexit_code=0\n' $'VERDICT: survived\nREASON: fine\n' survived fine
 check_meta_lane success-empty-keeps-format-note $'tool=codex\nexit_code=0\ntimeout_status=success_empty\n' '' error 'VERDICT 行を取得できませんでした'
 check_meta_lane tool-status-first $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\ntool_status=degraded\n' $'VERDICT: survived\nREASON: fine\n' error '道具の障害'
+# #516: 試行の途中で止まった meta（#298 の開始側だけが残り、timeout_status も exit_code も無い）も数えない。
+check_meta_lane attempt-running $'tool=codex\nattempt=1\nattempt_state=running\ntimeout_limit_seconds=600\nso_compare_version=2026-12-15\n' $'VERDICT: survived\nREASON: fine\n' error 'attempt_state=running'
+check_meta_lane attempt-finished $'tool=codex\nattempt=1\nattempt_state=finished\nexit_code=0\ntimeout_status=success\n' $'VERDICT: survived\nREASON: fine\n' survived fine
 check_meta_lane before-aggregate $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'timeout_partial'
 so_verdict_aggregate refuted survived
 ck '#516 abnormal lane cannot survive' refuted "$SO_VERDICT_VERDICT"

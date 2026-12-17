@@ -68,7 +68,7 @@ oe-refute --claim <doc> [--lanes N] [--rubric consensus|exploration]
 - `--lanes N` … 反証レーン数（既定 `2`）。`2`→`codex,cursor` / `3`→`codex,claude,cursor`。それ以外は exit 2
 - `--rubric R` … 評価レンズ。`exploration`（breadth=軸5 / grounding=軸3 を第一級）/ `consensus`（問題認識/方針/リスク）。指定時 frontmatter を上書き。どちらも無ければ `exploration`
 - 出力（stdout JSON）: `{verdict, reason, rubric, lanes, dissent:[{lane,verdict,note}], output_dir, audit_id, so_rc}`。`output_dir` は so-compare 生出力のパス（確定時証跡のアンカー用）、`audit_id` は ULID、`so_rc` は so-compare の終了コード（0 全成功 / 1 一部失敗 / 2 全失敗）
-- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）。so-compare の meta がレーンの正常終了を示さないとき（`tool_status` の劣化、`timeout_status` が `timeout_partial` / `error_partial` など、`exit_code` が 0 以外）も、本文の VERDICT に関わらず `error` にし、note に理由を書く（#448・#516）
+- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）。so-compare の meta がレーンの正常終了を示さないとき（`tool_status` の劣化、`timeout_status` が `timeout_partial` / `error_partial` など、`exit_code` が 0 以外、`attempt_state` が `finished` でない）も、本文の VERDICT に関わらず `error` にし、note に理由を書く（#448・#516）
 - exit: `survived`→0 / `refuted`→3（**Stage A は advisory**・JSON が正本）
 - **so-compare が入力を拒否したら（exit 4）ここで止める**（stderr に理由・exit 2）。通すと 0 レーンの出力から VERDICT が取れず、保守側の集約が `refuted` を作るため、**入力の不備が「設計が反証された」に化ける**（#344）
 - 最小 audit を `<OE_DATA_DIR|project>/audit/oe-refute.jsonl` に 1 行追記
