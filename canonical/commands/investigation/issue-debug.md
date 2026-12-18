@@ -40,9 +40,7 @@ gh issue view "$ISSUE_NUM" --json number,title,state,body,labels,assignees,autho
 Issue 本文に Sentry リンクが含まれている場合、または入力が Sentry 形式の場合:
 → `sentry-investigation` スキルを読み込んで Sentry データを取得する。
 
-```
-Read ~/.cursor/skills/sentry-investigation/SKILL.md
-```
+`sentry-investigation` スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/sentry-investigation/SKILL.md`、hub のワークスペースでは `canonical/skills/sentry-investigation/SKILL.md` である。無ければ依頼元に聞く。
 
 スキルに従い、Issue 概要・スタックトレース・リクエスト情報を取得する。
 
@@ -80,10 +78,7 @@ Issue 内容から抽出したキーワード・関数名・エラーメッセ�
 
 外部要因（インフラ差異・環境等）の結論に傾く前は `code-path-exhaustion` を適用する（入力→出力のコードパスを読み切り、仮説を `tmp/hypothesis-NNN.md` に外部化してから外部要因へ。`hypothesis-gate` フックが N=3 で advisory 誘導）。
 
-```
-Read ~/.cursor/skills/persistent-exploration/SKILL.md
-Read ~/.cursor/skills/code-path-exhaustion/SKILL.md
-```
+`persistent-exploration`・`code-path-exhaustion` の各スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/<名前>/SKILL.md`、hub のワークスペースでは `canonical/skills/<名前>/SKILL.md` である。無ければ依頼元に聞く。
 
 ## Step 4: 原因分析
 

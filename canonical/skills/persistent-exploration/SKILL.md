@@ -79,6 +79,6 @@ Sentry で mb_convert_encoding(null) のエラーが発生しています。
 ## 行動制約
 [上記テンプレートを貼り付け]
 
-調査にあたっては persistent-exploration スキルの突破口チェックリストを参照してください:
-Read ~/.cursor/skills/persistent-exploration/SKILL.md
+調査にあたっては persistent-exploration スキルの突破口チェックリストを参照してください。
+SKILL.md の置き場は、あなたの設定の置き場（sync が配った先）の `skills/persistent-exploration/SKILL.md`、hub のワークスペースでは `canonical/skills/persistent-exploration/SKILL.md` です。無ければ依頼元に聞いてください。
 ```

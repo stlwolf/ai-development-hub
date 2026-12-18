@@ -281,7 +281,7 @@ SO の実行・結果読み込み・比較テーブル作成をサブエージ�
 以下のタスクを実行してください:
 
 1. まず SO スキルを読み込む:
-   Read ~/.cursor/skills/so-compare/SKILL.md
+   `so-compare` スキルの SKILL.md を読む。置き場は、そのエージェントの設定の置き場（sync が配った先）の `skills/so-compare/SKILL.md`、hub のワークスペースでは `canonical/skills/so-compare/SKILL.md` である。無ければ依頼元に聞く。
 
 2. スキルのプロンプト設計原則に従い、以下のプロンプトで so-compare.sh を実行:
    so-compare -w "$(pwd)" "[Step 2.5 で構成したプロンプト]"
@@ -418,7 +418,7 @@ SO（セカンドオピニオン）が以下の主張をしていますが、実
 
 通常の不一致イテレーションではなく、**探索モードに切り替える**:
 
-1. persistent-exploration スキル（`~/.cursor/skills/persistent-exploration/SKILL.md`）の突破口チェックリストを参照
+1. persistent-exploration スキルの突破口チェックリストを参照する（SKILL.md の置き場は、そのエージェントの設定の置き場の `skills/persistent-exploration/SKILL.md`、hub のワークスペースでは `canonical/skills/persistent-exploration/SKILL.md`）
 2. チェックリストから未試行のアプローチを特定し、SO プロンプトに具体的に列挙して再実行
 3. SO の結果を探索木形式で整理し、未探索ブランチが残っていれば継続
 
