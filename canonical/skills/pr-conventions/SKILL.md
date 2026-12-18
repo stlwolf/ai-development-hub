@@ -53,6 +53,25 @@ description: PR作成の規約を適用する。PR作成、gh pr create、プル
 - 作業途中の PR は Draft pull request で作成する
 - レビュー可能になったら Ready for review に変更する
 
+## 画面を残すとき
+
+画面（直す前と後のスクリーンショット・動画など）を PR に残すかは、その都度決める（決まりにはしない）。残すときは、ブランチに画像を入れず、PR のコメントに添付する。
+
+- `gh pr comment <番号> --attach <ファイル>` で添付する。代わりの文（alt text）はパスのあとの `#` に続けて書く。何枚かあるときは `--attach` を繰り返す（1回で50個まで）
+- `--body-file` の本文に `![直す前](./before.png)` のように書いておくと、その参照がアップロードした先に書き換わる。本文が参照していないファイルは、本文の末尾に足される
+- `gh` の v2.99.0 以降が要る。`gh --version` で確かめ、古ければ `gh` を上げる
+- リポジトリへの push の権限が要る
+- 形式は PNG・JPEG・GIF・WebP・SVG・MP4・MOV・WebM。大きさの上限は、画像と GIF が 10 MB、動画が Free のプランで 10 MB・有料のプランで 100 MB
+- `gh pr create` と `gh pr edit` にも同じ `--attach` があるので、PR の本文に載せたいときはそちらを使う
+
+```bash
+# 直す前と後の2枚を、代わりの文を付けて添付する
+gh pr comment 123 --body-file /tmp/screens.md \
+  --attach './before.png#直す前の一覧' --attach './after.png#直したあとの一覧'
+```
+
+出典: [GitHub CLI の changelog（2026-09-01）](https://github.blog/changelog/2026-09-01-github-cli-media-in-issues-pull-requests-and-comments)・[Attaching files with GitHub CLI](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)・[gh pr comment のマニュアル](https://cli.github.com/manual/gh_pr_comment)
+
 ## コマンド例
 
 ```bash
