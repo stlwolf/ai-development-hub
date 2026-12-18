@@ -114,7 +114,7 @@ cmd_hint() {
       printf '    %s\n' "$(oe_agent_resume_hint codex "$workspace" "$lid" "$generation" "")"
       printf '  再開した会話で oe recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
     else
-      printf '  次にやること: claude --resume の一覧から会話を選び、resume したあと oe-recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
+      printf '  次にやること: claude --resume の一覧から会話を選び、resume したあと oe recover --lease %s を打ちます（統括なら owner が確かめて --owner-confirmed を付けます）。\n' "$lid"
     fi
   }
   _hint_one() { # <lid> <kind> <label> <gen> <bpid> <bst> <sid> <lws> [<agent>]
@@ -136,11 +136,11 @@ cmd_hint() {
     case "$st" in
       alive)
         printf '  状況: binding のプロセス（pid %s・開始 %s）は生きています。復帰は要りません。\n' "$bpid" "$bst"
-        printf '  次にやること: 応答しないなら、そのプロセスが止まっているかを画面で確かめます。閉じる前に oe-recover は打たないでください。\n' ;;
+        printf '  次にやること: 応答しないなら、そのプロセスが止まっているかを画面で確かめます。閉じる前に oe recover は打たないでください。\n' ;;
       dead)
         printf '  状況: binding のプロセス（pid %s・開始 %s）は生きていません。\n' "$bpid" "$bst"
         if [ -n "$sid" ]; then
-          printf '  次にやること: 新しいペインで次の1行を打ち、resume した会話に「復帰して」と頼みます（会話は oe-recover を打ちます）。\n'
+          printf '  次にやること: 新しいペインで次の1行を打ち、resume した会話に「復帰して」と頼みます（会話は oe recover を打ちます）。\n'
           printf '    %s\n' "$(oe_agent_resume_hint "$agent" "$lws" "$lid" "$gen" "$sid")"
           tname=""
           [ "$agent" = "claude" ] && tname="$(_title_of "$sid")"
@@ -219,13 +219,13 @@ SELF="${TMUX_PANE:-}"; ME_PID="$OE_AGENT_SELF_PID"; ME_SID="$OE_AGENT_SELF_SID"
 if [ -z "$SELF" ] || [ -z "$ME_PID" ] || [ -z "$ME_SID" ]; then
   sit "自分のペイン（TMUX_PANE=${SELF:-空}）・自分のエージェントの pid（${ME_PID:-空}・claude なら CLAUDE_PID、codex なら親をたどった codex の pid）・自分の session_id（${ME_SID:-空}・claude なら CLAUDE_CODE_SESSION_ID、codex なら CODEX_THREAD_ID）のどれかが分かりません。この verb は、resume したエージェントの Bash から、tmux のペインの中で打つものです。"
   notw "何も書いていません。"
-  next_ "統括（resume した会話）が、自分の Bash ツールから oe-recover を打ち直します。普通のシェルから打つのは oe-recover hint だけです。"
+  next_ "統括（resume した会話）が、自分の Bash ツールから oe recover を打ち直します。普通のシェルから打つのは oe recover hint だけです。"
   finish 2
 fi
 if ! ME_ST="$(oe_tpi_proc_started "$ME_PID")" || ! ME_COMM="$(oe_tpi_proc_comm "$ME_PID")"; then
   sit "自分のエージェント（${OE_AGENT_SELF:-不明}）のプロセス（pid ${ME_PID}）の開始時刻かコマンド名を読めませんでした。"
   notw "何も書いていません。"
-  next_ "統括が ps -p ${ME_PID} -o pid,lstart,command を打って、プロセスが見えるかを確かめます。見えれば oe-recover を打ち直します。"
+  next_ "統括が ps -p ${ME_PID} -o pid,lstart,command を打って、プロセスが見えるかを確かめます。見えれば oe recover を打ち直します。"
   finish 1
 fi
 ME_ST="$(_oe_tpi_norm "$ME_ST")"
@@ -238,7 +238,7 @@ case "$vrc" in
      finish 1 ;;
   *) sit "自分のペイン ${SELF} のフォアグラウンドのプロセスを確かめられませんでした（rc=${vrc}。tmux か ps の問い合わせが失敗しました）。本人を確かめられないペインを board と registry に書かないので、ここで止まります。"
      notw "何も書いていません。"
-     next_ "統括が tmux list-panes -a -F '#{pane_id} #{pane_tty}' と ps -p ${ME_PID} -o pid,lstart,command を打って、どちらも答えるかを確かめます。答えるようになったら oe-recover をもう一度打ちます。"
+     next_ "統括が tmux list-panes -a -F '#{pane_id} #{pane_tty}' と ps -p ${ME_PID} -o pid,lstart,command を打って、どちらも答えるかを確かめます。答えるようになったら oe recover をもう一度打ちます。"
      finish 1 ;;
 esac
 
@@ -256,7 +256,7 @@ if [ -n "$hit" ]; then
   if [ "$(printf '%s\n' "$hit" | grep -c .)" -ne 1 ]; then
     sit "自分の session_id（${ME_SID}）が、開いた lease の複数の場所に登録されています: $(printf '%s' "$hit" | tr '\n\t' ' :')。"
     notw "何も書いていません。"
-    next_ "統括が oe-lease show <lease_id> でそれぞれを見せ、owner がどれが自分の持ち場かを決めます。そのあと oe-recover --lease <lease_id> を打ちます。"
+    next_ "統括が oe lease show <lease_id> でそれぞれを見せ、owner がどれが自分の持ち場かを決めます。そのあと oe recover --lease <lease_id> を打ちます。"
     finish 1
   fi
   LID="${hit%%"$_OE_TPI_TAB"*}"; GEN="${hit#*"$_OE_TPI_TAB"}"; SRC="session_id の照合"
@@ -265,7 +265,7 @@ if [ -n "${OE_LEASE_ID:-}" ]; then
   if [ -n "$LID" ] && [ "$LID" != "$OE_LEASE_ID" ]; then
     sit "環境変数の OE_LEASE_ID（${OE_LEASE_ID}）と、自分の session_id が登録されている lease（${LID}）が違います。"
     notw "何も書いていません。"
-    next_ "統括が oe-lease show ${OE_LEASE_ID} と oe-lease show ${LID} を見せ、owner がどちらが自分の持ち場かを決めます。そのあと oe-recover --lease <lease_id> を打ちます。"
+    next_ "統括が oe lease show ${OE_LEASE_ID} と oe lease show ${LID} を見せ、owner がどちらが自分の持ち場かを決めます。そのあと oe recover --lease <lease_id> を打ちます。"
     finish 1
   fi
   [ -n "$LID" ] || { LID="$OE_LEASE_ID"; SRC="環境変数"; }
@@ -274,7 +274,7 @@ if [ -n "$LEASE_ARG" ]; then
   if [ -n "$LID" ] && [ "$LID" != "$LEASE_ARG" ]; then
     sit "--lease の値（${LEASE_ARG}）が、${SRC}で決まった lease（${LID}）と違います。"
     notw "何も書いていません。"
-    next_ "統括が --lease を外して oe-recover を打ち直すか、owner がどちらの持ち場かを決めます。"
+    next_ "統括が --lease を外して oe recover を打ち直すか、owner がどちらの持ち場かを決めます。"
     finish 1
   fi
   [ -n "$LID" ] || { LID="$LEASE_ARG"; SRC="--lease"; }
@@ -282,13 +282,13 @@ fi
 if [ -z "$LID" ]; then
   sit "自分の lease を決められませんでした。環境変数の OE_LEASE_ID が無く、自分の session_id（${ME_SID}）はどの開いた lease にも登録されていません。"
   notw "何も書いていません。"
-  next_ "owner が普通のシェルで oe-recover hint -w <workspace> を打ち、出た lease_id を統括に伝えます。統括は oe-recover --lease <lease_id> を打ちます（統括の lease なら、owner が確かめたうえで --owner-confirmed を付けます）。"
+  next_ "owner が普通のシェルで oe recover hint -w <workspace> を打ち、出た lease_id を統括に伝えます。統括は oe recover --lease <lease_id> を打ちます（統括の lease なら、owner が確かめたうえで --owner-confirmed を付けます）。"
   finish 1
 fi
 if ! CUR="$(oe_lease_get "$LID" 2>/dev/null)"; then
   sit "lease ${LID}（${SRC}で決めた）の記録がありません。"
   notw "何も書いていません。"
-  next_ "owner が oe-recover hint -w <workspace> で、いまある lease を確かめます。"
+  next_ "owner が oe recover hint -w <workspace> で、いまある lease を確かめます。"
   finish 1
 fi
 # 統括の lease なら、名前を読む前に記録の横のロックを待たずに試して持つ（#727・DJ-3 の「いつまで持つか」。登記を書き終える
@@ -303,14 +303,14 @@ if [ "$(printf '%s' "$CUR" | jq -r '.kind')" = "supervisor" ] && declare -F oe_r
     75) RN_STATE="$(oe_rename_state "$RN_WS" "$LID" busy)" || RN_STATE="" ;;
     *)  sit "lease ${LID} の統括の名前の付け替えの記録の横のロックを確かめられません（$(oe_supervisor_rename_journal lockfile "$RN_WS" "$LID" 2>/dev/null)）。"
         notw "何も書いていません。"
-        next_ "統括が、ロックのファイルの置き場（${RN_WS}/.oe/）を読み書きできるかを確かめてから、oe-recover をもう一度打ちます。"
+        next_ "統括が、ロックのファイルの置き場（${RN_WS}/.oe/）を読み書きできるかを確かめてから、oe recover をもう一度打ちます。"
         finish 1 ;;
   esac
   case "${RN_STATE%%$'\037'*}" in
     running|unknown)
       while IFS= read -r rnl; do [ -n "$rnl" ] && sit "$rnl"; done <<< "$(oe_rename_state_text "$RN_STATE")"
       notw "何も書いていません（binding も張り替えていません）。"
-      next_ "統括が、付け替えが終わるのを待つか、記録を確かめてから、oe-recover をもう一度打ちます。"
+      next_ "統括が、付け替えが終わるのを待つか、記録を確かめてから、oe recover をもう一度打ちます。"
       finish 1 ;;
   esac
   CUR="$(oe_lease_get "$LID" 2>/dev/null)" || { sit "lease ${LID} の記録を読み直せません。"; notw "何も書いていません。"; finish 1; }
@@ -330,7 +330,7 @@ fi
 if [ "$GEN" != "$CURGEN" ]; then
   sit "自分（${SRC}で決めた lease ${LID} の generation ${GEN}）は退任しています。いまの generation は ${CURGEN} です。交代のあとに前任の会話を resume した可能性があります。"
   notw "何も書いていません。統括の操作に進まないでください。"
-  next_ "owner が、いまの統括（generation ${CURGEN}）が生きているかを oe-tree --lease で確かめます。この会話は統括として使いません。"
+  next_ "owner が、いまの統括（generation ${CURGEN}）が生きているかを oe tree --lease で確かめます。この会話は統括として使いません。"
   finish 1
 fi
 if [ "$SRC" != "session_id の照合" ]; then
@@ -338,14 +338,14 @@ if [ "$SRC" != "session_id の照合" ]; then
   if [ "$(_realdir "$LWS")" != "$(_realdir "$WS")" ] || [ -z "$(_realdir "$WS")" ]; then
     sit "lease ${LID} の workspace（${LWS}）が、自分の workspace（${WS}）と一致しません。lease_id の読み違いか、別のリポジトリの持ち場です。"
     notw "何も書いていません。"
-    next_ "統括が lease_id を確かめるか、-w <workspace> を正しい値にして oe-recover を打ち直します。"
+    next_ "統括が lease_id を確かめるか、-w <workspace> を正しい値にして oe recover を打ち直します。"
     finish 1
   fi
   if [ "$KIND" = "supervisor" ] && [ "$CONFIRMED" -ne 1 ] &&
       { [ "$SRC" = "--lease" ] || [ "$OE_AGENT_SELF" = "codex" ]; }; then
     sit "統括の lease ${LID}（${LABEL}）に、記録に無い session_id（${ME_SID}）で名乗ろうとしています。"
     notw "何も書いていません。"
-    next_ "owner が、この会話が lease ${LID} の統括であることを確かめます。確かめたら統括が oe-recover --lease ${LID} --owner-confirmed を打ちます。"
+    next_ "owner が、この会話が lease ${LID} の統括であることを確かめます。確かめたら統括が oe recover --lease ${LID} --owner-confirmed を打ちます。"
     finish 1
   fi
 fi
@@ -368,7 +368,7 @@ if ! OE_LEASE_LOCK_RETRY="${OE_RECOVER_LOCK_RETRY:-10}" _oe_lease_lock "$RLOCK";
   owner="$(cat "${RLOCK}/pid" 2>/dev/null)" || owner=""
   sit "lease ${LID} の復帰が、ほかで走っています（復帰のロック ${RLOCK} の持ち主 pid ${owner:-不明}）。同じ会話から2回打ったか、同じ会話を2か所で resume しています。"
   notw "何も書いていません。"
-  next_ "統括が、前に打った oe-recover が終わるのを待ってから、もう一度打ちます。持ち主の pid が残り続けるなら、owner が ps -p ${owner:-<pid>} で確かめます。"
+  next_ "統括が、前に打った oe recover が終わるのを待ってから、もう一度打ちます。持ち主の pid が残り続けるなら、owner が ps -p ${owner:-<pid>} で確かめます。"
   finish 1
 fi
 trap '_oe_lease_unlock "$RLOCK"' EXIT
@@ -399,7 +399,7 @@ if [ -n "$BPID" ] && [ "$BPID" = "$ME_PID" ] && [ "$(_oe_tpi_norm "$BST")" = "$M
     fi
     if [ "$src2" -eq 0 ]; then wrote "自分の session_id（${ME_SID}）を lease ${LID} の generation ${GEN} に登録した。"
     else notw "自分の session_id の登録（rc=${src2}）。"; undone "register-session"
-         next_ "統括が oe-lease whoami を打ち、session_id がほかの lease に登録されていないかを確かめます。"; fi
+         next_ "統括が oe lease whoami を打ち、session_id がほかの lease に登録されていないかを確かめます。"; fi
   fi
 elif [ -n "$BPID" ]; then
   BSTATE="$(oe_tpi_proc_state "$BPID" "$BST")"
@@ -419,18 +419,18 @@ elif [ -n "$BPID" ]; then
       if [ -n "$found" ]; then
         sit "いまの binding（pid ${BPID}・開始 ${BST}）は、ペイン ${found} のフォアグラウンドで生きています。同じ会話を2か所で開いているか、前のプロセスが止まって残っています。"
         next_ "owner がペイン ${found} の画面を見て、止まっている（入力を受け付けない・同じ表示のまま）なら次を打って閉じます: tmux kill-pane -t ${found}"
-        next_ "閉じたあと、統括が oe-recover をもう一度打ちます。"
+        next_ "閉じたあと、統括が oe recover をもう一度打ちます。"
         next_ "ペイン ${found} がまだ作業を進めているなら、閉じずに、この会話（ペイン ${SELF}）のほうを閉じます。"
       else
         sit "いまの binding（pid ${BPID}・開始 ${BST}）は生きていますが、どのペインのフォアグラウンドにいるかを確かめられませんでした。ペインごと消えたのにプロセスが残ったか、background に移った可能性があります。"
         next_ "owner が次を打ち、プロセスが前の claude 本人か（開始時刻が ${BST} と同じか）を確かめます: ps -p ${BPID} -o pid,lstart,command"
-        next_ "本人で、止まっているなら owner が kill ${BPID} で閉じます（ペインの番号は確かめられないので出しません）。閉じたあと、統括が oe-recover をもう一度打ちます。"
+        next_ "本人で、止まっているなら owner が kill ${BPID} で閉じます（ペインの番号は確かめられないので出しません）。閉じたあと、統括が oe recover をもう一度打ちます。"
       fi
       finish 1 ;;
     *)
       sit "いまの binding（pid ${BPID}・開始 ${BST:-記録なし}）のプロセスが生きているかを確かめられませんでした（ps の問い合わせが失敗したか、開始時刻が記録に無い）。"
       notw "lease の記録・board・registry のどれも書き換えていません（分からないときは張り替えない決まり）。"
-      next_ "owner が ps -p ${BPID} -o pid,lstart,command を打って、プロセスがあるかを確かめます。無ければ統括が oe-recover をもう一度打ちます。あれば、上の「生きている」の場合と同じく、止まっているかを確かめてから閉じます。"
+      next_ "owner が ps -p ${BPID} -o pid,lstart,command を打って、プロセスがあるかを確かめます。無ければ統括が oe recover をもう一度打ちます。あれば、上の「生きている」の場合と同じく、止まっているかを確かめてから閉じます。"
       finish 1 ;;
   esac
 else
@@ -445,15 +445,15 @@ if [ "$NEED_CLAIM" -eq 1 ]; then
        if declare -F oe_event_lease_bound >/dev/null 2>&1; then oe_event_lease_bound "$SELF" "$LID" "$GEN" rebind "$LABEL" || true; fi ;;
     3|5) sit "lease ${LID} は、読んでから書くまでのあいだに、ほかのプロセスに書き換えられました（rc=${crc}）。同じ会話を2か所で resume した可能性があります。"
          notw "何も書いていません（取り合いに負けました）。"
-         next_ "統括が oe-tree --lease で lease ${LID} の行を見て、ほかのペインがこの持ち場の統括として生きていれば、この会話は統括として使いません。生きていなければ oe-recover をもう一度打ちます。"
+         next_ "統括が oe tree --lease で lease ${LID} の行を見て、ほかのペインがこの持ち場の統括として生きていれば、この会話は統括として使いません。生きていなければ oe recover をもう一度打ちます。"
          finish 1 ;;
     8) sit "自分の session_id（${ME_SID}）が、ほかの開いた lease か、この lease の別の generation に登録されています。"
        notw "何も書いていません。"
-       next_ "統括が oe-lease whoami を打ち、owner がどちらの持ち場かを決めます。"
+       next_ "統括が oe lease whoami を打ち、owner がどちらの持ち場かを決めます。"
        finish 1 ;;
     *) sit "binding を張り替えられませんでした（rc=${crc}）。"
        notw "何も書いていません。"
-       next_ "統括が oe-lease show ${LID} の内容を owner に見せ、owner が判断します。"
+       next_ "統括が oe lease show ${LID} の内容を owner に見せ、owner が判断します。"
        finish 1 ;;
   esac
 fi
@@ -474,7 +474,7 @@ still_mine() {
 lost_binding() {
   sit "工程の途中で、lease ${LID} の binding が自分でなくなりました（ほかのプロセスが張り替えたか、交代で generation が進んだか、lease が閉じられました）。"
   notw "これより後の board と registry の書き込みはしていません。"
-  next_ "統括が oe-tree --lease で lease ${LID} の行を見ます。ほかのペインが統括として生きていれば、この会話は統括として使いません。"
+  next_ "統括が oe tree --lease で lease ${LID} の行を見ます。ほかのペインが統括として生きていれば、この会話は統括として使いません。"
   undone "binding が自分でなくなった"
   emit_and_finish
 }
@@ -501,7 +501,7 @@ emit_and_finish() {
 if [ "${RN_STATE%%$'\037'*}" = "stopped" ]; then
   while IFS= read -r rnl; do [ -n "$rnl" ] && sit "$rnl"; done <<< "$(oe_rename_state_text "$RN_STATE")"
   notw "board と registry（統括の名前の付け替えが途中なので書かない）。"
-  next_ "統括が付け替えを戻すか終えたあと、出たパスの席の宣言を --board に渡して oe-recover をもう一度打ちます。"
+  next_ "統括が付け替えを戻すか終えたあと、出たパスの席の宣言を --board に渡して oe recover をもう一度打ちます。"
   undone "rename"
   emit_and_finish
 fi
@@ -515,30 +515,30 @@ if [ "$KIND" = "supervisor" ]; then
   if [ -z "$BOARD" ]; then
     sit "board の場所が分からないので、現統括の表示を書き換えていません。"
     notw "board（場所が分からない）。"
-    next_ "統括が oe-recover --board <board のパス> をもう一度打ちます（OE_BOARD_FILE でも渡せます）。"
+    next_ "統括が oe recover --board <board のパス> をもう一度打ちます（OE_BOARD_FILE でも渡せます）。"
     undone "board"
   elif [ -n "$RN_MOVED" ]; then
     # 付け替えで閉じた置き場の席の宣言（#727・DJ-10）。在っても無くても書き換えない（古いパスに作り直された形も止める）。
     RN_MOVED="${RN_MOVED%x}"; RN_MOVED="${RN_MOVED%$'\n'}"
     if [ -n "$RN_MOVED" ]; then
       sit "board（${BOARD}）は、統括の名前の付け替えで移りました。新しい席の宣言は ${RN_MOVED} です。"
-      next_ "統括が oe-recover --board ${RN_MOVED} をもう一度打ちます。"
+      next_ "統括が oe recover --board ${RN_MOVED} をもう一度打ちます。"
     else
       sit "board（${BOARD}）の置き場は、統括の名前の付け替えで閉じています。新しい席の宣言のパスは、閉じた印から読めませんでした。"
-      next_ "統括が .oe/supervisors/<新しい名前>/ の席の宣言を --board に渡して、oe-recover をもう一度打ちます。"
+      next_ "統括が .oe/supervisors/<新しい名前>/ の席の宣言を --board に渡して、oe recover をもう一度打ちます。"
     fi
     notw "board（付け替えで閉じた置き場なので書き換えない）。"
     undone "board"
   elif [ ! -r "$BOARD" ] || [ ! -w "$BOARD" ]; then
     sit "board（${BOARD}）を読めないか書けません。"
     notw "board（読み書きできない）。"
-    next_ "統括が board の権限を確かめてから、oe-recover をもう一度打ちます。"
+    next_ "統括が board の権限を確かめてから、oe recover をもう一度打ちます。"
     undone "board"
   elif ! oe_supervisor_board_matches "$BOARD" "$SNAME" "$LWS" 2>/dev/null; then
     # 席の宣言の置き場と lease の統括の名前が合わない（#671 DJ-16）。別の統括の席の宣言を書き換えると、その統括の席を奪う。
     sit "board（${BOARD}）は、この lease（${LID}）の統括の席の宣言ではありません（統括の名前と席の宣言の置き場が合わない）。"
     notw "board（別の統括の席の宣言なので書き換えない）。"
-    next_ "統括が自分の席の宣言のパスを確かめ（名前のある統括は .oe/supervisors/<名前>/ の中）、oe-recover --board <自分の席の宣言> をもう一度打ちます。"
+    next_ "統括が自分の席の宣言のパスを確かめ（名前のある統括は .oe/supervisors/<名前>/ の中）、oe recover --board <自分の席の宣言> をもう一度打ちます。"
     undone "board"
   else
     declared="$(oe_seat_resolve "$BOARD")"
@@ -547,7 +547,7 @@ if [ "$KIND" = "supervisor" ]; then
     elif [ -z "$declared" ]; then
       sit "board（${BOARD}）に「現統括:」の行か、その行のペインが見つかりません。"
       notw "board（現統括の行が無い）。"
-      next_ "統括が board に「現統括: \`${SELF}\`」の行を足してから、oe-recover をもう一度打ちます。"
+      next_ "統括が board に「現統括: \`${SELF}\`」の行を足してから、oe recover をもう一度打ちます。"
       undone "board"
     else
       still_mine || lost_binding
@@ -562,10 +562,10 @@ if [ "$KIND" = "supervisor" ]; then
              fi ;;
         3) sit "board の現統括の表示が、確かめてから書くまでのあいだに ${declared} から動きました。"
            notw "board（席が動いた）。"
-           next_ "統括が board の「現統括:」の行を見て、oe-recover をもう一度打ちます。"
+           next_ "統括が board の「現統括:」の行を見て、oe recover をもう一度打ちます。"
            undone "board" ;;
         4) notw "board（いま別のプロセスが書き換えている）。"
-           next_ "統括が少し待ってから oe-recover をもう一度打ちます。"
+           next_ "統括が少し待ってから oe recover をもう一度打ちます。"
            undone "board" ;;
         *) notw "board（書き換えられない・rc=${src}）。"
            next_ "統括が board の「現統括:」の行の形を確かめます。"
@@ -579,7 +579,7 @@ fi
 if [ -z "$SPID" ] || [ -z "${OE_DELEGATE_STATE_DIR:-}" ]; then
   sit "tmux の server の pid か registry の置き場が分からないので、registry を書いていません。"
   notw "registry。"
-  next_ "統括が tmux のペインの中で oe-recover を打ち直します。"
+  next_ "統括が tmux のペインの中で oe recover を打ち直します。"
   undone "registry"
 else
   # 自分の行
@@ -636,7 +636,7 @@ else
       rrc=$?
       sit "子 ${clabel}（lease ${clid}）のいまのペインを引けません（rc=${rrc}。子が落ちているか、まだ heartbeat を書いていません）。"
       notw "registry の子 ${clabel} の行。"
-      next_ "子 ${clabel} が落ちていれば、owner が oe-recover hint --all -w ${WS} で出るコマンドで子を resume し、子に「復帰して」と頼みます。子の oe-recover は親（あなた）のペインを引いて自分の行を書きます。"
+      next_ "子 ${clabel} が落ちていれば、owner が oe recover hint --all -w ${WS} で出るコマンドで子を resume し、子に「復帰して」と頼みます。子の oe-recover は親（あなた）のペインを引いて自分の行を書きます。"
       undone "registry-child"
     fi
   done
@@ -656,7 +656,7 @@ if [ -n "$SPID" ] && [ -n "${OE_DELEGATE_STATE_DIR:-}" ] && [ -d "$OE_DELEGATE_S
     # 親のペインが生きていない子だけを出す（生きた別の統括の子は出さない）
     if oe_tpi_pane_foreground "$rpar" >/dev/null 2>&1; then continue; fi
     sit "古い子 ${rl}（${rp}）は lease の記録を持たず、報告の宛先が前のペイン ${rpar} のままです。"
-    next_ "統括が子 ${rl} の様子を見て、宛先を伝えるなら次を打ちます: oe-send ${rp} '統括は ${SELF} に移った。報告はここへ送って'"
+    next_ "統括が子 ${rl} の様子を見て、宛先を伝えるなら次を打ちます: oe send ${rp} '統括は ${SELF} に移った。報告はここへ送って'"
   done
 fi
 
@@ -722,14 +722,14 @@ if rp="$(OE_LEASE_SERVER_PID="$SPID" oe_lease_resolve_pane "$LID" 2>/dev/null)" 
   sit "検算: lease ${LID} からペインを引くと自分（${SELF}）が返ります（子の報告はここへ届きます）。"
 else
   sit "検算: lease ${LID} からペインを引いて自分を確かめられませんでした（未確認）。新しいペインで heartbeat がまだ書かれていない可能性があります。失敗にはしません。"
-  next_ "統括が数十秒あとに oe-lease resolve ${LID} を打ち、${SELF} が返ることを確かめます。"
+  next_ "統括が数十秒あとに oe lease resolve ${LID} を打ち、${SELF} が返ることを確かめます。"
 fi
 if [ -x "$OE_RECOVER_TREE" ]; then
   tline="$("$OE_RECOVER_TREE" --lease 2>/dev/null | grep -F "lease ${LID}" | head -1)" || tline=""
   case "$tline" in
-    *" alive "*) sit "検算: oe-tree --lease の自分の行は alive です。" ;;
-    "") sit "検算: oe-tree --lease に自分の行が出ませんでした。"; undone "verify-tree" ;;
-    *) sit "検算: oe-tree --lease の自分の行が alive ではありません: ${tline}"; undone "verify-tree" ;;
+    *" alive "*) sit "検算: oe tree --lease の自分の行は alive です。" ;;
+    "") sit "検算: oe tree --lease に自分の行が出ませんでした。"; undone "verify-tree" ;;
+    *) sit "検算: oe tree --lease の自分の行が alive ではありません: ${tline}"; undone "verify-tree" ;;
   esac
 fi
 

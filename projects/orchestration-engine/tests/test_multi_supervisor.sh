@@ -485,7 +485,7 @@ ck  "(14) take: lease を進めない" "$G0" "$(jq -r '.current_generation' "$OE
 ck  "(14) take: 席の宣言を書き換えない" "$S0" "$(sha "$RD/START-HERE.md")"
 ck  "(14) take: 登記を書かない" "no" "$(yn "$REG61")"
 ckc "(14) take: 後継は付け替えを打てないので、前任に打ってもらうよう出す" "$o" "後継はこの付け替えを打てません。前任に oe register rename --name sigma"
-ckc "(14) take: owner に確かめて lease を自分に結ぶ道を出す" "$o" "oe-lease bind --owner-confirmed ${LR}"
+ckc "(14) take: owner に確かめて lease を自分に結ぶ道を出す" "$o" "oe lease bind --owner-confirmed ${LR}"
 rm -f "$RJ"; hold14
 rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?
 ck  "(14) take: ロックをほかが持っていれば exit 1 で lease を進めない" "1:$G0" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"

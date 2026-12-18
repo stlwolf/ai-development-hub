@@ -284,7 +284,7 @@ ckc "stopped の文は元と新しい名前を出す（名前の無い元は「�
 ckc "stopped の文は打ち直す行を出す" "$txt" "oe register rename --name engine --board /w/.oe/START-HERE.md を打つと、もとの名前に戻すか、付け替えを終えます"
 ttxt="$(oe_rename_state_text "$(oe_rename_state "$SW" "$L1")" take)"
 ckc "take の文は前任に打ってもらうよう出す" "$ttxt" "後継はこの付け替えを打てません。前任に oe register rename --name engine"
-ckc "take の文は owner に確かめて bind する道を出す" "$ttxt" "oe-lease bind --owner-confirmed ${L1}"
+ckc "take の文は owner に確かめて bind する道を出す" "$ttxt" "oe lease bind --owner-confirmed ${L1}"
 oe_supervisor_rename_journal update "$SW" "$L1" '{"nonce":"n1","phase":"committed","old_name":"","new_name":"engine","board":"/w/.oe/START-HERE.md","pid":4242}' >/dev/null
 ck "段 committed も stopped" "stopped" "$(st_of "$SW" "$L1")"
 oe_supervisor_rename_journal update "$SW" "$L1" '{"nonce":"n1","phase":"closed","old_name":"alpha","new_name":"beta","board":"/w/.oe/supervisors/alpha/START-HERE.md","pid":4242}' >/dev/null

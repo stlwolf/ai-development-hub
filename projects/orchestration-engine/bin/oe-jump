@@ -111,7 +111,7 @@ _oe_jump_tmux() {
     return 2
   fi
   if ! printf '%s\n' "$live" | grep -qxF "$pane"; then
-    echo "oe-jump: target tmux pane not found: ${pane} (try: oe-list)" >&2
+    echo "oe-jump: target tmux pane not found: ${pane} (try: oe list)" >&2
     return 1
   fi
   local meta sid wid
@@ -192,7 +192,7 @@ if [[ "$HAVE_ARG" -eq 0 ]]; then
     TARGET="$(head -n 1 "$OE_JUMP_STATE_FILE" 2>/dev/null)"
   fi
   if [[ -z "$TARGET" ]]; then
-    echo "oe-jump: no target given and no recorded target to replay (pass %N / #N, or run 'oe-jump --record <target>' first)" >&2
+    echo "oe-jump: no target given and no recorded target to replay (pass %N / #N, or run 'oe jump --record <target>' first)" >&2
     exit 1
   fi
   REPLAYED=1

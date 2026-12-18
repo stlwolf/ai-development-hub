@@ -50,7 +50,7 @@ MESSAGE="${1:-}"
 PARENT_PANE="${PARENT_TMUX_PANE:-}"
 
 [[ -n "$PARENT_PANE" ]] || {
-  echo "oe-report: parent pane not found — set PARENT_TMUX_PANE or run via oe-delegate" >&2
+  echo "oe-report: parent pane not found — set PARENT_TMUX_PANE or run via oe delegate" >&2
   exit 1
 }
 

@@ -760,7 +760,7 @@ ck "create --root: 断ったときは lease を作らない" "$n0" "$(nfiles)"
 ck "create --root: 目的ごとに打つものを出す" "3" "$(printf '%s' "$out" | grep -c '^  - ' || true)"
 out="$("$OE_LEASE_BIN" create --kind supervisor --label cockpit -w "$WE" 2>&1)" && r=0 || r=$?
 ck "create --kind supervisor: 名前が要るワークスペースでは exit 11" "11" "$r"
-ck "create --kind supervisor: --root --name を案内する" "1" "$(printf '%s' "$out" | grep -c 'oe-lease create --root --label cockpit --name' || true)"
+ck "create --kind supervisor: --root --name を案内する" "1" "$(printf '%s' "$out" | grep -c 'oe lease create --root --label cockpit --name' || true)"
 ck "create --kind delegation は変わらない" "0" "$(rc_of "$OE_LEASE_BIN" create --label '#10' -w "$WE")"
 ck "create --root --name は作れる" "enc" "$(oe_lease_get "$(CLAUDE_PID=702 CLAUDE_CODE_SESSION_ID=sid-e2 "$OE_LEASE_BIN" create --root --label cockpit -w "$WE" --name enc)" | jq -r '.supervisor_name')"
 WN3="$_TMP_DIR/ws-n3"; mkdir -p "$WN3/.oe"
