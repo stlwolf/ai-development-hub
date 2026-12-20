@@ -139,8 +139,8 @@ while IFS=$'\t' read -r pointer op handler src_file src_pointer; do
         fi
         # 値が null であることと、パスが無いことを区別する。区別しないと、
         # 正本に置いた null を適用できない。
-        # object の値は括弧で囲む。jq 1.8 より前は、値に or などの演算子を
-        # 囲まずに書くと構文エラーになる（#805）。
+        # object の値は括弧で囲む。囲まない `or` は jq 1.8 より前で構文エラーになり、
+        # ここが「読めません」で止まっていた（#805）。
         # shellcheck disable=SC2016  # jq プログラムなのでシェルに展開させない
         if ! probe="$(jq -c --arg p "${src_pointer}" '
               def ptr2path($p): if $p == "" then []

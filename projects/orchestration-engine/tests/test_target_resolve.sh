@@ -149,7 +149,7 @@ fake_proc_del 902; fake_proc_add 950 'Sat Nov  7 12:00:00 2026' claude ttys002 9
 send "$C2" "hi"
 ck  "(1) フォアグラウンドのプロセスが違えば 5" "5" "$RC"
 ckc "(1) 理由を言う" "$OUT" "binding（pid と開始時刻）と一致しません"
-ckc "(1) 逃げ道を言う" "$OUT" "oe-send %N"
+ckc "(1) 逃げ道を言う" "$OUT" "oe send %N"
 ck  "(1) 送らない" "0" "$(grep -c -- '-l' "$SENT" || true)"
 reset_proc
 mv "$OE_HEARTBEAT_DIR/sid-c2.json" "$_TMP_DIR/away.json"

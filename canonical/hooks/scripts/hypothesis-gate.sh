@@ -7,10 +7,18 @@ set -euo pipefail
 # 外部要因（インフラ差異等）の結論へ進む前に「入力→出力のコードパスに未読区間が無いか」
 # を確認するよう促す（code-path-exhaustion #78）。ブロックはしない（compliance はモデル依存）。
 # N=3 は暫定値（出自 spec は「N 個」としか言っていない）。
+#
+# 通知は hookSpecificOutput.additionalContext で出す（#802）。PostToolUse で止めずに
+# Claude へ文を渡せるのはこの項目で、ツールの結果の隣に system reminder として入る
+# （公式 hooks の「Add context for Claude」節）。以前の {"user_message":…} は Claude Code の
+# 項目ではなく、無視されて届いていなかった。文は公式の勧めに合わせ、命令でなく事実を述べる形にする。
 
 THRESHOLD=3
 
-notify() { jq -n --arg msg "$1" '{"user_message":$msg}'; exit 0; }
+notify() {
+  jq -cn --arg msg "$1" '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:$msg}}'
+  exit 0
+}
 silent_exit() { exit 0; }
 
 main() {
@@ -37,10 +45,9 @@ main() {
 
   if (( count >= THRESHOLD )); then
     touch "$marker" 2>/dev/null || true
-    notify "[hypothesis-gate] 仮説が ${THRESHOLD} 個以上たまりました（tmp/hypothesis-*.md）。
-
-外部要因（インフラ差異等）の結論へ進む前に確認: 入力→出力のコードパスに未読区間は無いか。
-未読が残るなら、code-path-exhaustion / persistent-exploration の突破口チェックリストでコード側を尽くしてから外部仮説へ。"
+    notify "[hypothesis-gate] tmp/hypothesis-*.md の仮説が ${THRESHOLD} 個以上になった。
+code-path-exhaustion のスキルの決まりでは、外部要因（インフラの差異など）の結論へ進む前に、入力から出力までのコードパスに未読の区間が残っていないかを確かめる。
+未読の区間が残っているときは、code-path-exhaustion と persistent-exploration の突破口のチェックリストでコードの側を読み切ってから、外部の仮説へ進む。"
   fi
 
   silent_exit

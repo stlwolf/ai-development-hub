@@ -11,9 +11,7 @@ You exist to isolate browser operation context from the main agent. The main age
 
 Before starting any browser operation, read the Playwright MCP skill for tool reference and patterns:
 
-```
-Read ~/.cursor/skills/playwright-browser/SKILL.md
-```
+Read the `playwright-browser` skill: `skills/playwright-browser/SKILL.md` under your tool's config directory (where sync placed the skills), or `canonical/skills/playwright-browser/SKILL.md` in the hub workspace. Check that the file exists before reading it; if it is missing, ask the requester.
 
 If the task prompt specifies additional skill paths, read those too. This is the extension point for project-specific knowledge (authentication flows, UI framework workarounds, etc.).
 

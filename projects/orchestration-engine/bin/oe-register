@@ -539,7 +539,7 @@ fi
 
 # ============================================================================
 # link
-is_live "$TARGET" || { echo "oe-register: target ${TARGET} is not a live pane (try: oe-list)" >&2; exit 1; }
+is_live "$TARGET" || { echo "oe-register: target ${TARGET} is not a live pane (try: oe list)" >&2; exit 1; }
 
 # 輪の guard（#510）: 横取りの guard より先に見る（target が生きた別親の子でも、案内が --force に向かないように）。
 if cyc="$(self_ancestor_chain "$TARGET")"; then

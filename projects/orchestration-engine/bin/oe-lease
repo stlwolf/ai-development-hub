@@ -109,7 +109,7 @@ case "$cmd" in
       [ -z "$parent" ] || { err "--root は --parent と一緒に使えません"; exit 2; }
       rc=0; self_proc || rc=$?; [ "$rc" -eq 0 ] || exit "$rc"
       if oe_lease_find_by_session "$SELF_SID" >/dev/null 2>&1; then
-        err "session_id ${SELF_SID} は、もう開いた lease に登録されています（oe-lease whoami で確かめてください）"; exit 8
+        err "session_id ${SELF_SID} は、もう開いた lease に登録されています（oe lease whoami で確かめてください）"; exit 8
       fi
     fi
     if [ "$root" -eq 1 ]; then

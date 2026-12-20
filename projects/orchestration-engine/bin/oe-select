@@ -92,7 +92,7 @@ while IFS= read -r line; do
 done <<< "$LIST"
 
 if [[ ${#CANDIDATES[@]} -eq 0 ]]; then
-  echo "oe-select: no candidate panes (try: oe-list, or --include-self)" >&2
+  echo "oe-select: no candidate panes (try: oe list, or --include-self)" >&2
   exit 1
 fi
 

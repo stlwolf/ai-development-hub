@@ -190,9 +190,12 @@ ck "未解決ラベル → exit 1" "1" "$rc"
 echo "[8] %99 がライブに無い → exit 1"
 export MOCK_LIVE_PANES="%1 %5"
 reset_logs
-rc=0; "$JUMP" "%99" >/dev/null 2>&1 || rc=$?
+rc=0; out="$("$JUMP" "%99" 2>&1 >/dev/null)" || rc=$?
 ck "ペイン無し → exit 1" "1" "$rc"
 ck "select-pane は呼ばれない" "no" "$(has_line "$(tmux_log)" 'select-pane')"
+# 案内は入口 oe から呼ぶ形で出す（素の oe-list は PATH に無い・#621）
+ck "一覧の見方を 'oe list' で案内" "yes" "$(has_line "$out" 'try: oe list')"
+ck "素の 'oe-list' では案内しない" "no" "$(has_line "$out" 'oe-list')"
 
 # ----------------------------------------------------------------------------
 # [9] record → replay（無引数）: #142 を記録 → 無引数で %5 へ focus
@@ -217,8 +220,9 @@ rm_fixture_142
 echo "[10] 無引数 + 記録なし → exit 1"
 export MOCK_LIVE_PANES="%1 %5"
 reset_record; reset_logs
-rc=0; "$JUMP" >/dev/null 2>&1 || rc=$?
+rc=0; out="$("$JUMP" 2>&1 >/dev/null)" || rc=$?
 ck "replay 対象なし → exit 1" "1" "$rc"
+ck "記録の仕方を 'oe jump --record' で案内" "yes" "$(has_line "$out" "run 'oe jump --record <target>' first")"
 
 # ----------------------------------------------------------------------------
 # [11] --record 検証: 裸整数 → exit 2 / target なし → exit 2 / --print 併用 → exit 2

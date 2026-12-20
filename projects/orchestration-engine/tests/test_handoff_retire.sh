@@ -184,7 +184,7 @@ set -e
 ck  "0 で終わる"            "0" "$rc1"
 ckc "閉じてよいと言う"      "$out1" "判定: 閉じてよい"
 ckc "下見だと言う"          "$out1" "下見なので何もしていません"
-ckc "次の一手を出す"        "$out1" "oe-handoff retire --execute"
+ckc "次の一手を出す"        "$out1" "oe handoff retire --execute"
 ck  "kill-pane を呼ばない"  "0" "$(grep -c 'kill-pane' "$CALL_LOG" | tr -d ' ')"
 ck  "前任はまだ生きている"  "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 
@@ -213,8 +213,23 @@ echo "[3] 生きた委譲子が居ても閉じる（owner 裁定 2026-09-13）"
 # 止めているほうが不具合だという裁定で要求をやめた。数えて出し、穴の在り処を明示して閉じる。
 mk_child "%12" "%10"; printf '%%12\n' >> "$ALIVE"
 set +e
-out3="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc3=$?
+# 入口 oe が PATH に在るかで案内の形が変わるので、oe だけを隠した PATH で走らせる（#621）。
+# oe と同じディレクトリにある jq などは残すため、そのディレクトリは oe を除いた写し
+# （ほかの実行ファイルへの symlink を並べたもの）に差し替える。
+PATH_NO_OE=""; _shadow_n=0
+IFS=: read -r -a _path_dirs <<< "$PATH"
+for _d in "${_path_dirs[@]}"; do
+  if [ -x "$_d/oe" ]; then
+    _shadow_n=$((_shadow_n + 1)); _s="$_TMP_DIR/path-no-oe-$_shadow_n"; mkdir -p "$_s"
+    for _f in "$_d"/*; do [ "${_f##*/}" = oe ] || ln -s "$_f" "$_s/${_f##*/}"; done
+    _d="$_s"
+  fi
+  PATH_NO_OE="${PATH_NO_OE:+$PATH_NO_OE:}$_d"
+done
+out3="$(PATH="$PATH_NO_OE" "$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc3=$?
 set -e
+ck  "隠した PATH では oe が見えず jq は見える" "no:yes" \
+  "$( (PATH="$PATH_NO_OE"; command -v oe >/dev/null && echo yes || echo no) ):$( (PATH="$PATH_NO_OE"; command -v jq >/dev/null && echo yes || echo no) )"
 ck  "0 で終わる"            "0" "$rc3"
 ckc "件数を言う"            "$out3" "生きた委譲子が 1 件ある"
 ckc "閉じない理由にしない"  "$out3" "閉じない理由にはしない"
@@ -225,9 +240,11 @@ ckc "挨拶では塞がらないと出す" "$out3" "挨拶では塞がりませ�
 # **停止の直後がつけかえの打ち時である。** 前任が生きているうちは guard が拒むので、
 # ここでしか打てない。間が空くほど %N が別のペインへ再利用される窓が広がる。
 ckc "つけかえを打つよう案内する" "$out3" "いま打つこと: 引き受けた子の登記を自分の下へつけかえる"
-# **素の名前では案内しない。** oe-register は PATH に無いので、そのまま打てる形で出す。
-ckc "打つ verb を出す"           "$out3" "oe-register link"
-ckc "解決できるパスで出す"       "$out3" "bin/oe-register link"
+# **素の名前では案内しない。** oe-register は PATH に無いので、入口 oe から呼ぶ形で出す。
+# 入口が PATH に無いときは、隣の bin/oe を指す（#621）。
+ckc "打つ verb を出す"           "$out3" "oe register link"
+ckc "解決できるパスで出す"       "$out3" "bin/oe register link"
+ck  "PATH に無い oe-register の名前で出さない" "0" "$(printf '%s\n' "$out3" | grep -c 'oe-register link' | tr -d ' ')"
 ckc "間を空けるなと言う"         "$out3" "間に別の作業を挟まないでください"
 ckc "検算の見方を出す"           "$out3" "root の本数では見ません"
 ck  "前任は閉じた"          "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
@@ -245,7 +262,7 @@ nck "居ないとは言わない"  "$out4" "前任に生きた委譲子は居な
 # 「確かめられていない」が「つけかえ不要」に化ける（設計SO の指摘・2026-09-14）。
 ckc "unknown でもつけかえを案内する" "$out4" "いま打つこと: 引き受けた子の登記を自分の下へつけかえる"
 ckc "誰を引き受けたか不明だと断る"   "$out4" "誰を引き受けたかは数え直せていません"
-ckc "拾い方を示す"                   "$out4" "oe-tree で前任の下を拾ってから"
+ckc "拾い方を示す"                   "$out4" "oe tree で前任の下を拾ってから"
 nck "居ない前提の文面にしない"       "$out4" "上に挙げた子の pane ごとに"
 ck  "前任は閉じた"        "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"

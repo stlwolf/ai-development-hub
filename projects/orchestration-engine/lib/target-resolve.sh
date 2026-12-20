@@ -72,7 +72,7 @@ _oe_target_from_lease() {
     *) OE_TARGET_WHY="unknown"; why="ペインかプロセスを確かめられません（rc=${rc}）" ;;
   esac
   _oe_target_say "${shown}: lease ${id}（generation ${gen}）の宛先の本人を確かめられないので、送りません（${why}）"
-  _oe_target_say "  生のペイン番号で送るなら oe-send %N を使ってください。記録は oe-lease show ${id} で確かめられます"
+  _oe_target_say "  生のペイン番号で送るなら oe send %N を使ってください。記録は oe lease show ${id} で確かめられます"
   return 5
 }
 
@@ -125,7 +125,7 @@ oe_target_resolve() {
   fi
   if [ "$n" -gt 1 ]; then
     _oe_target_say "${target}: ラベルが合う lease が ${n} 件あり、1つに決まりません: $(printf '%s' "$bound" | tr '\n' ' ')"
-    _oe_target_say "  lease_id か生のペイン番号で送ってください（oe-lease show で確かめられます）"
+    _oe_target_say "  lease_id か生のペイン番号で送ってください（oe lease show で確かめられます）"
     return 1
   fi
   # lease の記録で引けない。移行のあいだだけ古い引き方に落とす（Q77）。
@@ -146,7 +146,7 @@ oe_target_resolve_parent() {
     # いるので、本人を確かめないまま前任へ送ることになる（Copilot の指摘・PR #588）。落とすのは、正しく
     # 読めた記録に親が書かれていないときだけにする。
     if ! cur="$(oe_lease_get "$OE_LEASE_ID" 2>/dev/null)"; then
-      _oe_target_say "自分の lease ${OE_LEASE_ID} の記録を読めないので、送りません。oe-lease show ${OE_LEASE_ID} で確かめ、宛先を明示して送ってください"
+      _oe_target_say "自分の lease ${OE_LEASE_ID} の記録を読めないので、送りません。oe lease show ${OE_LEASE_ID} で確かめ、宛先を明示して送ってください"
       return 2
     fi
     if ! parent="$(printf '%s' "$cur" | jq -er '.parent_lease_id // ""' 2>/dev/null)" && [ "$(printf '%s' "$cur" | jq -r 'has("parent_lease_id")' 2>/dev/null)" != "true" ]; then

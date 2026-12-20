@@ -338,7 +338,7 @@ if [[ "$PICK" -eq 1 ]]; then
       [[ "$_l" == %[0-9]*$'\t'* ]] && CANDS+=("$_l")
     done < <("$OE_TREE_SELF" --pick-list)
     if [[ ${#CANDS[@]} -eq 0 ]]; then
-      echo "oe-tree: no spawn nodes to pick (see notes above; try: oe-tree)" >&2
+      echo "oe-tree: no spawn nodes to pick (see notes above; try: oe tree)" >&2
       pick_hold
       exit 1
     fi

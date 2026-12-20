@@ -211,7 +211,7 @@ ckc "機構では塞がらないと言う"         "$out3" "PARENT_TMUX_PANE は
 # **登記のつけかえは宛先の通知とは別の工程である。** 片方をやっても他方は動かない。
 # 一覧を出すだけだと「見せられた＝処理された」と読まれる（実地で統括が飛ばした）。
 ckc "登記のつけかえが未了だと言う"     "$out3" "登記を自分の下へつけかえていない"
-ckc "打つ verb を言う"                 "$out3" "oe-register link"
+ckc "打つ verb を言う"                 "$out3" "oe register link"
 ckc "打ち時が retire のあとだと言う"   "$out3" "retire --execute\` のあと"
 ckc "席は動いた"            "$out3" "board の宣言を自分（%11）へ張り替えた"
 ck  "board は書き換わった"  "%11" "$(oe_seat_resolve "$BOARD")"

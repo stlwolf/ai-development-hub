@@ -7,7 +7,7 @@ description: Playwright MCPでブラウザ操作・DOM調査・UI検証を行う
 
 ## スキルメタデータ
 
-- このスキルファイルの配置先: `~/.cursor/skills/playwright-browser/`
+- このスキルファイルの配置先: そのエージェントの設定の置き場（sync が配った先）の `skills/playwright-browser/`。hub のワークスペースでは `canonical/skills/playwright-browser/`
 - 同ディレクトリ構成:
   - `SKILL.md`（本ファイル）
   - `scripts/intercept-api.js`（APIインターセプトスクリプト）
@@ -144,7 +144,7 @@ snapshot が返す `ref` は操作のたびに変わる。**操作前に必ず�
 `browser_network_requests` はURL/ステータスのみ。レスポンスボディが必要な場合は、fetch/XHRをインターセプトする。APIを直接fetchするのではなく、ブラウザが通常行うリクエストをキャプチャする方式。認証の問題を回避できる。
 
 1. [scripts/intercept-api.js](scripts/intercept-api.js) の内容を読み取る
-   （パス解決できない場合: `~/.cursor/skills/playwright-browser/scripts/intercept-api.js`）
+   （相対パスで解決できない場合: 上の「スキルメタデータ」の配置先の `scripts/intercept-api.js`）
 2. `browser_evaluate` の `function` に読み取った内容を渡して実行（**操作やページ遷移の前に設置すること**）
 3. SPA内でページ遷移（クリック等）を行う — この間のAPIリクエストが自動キャプチャされる
 4. `browser_evaluate` で `return window.__captured` を実行し結果を取得

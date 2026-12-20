@@ -388,7 +388,7 @@ cmd_prepare() {
     _prepare_no_lease "$me_pid" "$me_st"; exit 1
   fi
   if [ "$(printf '%s\n' "$me_hits" | grep -c .)" -ne 1 ]; then
-    err "自分のプロセスを binding に持つ lease が複数あります: $(printf '%s' "$me_hits" | tr '\n' ' ')（oe-lease show で確かめてください）。何も書いていません"
+    err "自分のプロセスを binding に持つ lease が複数あります: $(printf '%s' "$me_hits" | tr '\n' ' ')（oe lease show で確かめてください）。何も書いていません"
     exit 1
   fi
   me_lid="$me_hits"
@@ -472,7 +472,7 @@ cmd_prepare() {
       # shellcheck disable=SC2016
       PRED_BIND_LINE="$(printf -- '- 前任の binding: pid `%s`・開始 `%s`' "${prest%%"$_OE_TPI_TAB"*}" "${prest#*"$_OE_TPI_TAB"}")" ;;
     1) PRED_LEASE_LINE='- 前任の lease: 記録が無い（take は止まる。前任のセッションで oe register root を打ってから prepare を打ち直す）' ;;
-    3) PRED_LEASE_LINE='- 前任の lease: 同じプロセスを binding に持つ lease が複数ある（take は止まる。oe-lease show で確かめる）' ;;
+    3) PRED_LEASE_LINE='- 前任の lease: 同じプロセスを binding に持つ lease が複数ある（take は止まる。oe lease show で確かめる）' ;;
     *) PRED_LEASE_LINE='- 前任の lease: ペインのフォアグラウンドのプロセスを確かめられなかった' ;;
   esac
   if [ "$CHILD_RC" -ne 0 ]; then
@@ -758,7 +758,7 @@ cmd_start() {
     [ -z "$start_lid" ] || _rename_gate_stop "$start_lid" "start"
   fi
   [ -f "$handoff" ] || {
-    err "引き継ぎ文書がありません: ${handoff}（先に oe-handoff prepare を走らせてください）"
+    err "引き継ぎ文書がありません: ${handoff}（先に oe handoff prepare を走らせてください）"
     exit 1; }
   if ! grep -qF -- "$MARK_BEGIN" "$handoff"; then
     err "引き継ぎ文書に機械の節がありません: ${handoff}"
@@ -881,7 +881,7 @@ cmd_take() {
     if [ "${#undone_items[@]}" -eq 0 ]; then printf '  （なし）\n'; else printf '  - %s\n' "${undone_items[@]}"; fi
     if [ "${1:-0}" -eq 0 ]; then take_name_diag || true; fi
     if [ "${1:-0}" -ne 0 ]; then
-      printf '\n直したうえで oe-handoff take をもう一度走らせてください（済んだところは飛ばします）。\n'
+      printf '\n直したうえで oe handoff take をもう一度走らせてください（済んだところは飛ばします）。\n'
     fi
     exit "${1:-0}"
   }
@@ -1050,7 +1050,7 @@ cmd_take() {
         # **登記のつけかえは別の工程である。** 宛先を伝えても登記は動かないし、登記を
         # つけかえても宛先は変わらない。両方要る。ここで出さないと、一覧を見た側が
         # 「見せられた＝処理された」と読む（実地で統括が飛ばした・2026-09-13）。
-        note_undone "上の子の登記を自分の下へつけかえていない（\`oe-register link %N\`）。**打つのは \`retire --execute\` のあと**である（前任が生きているうちは guard が拒む）。踏まないと子は停止した前任の下に残る"
+        note_undone "上の子の登記を自分の下へつけかえていない（\`oe register link %N\`）。**打つのは \`retire --execute\` のあと**である（前任が生きているうちは guard が拒む）。踏まないと子は停止した前任の下に残る"
       else
         note_done "前任に生きた委譲子は居ない"
       fi
@@ -1188,7 +1188,7 @@ cmd_take() {
     lprev="$(printf '%s' "$lcur" | jq -c '.current_generation as $g | .generations[] | select(.generation == ($g - 1))' 2>/dev/null)" || lprev=""
     if [ -z "$lprev" ] || [ "$(printf '%s' "$lprev" | jq -r '.state')" != "retired" ]; then
       err "自分が座っている lease ${lid} は、前任から引き継いだ lease ではありません（前の generation が退任していない）"
-      note_undone "前任の lease を進めていない。oe-lease show ${lid} で確かめ、take の前に作った自分の lease なら閉じてから take をやり直す"
+      note_undone "前任の lease を進めていない。oe lease show ${lid} で確かめ、take の前に作った自分の lease なら閉じてから take をやり直す"
       report_and_exit 1
     fi
     lpp="$(printf '%s' "$lprev" | jq -r '(.binding.pid // "") | tostring')"; lps="$(printf '%s' "$lprev" | jq -r '.binding.started // ""')"
@@ -1204,7 +1204,7 @@ cmd_take() {
     pl="$(_lease_of_pane "$pred")"; prc=$?
     case "$prc" in
       0|1) ;;
-      3) err "前任のペイン ${pred} のプロセスを binding に持つ lease が複数あります（oe-lease show で確かめてください）"
+      3) err "前任のペイン ${pred} のプロセスを binding に持つ lease が複数あります（oe lease show で確かめてください）"
          note_undone "前任の lease が1つに決まらないので、lease の記録も席も動かしていない"
          report_and_exit 1 ;;
       *) err "前任のペイン ${pred} のフォアグラウンドのプロセスを確かめられません"
@@ -1217,7 +1217,7 @@ cmd_take() {
       local retired_hit
       if retired_hit="$(_lease_retired_by_proc "$pfg_pid" "$pfg_st")"; then
         err "前任のペイン ${pred} のプロセスは、lease ${retired_hit%%"$_OE_TPI_TAB"*} の generation ${retired_hit#*"$_OE_TPI_TAB"} として既に退任しています（別の後継が lease を進めています）"
-        note_undone "前任は既に退任しているので、lease を作らず席も動かしていない（oe-lease show で、いまの generation を確かめる）"
+        note_undone "前任は既に退任しているので、lease を作らず席も動かしていない（oe lease show で、いまの generation を確かめる）"
         report_and_exit 1
       fi
       # #710 の DJ-5: 前任の lease が無ければ止まる。lease を作ってから進めると、退任の申告を確かめる相手の記録を
@@ -1315,7 +1315,7 @@ cmd_take() {
     lrc=0; oe_lease_register_session "$lid" "$CLAUDE_CODE_SESSION_ID" "$me_pid" "$me_st" || lrc=$?
     case "$lrc" in
       0) note_done "自分の session_id を lease ${lid} に登録した" ;;
-      8) note_undone "自分の session_id はほかの lease に登録されている（oe-lease whoami で確かめる）" ;;
+      8) note_undone "自分の session_id はほかの lease に登録されている（oe lease whoami で確かめる）" ;;
       *) note_undone "自分の session_id を lease に登録できなかった（rc=${lrc}）" ;;
     esac
   else
@@ -1489,7 +1489,7 @@ cmd_retire() {
     _retire_report
   fi
   if [ "$(printf '%s\n' "$lid" | grep -c .)" -ne 1 ]; then
-    note_fail "自分のプロセスを binding に持つ lease が複数ある（oe-lease show で確かめる）"
+    note_fail "自分のプロセスを binding に持つ lease が複数ある（oe lease show で確かめる）"
     _retire_report
   fi
   cur="$(oe_lease_get "$lid")" || cur=""
@@ -1797,7 +1797,7 @@ _retire_report() {
   if [ "$EXECUTE" -ne 1 ]; then
     printf '\n判定: 閉じてよい。**下見なので何もしていません。**\n'
     printf '閉じるには次を実行してください（検査をやり直してから閉じます）:\n'
-    printf '  oe-handoff retire --execute\n'
+    printf '  oe handoff retire --execute\n'
     exit 0
   fi
 
@@ -1893,18 +1893,19 @@ _retire_report() {
   if [ "${RETIRE_CHILD_COUNT:-unknown}" != "0" ]; then
     printf '\n**いま打つこと: 引き受けた子の登記を自分の下へつけかえる。**\n'
     if [ "${RETIRE_CHILD_COUNT:-unknown}" = "unknown" ]; then
-      printf '  **誰を引き受けたかは数え直せていません。** oe-tree で前任の下を拾ってから打ってください。\n'
+      printf '  **誰を引き受けたかは数え直せていません。** oe tree で前任の下を拾ってから打ってください。\n'
     fi
     # **素の名前で案内しない。** `oe-register` は配布対象に入っていないので PATH に無い
-    # （実測）。読んだ人がそのまま打てる形で出す。規約は `orchestration-toolkit`。
-    if command -v oe-register >/dev/null 2>&1; then
-      printf '  oe-register link %%N   （引き受けた子の pane ごとに1回）\n'
+    # （実測）。入口 `oe` から呼ぶ形で出し、入口が PATH に無ければ隣の `bin/oe` を指す（#621）。
+    # 読んだ人がそのまま打てる形にする。規約は `doc-flow-guardrail` の「verb 解決規約」節。
+    if command -v oe >/dev/null 2>&1; then
+      printf '  oe register link %%N   （引き受けた子の pane ごとに1回）\n'
     else
-      printf '  %s link %%N   （引き受けた子の pane ごとに1回）\n' "${BIN_DIR}/oe-register"
+      printf '  %s register link %%N   （引き受けた子の pane ごとに1回）\n' "${BIN_DIR}/oe"
     fi
     printf '  間に別の作業を挟まないでください。pane が再利用されると無関係な相手を子に登記します。\n'
     printf '  拒否されたら --force を足さず、pane が再利用されていないかを確かめてください。\n'
-    printf '  検算は oe-tree。前任が木に現れないことと、子が自分の下に出ることを見ます（root の本数では見ません）。\n'
+    printf '  検算は oe tree。前任が木に現れないことと、子が自分の下に出ることを見ます（root の本数では見ません）。\n'
   fi
   # **session_id が無いのに「開き直せます」と言わない。** 前提を緩めた結果、記録に ID が
   # 無いまま閉じる経路ができた。そこで同じ文を出すと、**空の ID を渡す案内**になる
