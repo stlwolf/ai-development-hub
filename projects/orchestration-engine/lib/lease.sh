@@ -993,6 +993,24 @@ oe_lease_find_by_binding() {
   printf '%s\n' "$out"
 }
 
+# oe_lease_is_ancestor <lease_id> <start_lease_id> — <start_lease_id> から parent_lease_id を上へたどり、<lease_id> に
+#   当たれば rc 0、当たらなければ rc 1（#510。登記の self_ancestor_chain と同じ判定を lease の親子に当てる）。
+#   記録が無い・読めない・親が空のところで鎖は切れる。もう輪になっている記録でも終わるように、一度通った lease に
+#   戻ったら打ち切る。
+oe_lease_is_ancestor() {
+  local want="${1:-}" cur="${2:-}" seen p
+  [ -n "$want" ] && [ -n "$cur" ] || return 1
+  seen=" ${cur} "
+  while :; do
+    p="$(oe_lease_get "$cur" 2>/dev/null | jq -r '.parent_lease_id // ""' 2>/dev/null)" || return 1
+    [ -n "$p" ] || return 1
+    [ "$p" != "$want" ] || return 0
+    case "$seen" in *" ${p} "*) return 1 ;; esac
+    seen="${seen}${p} "
+    cur="$p"
+  done
+}
+
 # oe_lease_fill_children <parent_lease_id> <parent_pane> <server_pid>
 #   registry の記録のうち、いまの server の分で親のペインが <parent_pane> のものについて、子のペインの
 #   フォアグラウンドのプロセスから子の lease を見つけ、子の lease の親が空なら <parent_lease_id> を書く
@@ -1023,6 +1041,10 @@ oe_lease_fill_children() {
     cur="$(oe_lease_get "$child")" || continue
     if [ -n "$(printf '%s' "$cur" | jq -r '.parent_lease_id // ""')" ]; then
       printf 'kept %s %s\n' "$pane" "$child"; continue
+    fi
+    # 輪の guard（#510）: 登記では子でも、lease の親子で子の lease が親の lease の祖先なら、補うと輪になるので書かない。
+    if oe_lease_is_ancestor "$child" "$parent"; then
+      printf 'skipped %s 子の lease %s が親の lease %s の祖先で、補うと lease の親子が輪になる\n' "$pane" "$child" "$parent"; continue
     fi
     rc=0; oe_lease_set_parent "$child" "$(printf '%s' "$cur" | jq -r '.epoch')" "$parent" || rc=$?
     if [ "$rc" -eq 0 ]; then printf 'parented %s %s\n' "$pane" "$child"

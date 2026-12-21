@@ -355,7 +355,7 @@ ck "輪の外のペインは自分の子になる"              "%1"  "$(ent_par
 reset_state; export MOCK_LIVE_PANES="%1 %2"
 put_entry %1 "" "#sup"; put_entry %2 %1 "#child"
 run_reg_err "%2" link %1
-ck "案内に、先に root にする打ち方を入れる"      "yes" "$(grep -qF "'oe-register root --force'" "$_TMP_DIR/r19.err" && echo yes || echo no)"
+ck "案内に、先に root にする打ち方を入れる"      "yes" "$(grep -qF "'oe register root --force'" "$_TMP_DIR/r19.err" && echo yes || echo no)"
 run_reg_err "%2" root --force
 run_reg_err "%2" link %1
 ck "自分を root にしたあとの link は exit 0"     "0"   "$RC"
@@ -383,12 +383,60 @@ reg17 1212 sid-c20 %12 link %11
 ck "登記に鎖があれば exit 1"                     "1"   "$RC"
 ck "親の登記の parent は空のまま"                ""    "$(ent_parent %11)"
 ck "親の lease の親は空のまま"                   ""    "$(lease_parent "$P20")"
-# 登記の子の行だけが消えたとき: 登記からは祖先と分からないが、lease の親子では祖先なので、lease の親は書き換えない
+# 登記の子の行だけが消えたとき: 登記からは祖先と分からないが、lease の親子では祖先なので、登記を書く前に断る
 rm -f "$OE_DELEGATE_STATE_DIR/$(keyfor %12).json"
 reg17 1212 sid-c20 %12 link %11
+ck "lease の親子で祖先なら exit 1"               "1"   "$RC"
+ck "親の登記は書かない（登記と lease が食い違わない）" "" "$(ent_parent %11)"
 ck "lease の親は書き換えない（lease の輪を作らない）" "" "$(lease_parent "$P20")"
 ck "子の lease の親は親の lease のまま"          "$P20" "$(lease_parent "$C20")"
-ck "lease の親を書き換えなかった理由を出す"      "yes" "$(grep -q 'lease の親子の輪になるので、lease の親は書き換えません' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+ck "断った理由（lease の祖先・輪）を出す"        "yes" "$(grep -q "lease ${P20} は自分の lease ${C20} の祖先" "$_TMP_DIR/r17.err" && grep -q '輪' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+reg17 1212 sid-c20 %12 link %11 --force
+ck "--force でも lease の祖先なら exit 1"        "1"   "$RC"
+ck "--force でも親の登記は書かない"              ""    "$(ent_parent %11)"
+
+echo "[21] #510: 案内どおりに向きを入れ替え、root を打ち直しても、登記と lease の親子が輪にならず、向きがそろう"
+# [20] と同じ偽の ps・tmux で、親 %21 と子 %22 から始める（第三者レビューの再現の手順）。
+fake_proc_add 2121 "$S20" claude ttys021 2121; fake_proc_add 2222 "$S20" claude ttys022 2222
+fake_pane_add %21 /dev/ttys021; fake_pane_add %22 /dev/ttys022
+reset_state; export MOCK_LIVE_PANES="%21 %22"
+WS21A="$_TMP_DIR/ws21a"; WS21B="$_TMP_DIR/ws21b"; mkdir -p "$WS21A" "$WS21B"
+reg17 2121 sid-p21 %21 root --label cockpit -w "$WS21A"
+reg17 2222 sid-c21 %22 root --label "#c21" -w "$WS21B"
+reg17 2121 sid-p21 %21 link %22
+P21="$(lid_of_sid sid-p21)"; C21="$(lid_of_sid sid-c21)"
+ck "前置き: 子の登記の親は親のペイン"            "%21" "$(ent_parent %22)"
+ck "前置き: 子の lease の親は親の lease"         "$P21" "$(lease_parent "$C21")"
+reg17 2222 sid-c21 %22 root --force
+ck "root --force は exit 0"                      "0"   "$RC"
+ck "root --force で自分の登記は root"            ""    "$(ent_parent %22)"
+ck "root --force で自分の lease の親も外す"      ""    "$(lease_parent "$C21")"
+ck "lease の親を外したことを出す"                "yes" "$(grep -q "lease ${C21} の親（${P21}）を外しました" "$_TMP_DIR/r17.err" && echo yes || echo no)"
+reg17 2222 sid-c21 %22 link %21
+ck "入れ替えの link は exit 0"                   "0"   "$RC"
+ck "入れ替えたあと: 親だったペインの登記の親は %22" "%22" "$(ent_parent %21)"
+ck "入れ替えたあと: 親だった lease の親は子の lease" "$C21" "$(lease_parent "$P21")"
+reg17 2222 sid-c21 %22 root
+ck "root の打ち直しは exit 0"                    "0"   "$RC"
+ck "打ち直したあと: %22 の登記は root のまま"    ""    "$(ent_parent %22)"
+ck "打ち直したあと: %21 の登記の親は %22 のまま" "%22" "$(ent_parent %21)"
+ck "打ち直したあと: 子だった lease の親は空のまま" "" "$(lease_parent "$C21")"
+ck "打ち直したあと: 親だった lease の親は子の lease のまま" "$C21" "$(lease_parent "$P21")"
+# root の補完の経路: 登記と lease が食い違ったまま（登記では %21 が %22 の子、lease では %22 の lease の親が %21 の lease）
+# root を打っても、%21 の lease の親に %22 の lease を補わない（補うと lease の親子が輪になる）。
+reset_state; export MOCK_LIVE_PANES="%21 %22"
+put_entry %22 "" "#c21"; put_entry %21 %22 "cockpit"
+set_lease_parent() { # <lease_id> <parent_lease_id>（試験の前置きとして記録を直に書く）
+  jq -c --arg p "$2" '.parent_lease_id = $p' "$OE_LEASE_DIR/$1.json" > "$_TMP_DIR/lease-edit.json" \
+    && mv "$_TMP_DIR/lease-edit.json" "$OE_LEASE_DIR/$1.json"
+}
+set_lease_parent "$P21" ""; set_lease_parent "$C21" "$P21"
+ck "前置き: 親だった lease の親は空"             ""    "$(lease_parent "$P21")"
+ck "前置き: 子の lease の親は親の lease"         "$P21" "$(lease_parent "$C21")"
+reg17 2222 sid-c21 %22 root
+ck "食い違ったままの root も exit 0"             "0"   "$RC"
+ck "補完で lease の輪を作らない（親だった lease の親は空のまま）" "" "$(lease_parent "$P21")"
+ck "補わなかった理由を出す"                      "yes" "$(grep -q '輪' "$_TMP_DIR/r17.err" && echo yes || echo no)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
