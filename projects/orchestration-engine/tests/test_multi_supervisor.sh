@@ -561,6 +561,8 @@ ck  "(15c) alpha のタブのカードの key と番号は付け替えの前と�
 echo "  -- (d) 付け替えの前に案内したカードの答えの回収 --"
 python3 "$LEDGER_PY" add "$PD/board-ledger.jsonl" answered --data '{"where":"conversation","words":"","keys":[]}' >/dev/null
 RID15="$(tail -1 "$PD/board-ledger.jsonl" | jq -r '.id')"
+# 回収の前に、その回の read（保存先を読んだ）を書く。read が無いと、collect は E-B4 で断る（#770）
+python3 "$LEDGER_PY" add "$PD/board-ledger.jsonl" read --data "{\"round\":\"$RID15\",\"url\":\"https://example.invalid/board\",\"count\":0}" >/dev/null
 rc=0; python3 "$LEDGER_PY" collect "$PD/board-ledger.jsonl" --board "$PD/board.json" --key i915_rollback_window --choice week --via conversation --round "$RID15" >/dev/null 2>&1 || rc=$?
 ck  "(15d) 同じ key で、新しい置き場の台帳へ回収できる" "0" "$rc"
 ck  "(15d) 新しい置き場の台帳に collected が1件" "1" "$(grep -c '"type": *"collected"' "$PD/board-ledger.jsonl" || true)"
