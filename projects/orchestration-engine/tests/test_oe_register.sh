@@ -266,6 +266,56 @@ reg17 1010 sid-u2 %10 root --label cockpit -w "$WS17U"
 ck "2人目の名前の無い root も止めない"       "0"            "$RC"
 ck "2人目の名前の無い root には警告が出る"   "yes"          "$(grep -q '名前の無い統括' "$_TMP_DIR/r17.err" && echo yes || echo no)"
 
+echo "[17b] #815: root のセッション名の要求は、label でなく自分の lease が統括のものかで決める"
+# label なし・#N・作業名のどれで席を取っても要求を書く。label は登記と lease に渡したまま残し、名前には入れない。
+for _n in 21 22 23 24 25; do fake_proc_add "${_n}00" "$S17" claude "ttys0${_n}" "${_n}00"; fake_pane_add "%${_n}" "/dev/ttys0${_n}"; done
+export MOCK_LIVE_PANES="%7 %8 %10 %21 %22 %23 %24 %25"
+WS17T="$_TMP_DIR/ws17t"; mkdir -p "$WS17T/a" "$WS17T/b" "$WS17T/c" "$WS17T/d" "$WS17T/e"
+title_file() { printf '%s/%s.json' "$OE_SESSION_TITLE_DIR" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"; }
+title_of_sid() { jq -r '.name // ""' "$(title_file "$1")" 2>/dev/null || true; }
+lease_label_of_sid() { CLAUDE_CODE_SESSION_ID="$1" bash "$PROJECT_DIR/bin/oe-lease" whoami 2>/dev/null | jq -r '.label // ""'; }
+err17() { grep -qF -- "$1" "$_TMP_DIR/r17.err" && echo yes || echo no; }
+reg17 2100 sid-t1 %21 root -w "$WS17T/a"
+ck "--label を省いた root も要求を書く"            "cockpit a" "$(title_of_sid sid-t1)"
+reg17 2200 sid-t2 %22 root --label "#815" -w "$WS17T/b"
+ck "label が #N の root も要求を書く"              "cockpit b" "$(title_of_sid sid-t2)"
+ck "登記の label は #N のまま"                     "#815"      "$(label_of %22)"
+reg17 2300 sid-t3 %23 root --label "作業の名前" -w "$WS17T/c"
+ck "label が作業名の root も要求を書く"            "cockpit c" "$(title_of_sid sid-t3)"
+ck "登記の label は作業名のまま"                   "作業の名前" "$(label_of %23)"
+ck "lease の label も作業名のまま"                 "作業の名前" "$(lease_label_of_sid sid-t3)"
+# 打ち直しは要求を書き直さない（hook は同じ ID の要求を適用済みとして扱うので、手で付けた名前が残る）
+_tf="$(title_file sid-t3)"; jq -c '.name = "cockpit c gen4" | .requested_at = "2026-01-01T00:00:00Z"' "$_tf" > "$_tf.next" && mv "$_tf.next" "$_tf"
+_before="$(cat "$_tf")"
+reg17 2300 sid-t3 %23 root -w "$WS17T/c"
+ck "打ち直しても、同じ席の要求（代つきの名前）を書き直さない" "$_before" "$(cat "$_tf")"
+# 要求が無いまま席にいる統括は、打ち直すと要求が書かれる
+rm -f "$_tf"; reg17 2300 sid-t3 %23 root -w "$WS17T/c"
+ck "要求の無い統括は、打ち直すと要求を書く"        "cockpit c" "$(title_of_sid sid-t3)"
+# 委譲の lease のまま root になった子は書かない。理由を出し、終了コードは変えない
+C17="$(CLAUDE_PID=2400 CLAUDE_CODE_SESSION_ID=sid-t4 bash -c '. "$1/lib/lease.sh"; oe_lease_create delegation "#9" "$2" "$3"' _ "$PROJECT_DIR" "$WS17T/d" "$(basename "$(find "$OE_LEASE_DIR" -name '*.json' | head -1)" .json)")"
+ck "委譲の lease を用意できた"                     "delegation" "$(jq -r '.kind' "$OE_LEASE_DIR/$C17.json" 2>/dev/null)"
+export OE_LEASE_ID="$C17"
+reg17 2400 sid-t4 %24 root --label "#9" -w "$WS17T/d"
+ck "委譲の lease の root も exit 0"                "0"         "$RC"
+ck "委譲の lease で label が #N なら要求を書かない" ""          "$(title_of_sid sid-t4)"
+ck "書かない理由を出す"                            "yes"       "$(err17 '自分の lease が統括の lease でない（delegation）ので、セッション名の要求を書きません')"
+reg17 2400 sid-t4 %24 root --label cockpit -w "$WS17T/d"
+ck "委譲の lease でも label が cockpit なら要求を書く（いままでどおり）" "cockpit d" "$(title_of_sid sid-t4)"
+unset OE_LEASE_ID
+# 自分の lease が1つに決まらない・session_id が無いときも、理由を出す
+reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
+_lf="$(grep -l '"sid-t5"' "$OE_LEASE_DIR"/*.json | head -1)"; _dup="ZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+jq -c --arg i "$_dup" '.lease_id = $i' "$_lf" > "$OE_LEASE_DIR/$_dup.json"; rm -f "$(title_file sid-t5)"
+reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
+ck "自分の lease が1つに決まらなければ書かない"    ""          "$(title_of_sid sid-t5)"
+ck "1つに決まらない理由を出す"                     "yes"       "$(err17 '自分の lease が1つに決まらないので、セッション名の要求を書きません')"
+rm -f "$OE_LEASE_DIR/$_dup.json"
+RC=0; TMUX_PANE=%25 bash "$OE_REGISTER" root --label "#5" -w "$WS17T/e" >/dev/null 2>"$_TMP_DIR/r17.err" || RC=$?
+ck "session_id が無くても exit 0"                  "0"         "$RC"
+ck "session_id が無い理由を出す"                   "yes"       "$(err17 'CLAUDE_CODE_SESSION_ID が無いので、セッション名の要求を書きません')"
+export MOCK_LIVE_PANES="%7 %8 %10"
+
 echo "[18] #726: root は見張りの job の状態と鮮度と、自分が見張りの対象かを出すだけで、登録し直さない"
 L18="$_TMP_DIR/lc18.log"; : > "$L18"
 reg18() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r18.err（偽物の launchctl の呼び出しは $L18）

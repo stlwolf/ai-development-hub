@@ -52,7 +52,7 @@ source "${BIN_DIR}/../lib/delegate-registry.sh"
 source "${BIN_DIR}/../lib/lease.sh" || true
 # shellcheck source=../lib/event-bus.sh
 source "${BIN_DIR}/../lib/event-bus.sh" || true
-# セッション名の要求（#576）。root で label が cockpit のときだけ書く。
+# セッション名の要求（#576）。root で、自分の lease が統括の lease のときに書く（#815）。
 # shellcheck source=../lib/session-title.sh
 source "${BIN_DIR}/../lib/session-title.sh" || true
 # 統括の見張り oe-vitals の job の状態と鮮度を読む（#726）。root で出すだけで、job を登録し直さない。
@@ -78,18 +78,29 @@ lease_root_best_effort() {
   done < <(oe_lease_fill_children "$id" "$SELF" "$spid" 2>/dev/null || true)
 }
 
-# root で label が cockpit のとき、統括のセッション名の要求を書く（#576）。名前は `cockpit <リポジトリ名>`
-# （root は代を知らない）。要求の ID は自分の lease の `<lease_id>:<generation>`。同じ ID の要求がすでに
-# あれば書かない（oe-handoff take が代つきの名前を書いたあとに、この verb を中で呼ぶため）。best-effort。
+# root で自分の lease が統括の lease のとき、統括のセッション名の要求を書く（#576）。label は見ない（#815。root は統括の
+# lease を作るので、label の語で統括かどうかを決めると、--label を省いた統括や作業名を入れた統括に名前が付かない）。
+# 委譲の lease のまま root になった子は、label が cockpit のときだけ書く。書かないときは理由を標準エラーに1行出す。
+# 名前は `cockpit <リポジトリ名>`（root は代を知らない。label は入れない）。要求の ID は自分の lease の
+# `<lease_id>:<generation>`。同じ ID の要求がすでにあれば書かない（oe-handoff take が代つきの名前を書いたあとに、
+# この verb を中で呼ぶため）。best-effort。
 session_title_root_best_effort() {
-  [[ "${LEASE_LABEL:-}" == "cockpit" ]] || return 0
   declare -F oe_session_title_request >/dev/null 2>&1 || return 0
   declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
   if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
     echo "oe-register: CLAUDE_CODE_SESSION_ID が無いので、セッション名の要求を書きません" >&2; return 0
   fi
-  local me id gen rid name sname rf cur g
-  me="$(oe_lease_whoami 2>/dev/null)" || { echo "oe-register: 自分の lease が無いので、セッション名の要求を書きません" >&2; return 0; }
+  local me rc=0 kind id gen rid name sname rf cur g
+  me="$(oe_lease_whoami 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) echo "oe-register: 自分の lease が1つに決まらないので、セッション名の要求を書きません" >&2; return 0 ;;
+    *) echo "oe-register: 自分の lease が無いので、セッション名の要求を書きません" >&2; return 0 ;;
+  esac
+  kind="$(printf '%s' "$me" | jq -r '.kind // empty' 2>/dev/null)" || kind=""
+  if [[ "$kind" != "supervisor" && "${LEASE_LABEL:-}" != "cockpit" ]]; then
+    echo "oe-register: 自分の lease が統括の lease でない（${kind:-種類を読めない}）ので、セッション名の要求を書きません" >&2; return 0
+  fi
   id="$(printf '%s' "$me" | jq -r '.lease_id // empty' 2>/dev/null)" || return 0
   # 自分の session_id が座っている generation で ID を作る（lease のいまの generation ではない）。退任した
   # generation のセッションが root を打っても、後継の要求と同じ ID を作らないため。
