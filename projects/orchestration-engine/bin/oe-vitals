@@ -714,7 +714,9 @@ if [[ -n "$LEASE_ID" ]] && cur="$(oe_lease_get "$LEASE_ID" 2>/dev/null)"; then
   l_cand=""
   if [[ -n "$l_spid" ]]; then
     # 窓は判定の窓（W）より広く取り、古い拍動も「stale」として見えるようにする（death は拍動に頼らない）。
-    l_cand="$(OE_HB_NOW_EPOCH="$NOW_EPOCH" oe_hb_pane_for "$l_spid" 315360000 "$LEASE_ID" "$l_gen" ${l_sids[@]+"${l_sids[@]}"} 2>/dev/null || true)"
+    # 時刻はテストで固定したときだけ渡す。固定しなければ lib が走査のあとの時刻で探す（#639。走査の始めの時刻を
+    # 渡すと、走査のあいだに書き直された拍動を未来として外す）。age は下で負なら 0 に丸める。
+    l_cand="$(OE_HB_NOW_EPOCH="${OE_VITALS_NOW_EPOCH:-}" oe_hb_pane_for "$l_spid" 315360000 "$LEASE_ID" "$l_gen" ${l_sids[@]+"${l_sids[@]}"} 2>/dev/null || true)"
   fi
   if [[ -n "$l_cand" ]]; then
     sup_pane="${l_cand%%$'\t'*}"; sup_sid="${l_cand#*$'\t'}"

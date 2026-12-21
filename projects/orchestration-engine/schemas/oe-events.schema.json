@@ -184,11 +184,11 @@
       "then": {
         "required": ["held_reason"],
         "properties": {
-          "held_reason": { "enum": ["no_parent_lease", "unresolved", "not_self", "closed", "no_binding", "unknown"] },
+          "held_reason": { "enum": ["no_parent_lease", "no_lease_record", "no_heartbeat", "ambiguous_heartbeat", "unresolved", "not_self", "closed", "no_binding", "unknown"] },
           "brief": { "type": "string" },
           "preview": { "type": "string" }
         },
-        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
+        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由（no_lease_record=親の lease の記録が無い・no_heartbeat=いまの generation の拍動の候補が無い・ambiguous_heartbeat=いちばん新しい候補が同じ時刻で別のペインに分かれた。#639 の前はこの3つを unresolved に書いていたので、古い行には unresolved が残る）、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
       }
     }
   ]

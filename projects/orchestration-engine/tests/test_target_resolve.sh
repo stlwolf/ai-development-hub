@@ -262,9 +262,26 @@ ck  "(7) 失敗の終了コードはいままでどおり（0 でない）" "1" 
 ck  "(7) delivery_held を1つ残す" "$((H0 + 1))" "$(held_n)"
 ck  "(7) from は子の lease・to は親の lease と generation・brief を持つ" "${C2}:1>${SUP}:2:/ws/.oe/report-703.md" \
     "$(jq -r 'select(.type=="delivery_held") | "\(.from.lease_id):\(.from.generation)>\(.to.lease_id):\(.to.generation):\(.brief)"' "$EVENTS" | tail -1)"
-ck  "(7) held_reason は決まった値のどれか" "1" "$(jq -r 'select(.type=="delivery_held") | .held_reason' "$EVENTS" | tail -1 | grep -cE '^(closed|unresolved|not_self|no_binding|unknown)$')"
+ck  "(7) held_reason は決まった値のどれか" "1" "$(jq -r 'select(.type=="delivery_held") | .held_reason' "$EVENTS" | tail -1 | grep -cE '^(closed|no_lease_record|no_heartbeat|ambiguous_heartbeat|not_self|no_binding|unknown)$')"
 ckc "(7) 残したと言う" "$OUT" "delivery_held として残しました"
 reset_proc
+# (7) #639: 宛先を引けなかった理由を3つに分けて残す（いままでは3つとも unresolved だった）
+last_held() { jq -r 'select(.type=="delivery_held") | .held_reason' "$EVENTS" | tail -1; }
+send_up() { : > "$SENT"; set +e; OUT="$(OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e; }
+ASIDE="$_TMP_DIR/aside"; mkdir -p "$ASIDE"
+mv "$OE_HEARTBEAT_DIR"/*.json "$ASIDE"/; send_up
+ck  "(7) 拍動の候補が無ければ no_heartbeat" "no_heartbeat" "$(last_held)"
+mv "$ASIDE"/*.json "$OE_HEARTBEAT_DIR"/
+SG="$(jq -r '.current_generation' "$OE_LEASE_DIR/$SUP.json")"
+for _p in %3 %4; do jq -cn --arg p "$_p" --argjson t "$NOW" --arg l "$SUP" --argjson g "$SG" '{ts:$t, context_pct:10, pane:$p, server_pid:"4242", lease_id:$l, generation:$g}' > "$OE_HEARTBEAT_DIR/sid-amb${_p#%}.json"; done
+send_up
+ck  "(7) いちばん新しい候補が同じ時刻で分かれたら ambiguous_heartbeat" "ambiguous_heartbeat" "$(last_held)"
+rm -f "${OE_HEARTBEAT_DIR:?}/sid-amb3.json" "${OE_HEARTBEAT_DIR:?}/sid-amb4.json"
+mv "$OE_LEASE_DIR/$SUP.json" "$ASIDE/"; send_up
+ck  "(7) 親の lease の記録が無ければ no_lease_record" "no_lease_record" "$(last_held)"
+mv "$ASIDE/$SUP.json" "$OE_LEASE_DIR/"
+send_up
+ck  "(7) 戻せば送れる" "0" "$RC"
 H1="$(held_n)"
 : > "$SENT"; set +e; OUT="$(OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e
 ck  "(8) 送れたときは delivery_held を残さない" "$H1" "$(held_n)"

@@ -12,6 +12,8 @@
 #       候補にするのは、server の pid が一致し、鮮度の窓の中にあり（未来の拍動は外す）、
 #       (a) sidecar の lease_id と generation が一致する、か (b) sidecar の session_id が渡した並びにある、もの。
 #       rc: 0 選べた / 1 候補が無い / 3 いちばん新しい候補が同じ時刻で別のペインに分かれた / 2 呼び方の誤り
+#       鮮度と未来の判定に使う「いま」は、sidecar を読み終えたあとに取る（#639）。置き場が大きいと走査に数秒かかり、
+#       そのあいだに書き直された拍動を、走査の前の時刻と比べて「未来」として外してしまうため。
 #   oe_hb_session_for_pane <server_pid> <max_age_sec> <pane>
 #       そのペインのいちばん新しい sidecar の session_id を出す。rc は上と同じ。
 #   oe_hb_pick_panes <server_pid> <max_age_sec> <now>
@@ -62,7 +64,6 @@ oe_hb_pane_for() {
   [ -n "$OE_HEARTBEAT_DIR" ] && [ -d "$OE_HEARTBEAT_DIR" ] || return 1
   command -v jq >/dev/null 2>&1 || return 2
   local now f row ts pane rspid rlid rgen sid s hit cands=""
-  now="$(_oe_hb_now)"
   for f in "$OE_HEARTBEAT_DIR"/*.json; do
     [ -f "$f" ] || continue
     row="$(_oe_hb_project "$f")" || continue
@@ -73,10 +74,6 @@ EOF
     case "$ts" in ''|*[!0-9]*) continue ;; esac
     [ "$pane" != "-" ] || continue
     [ "$rspid" = "$spid" ] || continue
-    [ $((now - ts)) -le "$maxage" ] || continue
-    # 未来の拍動は候補にしない。時計が戻ると、終わった session の拍動が「いちばん新しい」として勝ち続ける。
-    # producer と読む側は同じマシンの時計を使うので、ふつうは未来にならない（実装SO の指摘で1分の猶予をやめた）。
-    [ "$ts" -le "$now" ] || continue
     sid="$(basename "$f" .json)"
     hit=0
     if [ -n "$lid" ] && [ "$rlid" = "$lid" ] && [ "$rgen" = "$gen" ]; then hit=1; fi
@@ -87,7 +84,12 @@ EOF
     cands="${cands}${ts}${_OE_HB_TAB}${pane}${_OE_HB_TAB}${sid}
 "
   done
-  printf '%s' "$cands" | grep -v '^$' | _oe_hb_pick
+  # 「いま」は走査のあとに取り、鮮度の窓と未来の判定をここで当てる（#639。理由は関数の一覧の注記）。
+  # 未来の拍動は候補にしない。時計が戻ると、終わった session の拍動が「いちばん新しい」として勝ち続ける。
+  # producer と読む側は同じマシンの時計を使うので、ふつうは未来にならない（実装SO の指摘で1分の猶予をやめた）。
+  now="$(_oe_hb_now)"
+  printf '%s' "$cands" | awk -F '\t' -v now="$now" -v maxage="$maxage" \
+    '$1 != "" && ($1 + 0) <= (now + 0) && (now - $1) <= (maxage + 0)' | _oe_hb_pick
 }
 
 oe_hb_pick_panes() {

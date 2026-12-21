@@ -27,7 +27,9 @@
 #     OE_TARGET_LEASE  lease から引いたときだけ "<lease_id>:<generation>"
 #     OE_TARGET_HOW    raw / lease / label-lease / label-legacy / parent-lease / parent-legacy
 #     OE_TARGET_WHY    lease の宛先を確かめられずに外れたときの理由（#355・delivery_held に入れる）:
-#                      closed / unresolved / not_self / no_binding / unknown。外れなければ空
+#                      closed / no_lease_record / no_heartbeat / ambiguous_heartbeat / not_self / no_binding / unknown。
+#                      外れなければ空。#639 の前は no_lease_record・no_heartbeat・ambiguous_heartbeat の3つを unresolved に
+#                      まとめていた（古い記録には unresolved が残る）
 #   rc: 0 引けた / 1 宛先が無い（閉じた lease・引けないラベル・曖昧なラベル・親が分からない）
 #       2 環境・呼び方の誤り / 5 宛先の本人を確かめられない（送らない）
 #   案内は stderr に、OE_TARGET_CALLER（既定 oe-target）を頭に付けて出す。
@@ -47,7 +49,7 @@ _oe_target_from_lease() {
   # 引いたペインと、記録に残す generation を同じ記録から取る。ペインを引くあいだに交代（generation を
   # 進める書き込み）が走ったら、epoch が変わるのでもう一度引く（Copilot の指摘・PR #588）。
   while :; do
-    cur="$(oe_lease_get "$id" 2>/dev/null)" || { OE_TARGET_WHY="unresolved"; _oe_target_say "${shown}: lease ${id} の記録がありません"; return 1; }
+    cur="$(oe_lease_get "$id" 2>/dev/null)" || { OE_TARGET_WHY="no_lease_record"; _oe_target_say "${shown}: lease ${id} の記録がありません"; return 1; }
     gen="$(printf '%s' "$cur" | jq -r '.current_generation')"; ep="$(printf '%s' "$cur" | jq -r '.epoch')"
     pane="$(oe_lease_resolve_pane "$id")"; rc=$?
     ep2="$(oe_lease_epoch "$id" 2>/dev/null)" || ep2=""
@@ -65,8 +67,8 @@ _oe_target_from_lease() {
   fi
   case "$rc" in
     7) OE_TARGET_WHY="closed"; _oe_target_say "${shown}: lease ${id} は閉じています（宛先がありません）"; return 1 ;;
-    1) OE_TARGET_WHY="unresolved"; why="heartbeat に、いまの generation のペインの候補がありません" ;;
-    3) OE_TARGET_WHY="unresolved"; why="heartbeat のいちばん新しい候補が同じ時刻で2つのペインに分かれています" ;;
+    1) OE_TARGET_WHY="no_heartbeat"; why="heartbeat に、いまの generation のペインの候補がありません" ;;
+    3) OE_TARGET_WHY="ambiguous_heartbeat"; why="heartbeat のいちばん新しい候補が同じ時刻で2つのペインに分かれています" ;;
     5) OE_TARGET_WHY="not_self"; why="候補のペインのフォアグラウンドのプロセスが binding（pid と開始時刻）と一致しません" ;;
     9) OE_TARGET_WHY="no_binding"; why="lease に binding（プロセス）が書かれていません" ;;
     *) OE_TARGET_WHY="unknown"; why="ペインかプロセスを確かめられません（rc=${rc}）" ;;
