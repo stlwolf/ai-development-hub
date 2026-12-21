@@ -10,7 +10,10 @@ related:
     reason: "この資料が支える議論の issue（フェーズ3「方向性」）"
   - type: reference
     ref: "docs/draft/618-direction-materials/"
-    reason: "この資料の数字と引用の出どころ（材料1〜8）"
+    reason: "議論の前に owner が手を動かす材料6・8"
+  - type: reference
+    ref: "https://github.com/stlwolf/ai-development-hub/tree/55353bfad572ba40a3d68bda4952eb989edb328c/docs/draft/618-direction-materials"
+    reason: "この資料の数字と引用の出どころ（材料1〜8。commit 55353bf の時点）"
   - type: reference
     ref: "docs/orchestration-engine/feedback/2026-12-18-overnight-autonomous-run.md"
     reason: "この資料を作った夜の試しの記録。統括が子に配る形を cloud で試した結果"
@@ -23,7 +26,7 @@ tags: [discussion, orchestration-engine, direction, blueprint]
 
 - 週末の議論で、上から順に決めるための資料である。「1. 5分で読む要約」だけで議論を始められる。2 以降は、決めるときに引く材料である。
 - 「たたき台」と書いた所は、まとめた側（2026-12-18 の夜の統括のセッション）の提案で、owner の判断ではない。
-- 数字と引用の出どころは、材料1〜8（`docs/draft/618-direction-materials/`）にある。材料は、夜のあいだに別々の文脈の子が読んでまとめたものである。出どころと照らした結果は、末尾の「確かめの状態」に書いた。
+- 数字と引用の出どころは、材料1〜8 にある。材料6・8 は `docs/draft/618-direction-materials/` に、材料1〜5・7 は commit `55353bf` の時点のもの（[材料1〜8](https://github.com/stlwolf/ai-development-hub/tree/55353bfad572ba40a3d68bda4952eb989edb328c/docs/draft/618-direction-materials)）にある。材料は、夜のあいだに別々の文脈の子が読んでまとめたものである。出どころと照らした結果は、末尾の「確かめの状態」に書いた。
 
 ## 1. 5分で読む要約
 
