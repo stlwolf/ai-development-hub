@@ -68,18 +68,44 @@ so_verdict_extract_verdict() { _so_verdict_extract "$1" verdict; }
 # 一意な判定の後、次のVERDICTラベルまでにある最初のREASON（無ければ空）。
 so_verdict_extract_reason() { _so_verdict_extract "$1" reason; }
 
+# _so_verdict_meta_abnormal <timeout_status> <exit_code> <attempt_state>
+#   #516: so-compare の meta がレーンの正常終了を示さないとき、理由の文言を出す（正常なら何も出さない）。
+#   timeout_partial / error_partial のように本文が残っていても、途中で切れた・非ゼロで終わった
+#   レーンの VERDICT は数えない。キーの無い旧 meta は従来どおり本文だけで判定する。
+#   success_empty は本文が空なので、抽出の側で「出力なし/形式不正」の error になる。
+#   attempt_state（#298）が finished でない meta は試行の途中で止まった記録なので、これも数えない
+#   （so-compare 自身も失敗に数える）。attempt_state の無い旧 meta はこの検査に掛からない。
+_so_verdict_meta_abnormal() {
+  local ts="$1" ec="$2" state="${3:-}" what
+  if [[ -n "$state" && "$state" != "finished" ]]; then
+    printf 'レーンの試行が完了していません（attempt_state=%s）。通常SOには数えません' "$state"
+    return 0
+  fi
+  case "$ts" in
+    ""|success|success_empty)
+      if [[ -z "$ec" || "$ec" == "0" ]]; then return 0; fi
+      what="レーンが非ゼロで終了しました" ;;
+    timeout_*) what="レーンがタイムアウトで打ち切られました" ;;
+    error*)    what="レーンが非ゼロで終了しました" ;;
+    *)         what="レーンの終わり方が正常終了ではありません" ;;
+  esac
+  printf '%s（timeout_status=%s exit_code=%s）。通常SOには数えません' "$what" "${ts:-なし}" "${ec:-なし}"
+}
+
 # so_verdict_collect_lanes <output_dir> <providers_csv>
 #   <output_dir>/<provider>-stdout.txt をレーンとして回し、以下のグローバルを populate する
 #   （本関数が呼び出しごとに初期化する）。Bash 3.2 互換: 連想配列を使わず並行配列で扱う。
 #     SO_VERDICT_LANE_NAMES[]    レーン名（= provider 名）
 #     SO_VERDICT_LANE_VERDICTS[] refuted | survived | error
-#     SO_VERDICT_LANE_NOTES[]    各レーンの REASON（error は固定文言）
+#     SO_VERDICT_LANE_NOTES[]    各レーンの REASON（error はその理由の文言）
 #     SO_VERDICT_REFUTED_COUNT / SO_VERDICT_SURVIVED_COUNT / SO_VERDICT_ERROR_COUNT
 #     SO_VERDICT_TOTAL_LANES
 #   verdict を取れないレーンは error 扱いとし、survived にしない（保守側に倒す）。
+#   <provider>-meta.txt の tool_status（#448）・timeout_status と exit_code と attempt_state（#516）が
+#   正常終了を示さないレーンも、本文の VERDICT に関わらず error にする。
 so_verdict_collect_lanes() {
   local output_dir="$1" providers_csv="$2"
-  local _providers prov stdout_file v note tool_status
+  local _providers prov stdout_file meta_file v note tool_status timeout_status exit_code attempt_state abnormal
   SO_VERDICT_LANE_NAMES=()
   SO_VERDICT_LANE_VERDICTS=()
   SO_VERDICT_LANE_NOTES=()
@@ -89,13 +115,26 @@ so_verdict_collect_lanes() {
   IFS=',' read -r -a _providers <<< "$providers_csv"
   for prov in ${_providers[@]+"${_providers[@]}"}; do
     stdout_file="${output_dir}/${prov}-stdout.txt"
+    meta_file="${output_dir}/${prov}-meta.txt"
     # #448: metaの劣化を本文のVERDICTで上書きしない。新しい観測キーだけを
-    # 消費し、キーの無い旧metaの一般的な判定は変えない（#516は別件）。
+    # 消費し、キーの無い旧metaの一般的な判定は変えない。
+    # #516: 同じ理由で、終了コードとタイムアウト状態も本文より先に見る。
     tool_status=""
-    if [[ -f "${output_dir}/${prov}-meta.txt" ]]; then
-      tool_status="$(sed -n 's/^tool_status=//p' "${output_dir}/${prov}-meta.txt")"
+    timeout_status=""
+    exit_code=""
+    attempt_state=""
+    if [[ -f "$meta_file" ]]; then
+      tool_status="$(sed -n 's/^tool_status=//p' "$meta_file")"
+      timeout_status="$(sed -n 's/^timeout_status=//p' "$meta_file")"
+      exit_code="$(sed -n 's/^exit_code=//p' "$meta_file")"
+      attempt_state="$(sed -n 's/^attempt_state=//p' "$meta_file")"
     fi
     if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
+      abnormal="道具の障害または観測不能のため通常SOには数えません"
+    else
+      abnormal="$(_so_verdict_meta_abnormal "$timeout_status" "$exit_code" "$attempt_state")"
+    fi
+    if [[ -n "$abnormal" ]]; then
       v="error"
     else
       v="$(so_verdict_extract_verdict "$stdout_file")"
@@ -105,8 +144,8 @@ so_verdict_collect_lanes() {
       survived) note="$(so_verdict_extract_reason "$stdout_file")"; SO_VERDICT_SURVIVED_COUNT=$((SO_VERDICT_SURVIVED_COUNT + 1)) ;;
       *)
         v="error"
-        if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
-          note="道具の障害または観測不能のため通常SOには数えません"
+        if [[ -n "$abnormal" ]]; then
+          note="$abnormal"
         else
           note="$(_so_verdict_extract "$stdout_file" error)"
         fi

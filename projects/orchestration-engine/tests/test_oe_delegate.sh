@@ -271,6 +271,33 @@ bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --claude-arg --permission-
 ck "bypass no-digest rc=3" "3" "$rc"
 ck "bypass no-digest no spawn" "no" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
 
+echo "[23b] #493: --settings・--allow-dangerously-skip-permissions・後ろの --permission-mode でも承認なしに起こさない"
+BYPASS_JSON='{"permissions":{"defaultMode":"bypassPermissions"}}'
+printf '%s\n' "$BYPASS_JSON" > "$_TMP_DIR/ws/bypass-settings.json"
+# 1件ずつ「|」で区切った --claude-arg の並び
+for spec in "--settings|${BYPASS_JSON}" "--settings=${BYPASS_JSON}" "--settings|${_TMP_DIR}/ws/bypass-settings.json" \
+  "--allow-dangerously-skip-permissions" "--dangerously-skip-permissions|--permission-mode|auto" \
+  "--permission-mode|auto|--settings|${BYPASS_JSON}"; do
+  IFS='|' read -r -a _parts <<<"$spec"
+  _cargs=(); for _p in "${_parts[@]}"; do _cargs+=(--claude-arg "$_p"); done
+  reset_logs
+  rc=0
+  bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" "${_cargs[@]}" "t" >/dev/null 2>"${_TMP_DIR}/stderr.log" || rc=$?
+  ck "[$spec] no-digest rc=3" "3" "$rc"
+  ck "[$spec] no-digest no spawn" "no" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+done
+pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --claude-arg --settings --claude-arg "$BYPASS_JSON" --print-approval "s493" 2>/dev/null)"
+ck "承認パッケージの要求権限モードは bypassPermissions" "yes" "$(grep -q '要求権限モード  : bypassPermissions' <<<"$pkg" && echo yes || echo no)"
+ck "承認パッケージの elevated は yes" "yes" "$(grep -q 'elevated 宣言   : yes' <<<"$pkg" && echo yes || echo no)"
+sdig="$(printf '%s\n' "$pkg" | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --settings --claude-arg "$BYPASS_JSON" --approved-digest "$sdig" "s493"
+ck "承認を取れば --settings の子を起こせる" "PARENT_TMUX_PANE='%1' claude '--settings' '${BYPASS_JSON}'" "$(split_cmd)"
+# 広げすぎない側: 権限に触れない引数は承認なしで起こす
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --model --claude-arg opus --claude-arg --permission-mode --claude-arg auto "m493"
+ck "--model と --permission-mode auto は承認なしで起こす" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' '--permission-mode' 'auto'" "$(split_cmd)"
+
 echo "[24] --elevated with matching digest spawns (#262 D3 positive)"
 edig="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --elevated --claude-arg --permission-mode --claude-arg auto --print-approval "el task" 2>/dev/null | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
 reset_logs

@@ -56,6 +56,11 @@ export WEZ_TEST_FIXTURE="$FIXTURE_DEFAULT"
 # --- mock wezterm: split-pane は引数を log に記録し固定 pane id を返す。list は fixture を返す ---
 cat > "$_TMP_DIR/pathbin/wezterm" <<EOF
 #!/usr/bin/env bash
+# 実物は \`wezterm cli [OPTIONS] <COMMAND>\` なので、cli の直後の --no-auto-start は読み飛ばす (#673)
+if [[ "\${1:-}" == "cli" && "\${2:-}" == "--no-auto-start" ]]; then
+  shift 2
+  set -- cli "\$@"
+fi
 # \$1 == "cli", \$2 == subcommand
 if [[ "\${1:-}" == "cli" && "\${2:-}" == "split-pane" ]]; then
   shift 2

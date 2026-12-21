@@ -22,7 +22,11 @@ trap 'rm -rf "$_TMP_DIR"' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"
 export OE_DELEGATE_STATE_DIR="$_TMP_DIR/oe-delegate"
 export OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
-mkdir -p "$OE_EVENT_DIR" "$OE_DELEGATE_STATE_DIR" "$OE_PANE_ISSUE_DIR"
+# #717: [10] の oe-delegate は子の lease のあとに拍動の床の sidecar を書く。置き場は OE_HEARTBEAT_DIR が無ければ
+# HOME の下の本物の置き場になるので、拍動の置き場と HOME も一時ディレクトリに向ける。
+export OE_HEARTBEAT_DIR="$_TMP_DIR/heartbeat"
+export HOME="$_TMP_DIR/home"
+mkdir -p "$OE_EVENT_DIR" "$OE_DELEGATE_STATE_DIR" "$OE_PANE_ISSUE_DIR" "$OE_HEARTBEAT_DIR" "$HOME"
 EVENTS="$OE_EVENT_DIR/oe-events.jsonl"
 
 # shellcheck source=../lib/delegate-registry.sh
@@ -187,6 +191,8 @@ env PATH="$STUB_BIN:$PATH" TMUX="oe,${PID},0" TMUX_PANE="%1" \
     bash "$PROJECT_DIR/bin/oe-delegate" --label "#child" -- "やること" >/dev/null 2>&1 || true
 ck "child_spawned emitted" "1" "$(jq -rs '[.[]|select(.type=="child_spawned" and .to.pane=="%9")]|length' "$EVENTS" 2>/dev/null || echo 0)"
 ck "child label burned-in" "#child" "$(jq -rs 'map(select(.type=="child_spawned"))[-1].to.label' "$EVENTS" 2>/dev/null || echo MISSING)"
+ck "拍動の床は一時の置き場に書く（本物の置き場に書かない・#717）" "1" \
+  "$(jq -s '[.[] | select(.floor == true and .pane == "%9")] | length' "$OE_HEARTBEAT_DIR"/*.json 2>/dev/null || echo 0)"
 
 echo "[11] 非数値 OE_EVENT_PREVIEW_MAX でも emit は no-op にならない（100 fallback・Copilot 指摘）"
 reset_events

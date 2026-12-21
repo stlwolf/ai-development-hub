@@ -29,6 +29,10 @@ ck() { # <desc> <expected> <actual>
 _TMP_ROOT="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 [[ -n "$_TMP_ROOT" && -d "$_TMP_ROOT" ]] || { echo "FATAL: temp root is not a directory" >&2; exit 1; }
 trap 'rm -rf "$_TMP_ROOT"' EXIT
+# #717: oe-selfcheck・oe-threads・oe-tree は PATH の tmux で全ペインを読む。本物の tmux の server に届かないよう、
+# それらを回す [2] と [5b] では、失敗するだけの偽の tmux を PATH の先頭に置く。
+_NOTMUX="${_TMP_ROOT}/notmux"; mkdir -p "$_NOTMUX"
+printf '#!/usr/bin/env bash\nexit 1\n' > "${_NOTMUX}/tmux"; chmod +x "${_NOTMUX}/tmux"
 
 echo "[1] verb: HOME 未設定でも --help が rc=0（引数解析へ到達する）"
 # oe-ident は --help を持たない（不正な pane として空・rc=0 を返す）。出力非空の対象から外す。
@@ -75,7 +79,7 @@ echo "[2] verb: 環境の失敗が「宛先が無い」の帯を汚さない"
 # rc=1（宛先が無い）ではない。%N の素通しは state 不要なのでこの検査に含めない。
 _rc=0; env -u HOME timeout 20 "$BIN_DIR/oe-send" '#999999' hello >/dev/null 2>&1 || _rc=$?
 ck "oe-send のラベル解決は rc=2（環境エラー）" "2" "$_rc"
-_rc=0; env -u HOME timeout 20 "$BIN_DIR/oe-tree" >/dev/null 2>&1 || _rc=$?
+_rc=0; env -u HOME PATH="${_NOTMUX}:${PATH}" timeout 20 "$BIN_DIR/oe-tree" >/dev/null 2>&1 || _rc=$?
 ck "oe-tree は空ツリーを成功で返さない" "2" "$_rc"
 
 echo "[3] lib: 4変数が空のままで、後段の再宣言に塗り替えられない（source の両順序）"
@@ -136,7 +140,7 @@ echo "[5b] / 直下に何も作られない（plan Step 5 の約束・root 書�
 # shellcheck disable=SC2012  # / 直下の名前一覧を比べるだけなので ls で足りる
 _root_before="$(ls -a / 2>/dev/null | sort)"
 for _v in oe-activity oe-undelivered oe-vitals oe-hookfire oe-selfcheck oe-tree oe-threads; do
-  env -u HOME timeout 20 "$BIN_DIR/$_v" >/dev/null 2>&1 || true
+  env -u HOME PATH="${_NOTMUX}:${PATH}" timeout 20 "$BIN_DIR/$_v" >/dev/null 2>&1 || true
 done
 env -u HOME bash -c '
   set -uo pipefail; source "'"$LIB_DIR"'/delegate-registry.sh"

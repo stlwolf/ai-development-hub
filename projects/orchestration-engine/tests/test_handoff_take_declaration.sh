@@ -59,7 +59,10 @@ EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB/register"
 printf '#!/usr/bin/env bash\nprintf "oe-vitals install: 偽物\\n"\nexit 0\n' > "$STUB/vitals"
 printf '#!/usr/bin/env bash\nprintf %s\\\\n %s\nexit 1\n' "'%s'" "'[{\"check\":\"watchdog-freshness\",\"verdict\":\"ok\",\"detail\":\"x\"}]'" > "$STUB/selfcheck"
-chmod +x "$STUB/tmux" "$STUB/register" "$STUB/vitals" "$STUB/selfcheck"
+# #717: 常駐の見張りは PATH の launchctl list で読む（lib/handoff-state.sh の oe_hs_watchdogs。OE_LAUNCHCTL を通らない）。
+# 本物の launchd を読まないよう、失敗するだけの偽物を置く
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl"
+chmod +x "$STUB/tmux" "$STUB/register" "$STUB/vitals" "$STUB/selfcheck" "$STUB/launchctl"
 export PATH="$STUB:$PATH" OE_HANDOFF_TMUX="$STUB/tmux" OE_HANDOFF_REGISTER="$STUB/register"
 export OE_HANDOFF_SELFCHECK="$STUB/selfcheck" OE_HANDOFF_VITALS="$STUB/vitals"
 

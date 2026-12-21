@@ -79,7 +79,10 @@ EOF
 # shellcheck disable=SC2016  # 偽の gh の中身。${GH_PRS} は偽の gh が動くときに展開する
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${GH_PRS:-}" | grep -v "^$" || true\nexit 0\n' > "$STUB/gh"
 printf '#!/usr/bin/env bash\nprintf %s\\\\n %s\nexit 1\n' "'%s'" "'[{\"check\":\"watchdog-freshness\",\"verdict\":\"ok\",\"detail\":\"x\"}]'" > "$STUB/selfcheck"
-chmod +x "$STUB/tmux" "$STUB/gh" "$STUB/selfcheck"
+# #717: 常駐の見張りは PATH の launchctl list で読む（lib/handoff-state.sh の oe_hs_watchdogs。OE_LAUNCHCTL を通らない）。
+# 本物の launchd を読まないよう、失敗するだけの偽物を置く
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl"
+chmod +x "$STUB/tmux" "$STUB/gh" "$STUB/selfcheck" "$STUB/launchctl"
 export PATH="$STUB:$PATH" OE_HANDOFF_SELFCHECK="$STUB/selfcheck" OE_HANDOFF_TMUX="$STUB/tmux"
 export GH_PRS='501 draft=false A の PR'   # open PR は A のもの（作者で絞られない）
 
@@ -558,6 +561,8 @@ ck  "(15c) alpha のタブのカードの key と番号は付け替えの前と�
 echo "  -- (d) 付け替えの前に案内したカードの答えの回収 --"
 python3 "$LEDGER_PY" add "$PD/board-ledger.jsonl" answered --data '{"where":"conversation","words":"","keys":[]}' >/dev/null
 RID15="$(tail -1 "$PD/board-ledger.jsonl" | jq -r '.id')"
+# 回収の前に、その回の read（保存先を読んだ）を書く。read が無いと、collect は E-B4 で断る（#770）
+python3 "$LEDGER_PY" add "$PD/board-ledger.jsonl" read --data "{\"round\":\"$RID15\",\"url\":\"https://example.invalid/board\",\"count\":0}" >/dev/null
 rc=0; python3 "$LEDGER_PY" collect "$PD/board-ledger.jsonl" --board "$PD/board.json" --key i915_rollback_window --choice week --via conversation --round "$RID15" >/dev/null 2>&1 || rc=$?
 ck  "(15d) 同じ key で、新しい置き場の台帳へ回収できる" "0" "$rc"
 ck  "(15d) 新しい置き場の台帳に collected が1件" "1" "$(grep -c '"type": *"collected"' "$PD/board-ledger.jsonl" || true)"

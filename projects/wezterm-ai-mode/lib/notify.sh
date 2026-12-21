@@ -15,7 +15,7 @@ _wez_notify_resolve_pane() {
       wez_error "notify: invalid pane-id: $opt_pane_id"
       return "${WEZ_EXIT_USAGE}"
     fi
-    if ! json=$(wezterm cli list --format json 2>/dev/null); then
+    if ! json=$(wezterm cli --no-auto-start list --format json 2>/dev/null); then
       wez_error "notify: failed to list panes"
       return "${WEZ_EXIT_PANE_OP_FAILED}"
     fi
@@ -32,7 +32,7 @@ _wez_notify_resolve_pane() {
     return 0
   fi
 
-  if ! json=$(wezterm cli list --format json 2>/dev/null); then
+  if ! json=$(wezterm cli --no-auto-start list --format json 2>/dev/null); then
     wez_error "notify: failed to list panes"
     return "${WEZ_EXIT_PANE_OP_FAILED}"
   fi
@@ -78,7 +78,7 @@ _wez_notify_send_user_var() {
   # Fallback: command string via send-text
   local cmd
   cmd=$(printf "printf '\\\\033]1337;SetUserVar=%%s=%%s\\\\007' '%s' '%s'" "$var_name" "$encoded_value")
-  if printf '%s\n' "$cmd" | wezterm cli send-text --pane-id "$pane_id" --no-paste 2>/dev/null; then
+  if printf '%s\n' "$cmd" | wezterm cli --no-auto-start send-text --pane-id "$pane_id" --no-paste 2>/dev/null; then
     printf 'send-text\n'
     return 0
   fi

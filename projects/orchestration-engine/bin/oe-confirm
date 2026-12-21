@@ -167,6 +167,9 @@ STATE_DIR="${OE_EVENT_DIR}/oe-confirm"
 SEEN_FILE="${STATE_DIR}/seen"
 START_FILE="${STATE_DIR}/start-after"
 REPORTS_STATE="${STATE_DIR}/reports-state"
+# 子ペイン消滅の通知済みのキーに、子を起こした時刻を足す形へ切り替えた時刻（epoch 秒・#498）。--notify の初めての
+# 走査が1度だけ書く。これより前に起こした lease の無い子にだけ、番号だけの古いキー（pane|%N）を効かせる。
+PANE_KEY_SINCE_FILE="${STATE_DIR}/pane-key-since"
 # 状態ファイルの先頭に置く目印。**空ファイルと破損ファイルを区別する**ためにある
 # （空は「走査したが対象が無かった」・ヘッダ無しは「壊れた」）。
 REPORTS_STATE_HEADER="#oe-confirm-reports-state v1"
@@ -369,7 +372,11 @@ project_panes() {
                parent: ($c.from.pane // ""), ts: $c.ts, age: ($now - $t),
                lease: (($c.to.lease_id // "") | tostring | select(test("^[0-9A-HJKMNP-TV-Z]{26}$")) // "") } )
     | map(select(.pane != ""))
-    | unique_by(if .lease != "" then "lease:" + .lease else "pane:" + .pane end)
+    # lease のある子は lease ごとに1件（いままでどおり先頭）。lease の無い子はペイン番号ごとに、いちばん新しく
+    # 起こした1件にする（#498）。tmux を起こし直すと番号は使い回されるので、古い方を残すと、通知済みのキーに足す
+    # 「子を起こした時刻」が前の子のものになり、新しい子の消滅を前の子のキーで抑えてしまう。
+    | group_by(if .lease != "" then "lease:" + .lease else "pane:" + .pane end)
+    | map(if .[0].lease != "" then .[0] else min_by(.age) end)
     | sort_by(-.age)
     | .[] | [ .pane, .label, .parent, .ts, (.age|tostring), .lease ] | join($sep)
   '
@@ -383,6 +390,8 @@ fi
 # poll ＋ seen-set。**2 回の走査で size と mtime が変わらないこと**を完成条件にする。
 # mtime の古さだけで完成と見ると、writer が open のまま止まった半端な file を新規報告として
 # 読んでしまう。初回は既存を全部 watermark して鳴らさない（初回に過去分が一斉に鳴るのを防ぐ）。
+# 一度出した（または watermark した）file も、size か mtime が変われば書き直された報告と見て、
+# 同じ完成条件を待ってもう一度出す（#501）。見るのは size と mtime だけで、中身は比べない。
 REPORT_NEW=""
 REPORT_STATE_NEXT=""
 scan_reports() {
@@ -432,13 +441,16 @@ scan_reports() {
     prev_size="$(printf '%s' "$prev" | cut -f2)"
     prev_mtime="$(printf '%s' "$prev" | cut -f3)"
     prev_state="$(printf '%s' "$prev" | cut -f4)"
-    if [[ "$prev_state" == "done" ]]; then
+    # done のまま据え置くのは、記録した size と mtime から変わっていないときだけにする。
+    # 変わっていたら、同じ名前に書き直された報告である（レビューのあとの再報告や追記・#501）。
+    # 下の pending へ落とし、新しく現れた file と同じに、安定した次の回でもう一度出す。
+    if [[ "$prev_state" == "done" && "$prev_size" == "$size" && "$prev_mtime" == "$mtime" ]]; then
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"done"$'\n'
       continue
     fi
     if [[ "$prev_size" == "$size" && "$prev_mtime" == "$mtime" ]]; then
       # 2 回の走査で変わらなかった＝書き終わっている。ここで初めて新規として出す。
-      REPORT_NEW+="${base}${SEP}${f}${SEP}${size}"$'\n'
+      REPORT_NEW+="${base}${SEP}${f}${SEP}${size}${SEP}${mtime}"$'\n'
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"done"$'\n'
     else
       REPORT_STATE_NEXT+="${f}"$'\t'"${size}"$'\t'"${mtime}"$'\t'"pending"$'\n'
@@ -506,6 +518,14 @@ if [[ -n "$DELIV_ROWS" ]]; then
   done <<< "$DELIV_ROWS"
 fi
 
+# キーの形を切り替えた時刻（#498）。記録が無い・読めないときは「いま」とみなす（lookback の中の子はすべて切り替えより
+# 前に起こした扱いになり、番号だけのキーで通知済みの子を二度知らせない）。
+PANE_KEY_SINCE="$NOW_EPOCH"
+if [[ -r "$PANE_KEY_SINCE_FILE" ]]; then
+  _pks="$(cat "$PANE_KEY_SINCE_FILE" 2>/dev/null || true)"
+  if [[ "$_pks" =~ ^[0-9]+$ ]]; then PANE_KEY_SINCE="$((10#$_pks))"; fi
+fi
+
 pane_out=""
 if [[ -n "$PANE_ROWS" ]]; then
   while IFS="$SEP" read -r pane label parent ts age lease; do
@@ -516,18 +536,28 @@ if [[ -n "$PANE_ROWS" ]]; then
       "$( [[ -n "$label" ]] && printf '%s(%s)' "$label" "$pane" || printf '%s' "$pane" )" "$parent" "$ts")"$'\n'
     # 通知済みの記録（seen）のキー。子の lease があれば lease を足す（#577 の N7）。ペイン番号は tmux を
     # 起こし直すと使い回されるので、番号だけのキーでは、前の server の子で通知済みのキーが残り、新しい子が
-    # 同じ番号で消えても知らせない。lease の無い古い子は、いままでのキーのまま（同じ知らせを二度出さない）。
-    if [[ -n "${lease:-}" ]]; then notify_hits+=("pane|${pane}|lease:${lease}"); else notify_hits+=("pane|${pane}"); fi
+    # 同じ番号で消えても知らせない。lease の無い子は、子を起こした時刻（child_spawned の ts）を足す（#498）。
+    # 番号だけの古いキー（pane|%N）は、キーの形を切り替えた時刻より前に起こした子にだけ効かせる
+    # （切り替えの前に通知済みの子を二度知らせない。切り替えのあとに起こした子は、古いキーでは抑えない）。
+    if [[ -n "${lease:-}" ]]; then
+      notify_hits+=("pane|${pane}|lease:${lease}")
+    elif [[ "$age" =~ ^[0-9]+$ ]] && (( NOW_EPOCH - age < PANE_KEY_SINCE )) && seen_has "pane|${pane}"; then
+      :
+    else
+      notify_hits+=("pane|${pane}|spawned:${ts}")
+    fi
   done <<< "$PANE_ROWS"
 fi
 
 report_out=""
 if [[ -n "$REPORT_NEW" ]]; then
-  while IFS="$SEP" read -r base path size; do
+  while IFS="$SEP" read -r base path size mtime; do
     [[ -n "$base" ]] || continue
     n_reports=$((n_reports+1))
     report_out+="$(printf '%-24s %s  (%s bytes)  %s' "report-new" "$base" "$size" "$path")"$'\n'
-    notify_hits+=("report|${path}")
+    # 通知済みの記録（seen）のキーは、path に版（size と mtime）を足す（#501）。path だけのキーだと、
+    # 1通目を通知したときの記録が残り、同じ名前に書き直された2通目の通知を抑えてしまう。
+    notify_hits+=("report|${path}|${size}|${mtime}")
   done <<< "$REPORT_NEW"
 fi
 
@@ -563,6 +593,13 @@ fi
 if [[ "$NOTIFY" == "1" && "$MUTATE_OK" != "1" ]]; then
   err "ロックを取れなかったので通知は見送りました（検知は上の表示に出ています）"
 fi
+# キーの形を切り替えた時刻を、--notify の初めての走査が1度だけ残す（#498）。記録が壊れていれば書き直す。
+if [[ "$NOTIFY" == "1" && "$MUTATE_OK" == "1" ]]; then
+  if [[ ! "$(cat "$PANE_KEY_SINCE_FILE" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
+    { mkdir -p "$STATE_DIR" && printf '%s\n' "$NOW_EPOCH" > "$PANE_KEY_SINCE_FILE"; } 2>/dev/null \
+      || err "キーの形を切り替えた時刻を書けませんでした（${PANE_KEY_SINCE_FILE}）— 番号だけの古いキーが効き続けます"
+  fi
+fi
 if [[ "$NOTIFY" == "1" && "$MUTATE_OK" == "1" && "${#notify_hits[@]}" -gt 0 ]]; then
   for key in "${notify_hits[@]}"; do
     seen_has "$key" && continue
@@ -570,8 +607,10 @@ if [[ "$NOTIFY" == "1" && "$MUTATE_OK" == "1" && "${#notify_hits[@]}" -gt 0 ]]; 
     case "$kind" in
       delivery) title="oe-confirm: 受領を確認できていない送信"
                 body="$(( WINDOW / 60 )) 分経っても受領を確認できていません（届かなかったとは限りません）: ${key#delivery|}" ;;
-      pane)     title="oe-confirm: 子ペインが消えました"; body="${key#pane|}" ;;
-      report)   title="oe-confirm: 新しい report file"; body="${key#report|}" ;;
+      # 本文に | を入れない（#498）。wez notify は | を含む本文を送らずに終了コード64で断るので、キーの区切りを
+      # そのまま本文に出すと、lease や子を起こした時刻の付いたキーの知らせが1度も届かない。
+      pane)     title="oe-confirm: 子ペインが消えました"; body="${key#pane|}"; body="${body//|/ }" ;;
+      report)   title="oe-confirm: 新しい report file"; body="${key#report|}"; body="${body%|*|*}" ;;
       *)        continue ;;
     esac
     # 通知できたときだけ seen へ焼く。失敗時に先へ焼くと、通知していないのに既読になり

@@ -24,7 +24,9 @@
 #
 # guard は verb 側に持つ（registry は pane ごと 1 ファイル・last-write-wins のため lib では持てない）:
 #   link: target %N が非生存 → 拒否（record 直後の GC で無言 no-op になるのを防ぐ）/ target==self
-#         （self-cycle・oe-tree で [cycle] 化）→ 拒否 / 既存 entry の parent が生存かつ別 pane →
+#         （self-cycle・oe-tree で [cycle] 化）→ 拒否 / target が自分の祖先（登記の parent_pane を
+#         上へたどって当たる。root を含む）→ 拒否（親子の輪になり root が消える・--force でも上書き
+#         しない・#510）/ 既存 entry の parent が生存かつ別 pane →
 #         拒否（他人の子の横取り防止・--force で上書き）/ orphan（親 gone）→ 引き取り可 /
 #         既に自分の子 → 冪等。
 #   root: 自 entry が生きた親を持つ（委譲された子が cold-start 手順で誤って自己 root 化）→ 拒否
@@ -296,18 +298,75 @@ vitals_status_root_best_effort() {
   fi
 }
 
+# lease_link_resolve — 自分の lease（LL_MINE）と、相手のペイン TARGET のフォアグラウンドのプロセスの lease（LL_CHILD）を
+# 決める。決まれば rc 0。決まらなければ rc 1 で、理由を LL_WHY に入れる（lease を使わない環境なら LL_WHY は空）。
+lease_link_resolve() {
+  LL_MINE=""; LL_CHILD=""; LL_WHY=""
+  declare -F oe_lease_whoami >/dev/null 2>&1 || return 1
+  [[ -n "${OE_LEASE_DIR:-}" ]] || return 1
+  local me fg tpid tst child
+  me="$(oe_lease_whoami 2>/dev/null)" || return 1
+  LL_MINE="$(printf '%s' "$me" | jq -r '.lease_id' 2>/dev/null)" || return 1
+  fg="$(oe_tpi_pane_foreground "$TARGET" 2>/dev/null)" || { LL_WHY="${TARGET} のプロセスを確かめられない"; return 1; }
+  tpid="${fg%%"$_OE_TPI_TAB"*}"; tst="${fg#*"$_OE_TPI_TAB"}"
+  child="$(oe_lease_find_by_binding "$tpid" "$tst" 2>/dev/null)" || { LL_WHY="${TARGET} の lease が見つからない"; return 1; }
+  [[ "$(printf '%s\n' "$child" | grep -c .)" -eq 1 ]] || return 1
+  [[ "$child" != "$LL_MINE" ]] || return 1
+  LL_CHILD="$child"
+}
+
+# link の lease の輪の guard（#510）: 登記を書く前に見る。登記の行が消えていて登記の guard を通ったときも、相手の lease が
+# 自分の lease の祖先なら、登記も lease も書かずに断る（登記だけ書くと、登記と lease の親子が逆向きに食い違い、そのあとの
+# root の補完が lease の輪を作る）。lease が決まらないときは判定できないので、登記の guard だけで進む。
+# 案内は、root --force が自分の lease の親を外せるとき（登記に生きた親があるとき）だけ、その打ち方を勧める。登記に
+# 自分の行が無い・親が空・親のペインが終わっているときは、root --force を打っても lease の親は外れないので、勧めない。
+lease_link_cycle_guard() {
+  lease_link_resolve || return 0
+  oe_lease_is_ancestor "$LL_CHILD" "$LL_MINE" || return 0
+  local msg sp=""
+  msg="oe-register: ${TARGET} の lease ${LL_CHILD} は自分の lease ${LL_MINE} の祖先で、link すると lease の親子が輪になるので、登記も lease も書き換えません（--force でも上書きしません）。"
+  if entry_exists "$SELF" && sp="$(read_parent "$SELF" 2>/dev/null)" && [[ -n "$sp" && "$sp" != "$SELF" ]] && is_live "$sp"; then
+    msg+="向きを入れ替えるなら、先にこのペインで 'oe register root --force' を打ち、自分の lease の親を外してから link します"
+  else
+    msg+="登記からはこのペインの親を確かめられない（行が無いか、親が空か、親のペインが終わっている）ので、lease の親子だけで祖先と判定しました"
+  fi
+  echo "$msg" >&2
+  exit 1
+}
+
+# root --force で生きた親から付け替えたとき（向きを入れ替える手順の1つめ）、自分の lease の親も外す。登記だけ root にして
+# lease の親を残すと、そのあとの link の guard が向きの入れ替えを断り続ける。生きた親から --force で付け替えたときに
+# 限るのは、親のペインが終わっただけ（統括の交代で、同じ lease が別のペインに移った形を含む）なら lease の親子は
+# まだ正しいことがあるため。
+lease_unparent_self_best_effort() {
+  declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
+  [[ -n "${OE_LEASE_DIR:-}" && -n "${CLAUDE_PID:-}" && -n "${CLAUDE_CODE_SESSION_ID:-}" ]] || return 0
+  local me id cur p epoch rc=0
+  me="$(oe_lease_whoami 2>/dev/null)" || return 0
+  id="$(printf '%s' "$me" | jq -r '.lease_id // empty' 2>/dev/null)" || return 0
+  [[ -n "$id" ]] || return 0
+  cur="$(oe_lease_get "$id" 2>/dev/null)" || return 0
+  p="$(printf '%s' "$cur" | jq -r '.parent_lease_id // ""' 2>/dev/null)" || return 0
+  [[ -n "$p" ]] || return 0
+  epoch="$(printf '%s' "$cur" | jq -r '.epoch' 2>/dev/null)" || return 0
+  oe_lease_set_parent "$id" "$epoch" "" 2>/dev/null || rc=$?
+  if [[ "$rc" -eq 0 ]]; then echo "oe-register: 自分の lease ${id} の親（${p}）を外しました（登記を root に付け替えたため）" >&2
+  else echo "oe-register: 自分の lease ${id} の親（${p}）を外せませんでした（rc=${rc}）。このままだと、親だったペインを子にする link は断られます" >&2; fi
+}
+
 # link: 相手のペインのフォアグラウンドのプロセスから相手の lease を見つけ、親を自分の lease にする。
 lease_link_best_effort() {
-  declare -F oe_lease_whoami >/dev/null 2>&1 || return 0
-  [[ -n "${OE_LEASE_DIR:-}" ]] || return 0
-  local me mine fg tpid tst child epoch rc=0
-  me="$(oe_lease_whoami 2>/dev/null)" || return 0
-  mine="$(printf '%s' "$me" | jq -r '.lease_id' 2>/dev/null)" || return 0
-  fg="$(oe_tpi_pane_foreground "$TARGET" 2>/dev/null)" || { echo "oe-register: ${TARGET} のプロセスを確かめられないので、lease の親は書き換えません" >&2; return 0; }
-  tpid="${fg%%"$_OE_TPI_TAB"*}"; tst="${fg#*"$_OE_TPI_TAB"}"
-  child="$(oe_lease_find_by_binding "$tpid" "$tst" 2>/dev/null)" || { echo "oe-register: ${TARGET} の lease が見つからないので、lease の親は書き換えません" >&2; return 0; }
-  [[ "$(printf '%s\n' "$child" | grep -c .)" -eq 1 ]] || return 0
-  [[ "$child" != "$mine" ]] || return 0
+  local mine child epoch rc=0
+  if ! lease_link_resolve; then
+    [[ -z "$LL_WHY" ]] || echo "oe-register: ${LL_WHY}ので、lease の親は書き換えません" >&2
+    return 0
+  fi
+  mine="$LL_MINE"; child="$LL_CHILD"
+  # 輪の guard（#510）: 登記を書く前の guard のあとに、ほかの手で lease の親子が変わったときのための2つめの確かめ。
+  if oe_lease_is_ancestor "$child" "$mine"; then
+    echo "oe-register: ${TARGET} の lease ${child} は自分の lease ${mine} の祖先で、lease の親子の輪になるので、lease の親は書き換えません" >&2
+    return 0
+  fi
   epoch="$(oe_lease_epoch "$child" 2>/dev/null)" || return 0
   oe_lease_set_parent "$child" "$epoch" "$mine" 2>/dev/null || rc=$?
   if [[ "$rc" -eq 0 ]]; then echo "oe-register: lease ${child} の親を ${mine} にしました" >&2
@@ -363,6 +422,7 @@ SNAME=""
 WORKSPACE=""
 WS_EXPLICIT=0
 FORCE=0
+REROOT_FROM_LIVE=0
 TARGET=""   # link mode のみ
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -428,6 +488,25 @@ entry_exists() { [[ -f "$(entry_file "$1")" ]]; }
 # guard が fail-open し保護対象を上書きできる（実装SO codex 指摘）ため rc を握り潰さない。
 read_parent() { jq -r '.parent_pane // empty' "$(entry_file "$1")" 2>/dev/null; }
 
+# self_ancestor_chain <pane> — 自分（SELF）から登記の parent_pane を上へたどり、<pane> に当たれば、たどった鎖
+# （"%3 -> %2 -> %1"）を stdout に出して rc 0。当たらなければ rc 1（#510・link の輪の guard）。
+#   行が残っていれば、ペインが終わっていても辺として数える（oe-tree も、次の GC まで残った行を辺として描く）。
+#   行が無い・読めない・parent が空か %N の形でないところで、鎖は切れる（oe-tree も読めない行を辺にしない）。
+#   もう輪になっている登記でも終わるように、一度通ったペインに戻ったら打ち切る。
+self_ancestor_chain() {
+  local want="$1" cur="$SELF" seen=" ${SELF} " chain="$SELF" p
+  while :; do
+    entry_exists "$cur" || return 1
+    p="$(read_parent "$cur")" || return 1
+    [[ "$p" =~ ^%[0-9]+$ ]] || return 1
+    chain+=" -> ${p}"
+    if [[ "$p" == "$want" ]]; then printf '%s' "$chain"; return 0; fi
+    [[ "$seen" != *" ${p} "* ]] || return 1
+    seen+="${p} "
+    cur="$p"
+  done
+}
+
 record_or_die() { # <pane> <label> <workspace> <parent>
   oe_reg_record "$1" "$2" "$3" "$4" || { echo "oe-register: failed to record registry entry" >&2; exit 1; }
 }
@@ -450,9 +529,12 @@ is_live "$SELF" || { echo "oe-register: this pane (${SELF}) is not a live tmux p
 if [[ "$MODE" == root ]]; then
   if entry_exists "$SELF"; then
     if sparent="$(read_parent "$SELF")"; then
-      if [[ -n "$sparent" && "$sparent" != "$SELF" ]] && is_live "$sparent" && [[ "$FORCE" -ne 1 ]]; then
-        echo "oe-register: this pane is registered as a child of live parent ${sparent}; refusing to self-root (use --force to re-root)" >&2
-        exit 1
+      if [[ -n "$sparent" && "$sparent" != "$SELF" ]] && is_live "$sparent"; then
+        if [[ "$FORCE" -ne 1 ]]; then
+          echo "oe-register: this pane is registered as a child of live parent ${sparent}; refusing to self-root (use --force to re-root)" >&2
+          exit 1
+        fi
+        REROOT_FROM_LIVE=1
       fi
       # parent 空（既に root）/ parent gone（orphan）/ --force → 許可
     else
@@ -488,6 +570,7 @@ if [[ "$MODE" == root ]]; then
     exit 1
   fi
   echo "oe-register: registered ${SELF} as root${LABEL:+ (label: ${LABEL})}" >&2
+  [[ "$REROOT_FROM_LIVE" -ne 1 ]] || lease_unparent_self_best_effort || true
   lease_root_best_effort || true
   session_title_root_best_effort || true
   if declare -F oe_rename_jlock_release >/dev/null 2>&1; then oe_rename_jlock_release; fi
@@ -499,6 +582,13 @@ fi
 # ============================================================================
 # link
 is_live "$TARGET" || { echo "oe-register: target ${TARGET} is not a live pane (try: oe list)" >&2; exit 1; }
+
+# 輪の guard（#510）: 横取りの guard より先に見る（target が生きた別親の子でも、案内が --force に向かないように）。
+if cyc="$(self_ancestor_chain "$TARGET")"; then
+  echo "oe-register: ${TARGET} is an ancestor of this pane (${cyc}); linking it under ${SELF} would create a parent-child cycle; refusing (--force does not override this). To invert the relation on purpose, first re-root this pane with 'oe register root --force', then link" >&2
+  exit 1
+fi
+lease_link_cycle_guard
 
 if entry_exists "$TARGET"; then
   if tparent="$(read_parent "$TARGET")"; then

@@ -67,8 +67,8 @@ oe-refute --claim <doc> [--lanes N] [--rubric consensus|exploration]
 - `--claim <doc>` … 反証対象の claim doc（markdown）。**必須**。先頭の YAML frontmatter（`---`〜`---`）から `claim`（必須・1 行）/ `rubric`（`exploration`|`consensus`）/ `domain`（任意・無視可）のみパース。閉じ `---` 以降の **body は不透明**に反証レーンへ素通し（ドメイン非依存）
 - `--lanes N` … 反証レーン数（既定 `2`）。`2`→`codex,cursor` / `3`→`codex,claude,cursor`。それ以外は exit 2
 - `--rubric R` … 評価レンズ。`exploration`（breadth=軸5 / grounding=軸3 を第一級）/ `consensus`（問題認識/方針/リスク）。指定時 frontmatter を上書き。どちらも無ければ `exploration`
-- 出力（stdout JSON）: `{verdict, reason, rubric, lanes, dissent:[{lane,verdict,note}], output_dir, audit_id}`。`output_dir` は so-compare 生出力のパス（確定時証跡のアンカー用）、`audit_id` は ULID
-- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）
+- 出力（stdout JSON）: `{verdict, reason, rubric, lanes, dissent:[{lane,verdict,note}], output_dir, audit_id, so_rc}`。`output_dir` は so-compare 生出力のパス（確定時証跡のアンカー用）、`audit_id` は ULID、`so_rc` は so-compare の終了コード（0 全成功 / 1 一部失敗 / 2 全失敗）
+- 集約は **conservative**: 1 レーンでも material に refuted → 全体 refuted。全レーン survived のときのみ survived。verdict を取れないレーンは survived 扱いにせず `error` とし、dissent に記録した上で survived 確定を阻む（保守側）。so-compare の meta がレーンの正常終了を示さないとき（`tool_status` の劣化、`timeout_status` が `timeout_partial` / `error_partial` など、`exit_code` が 0 以外、`attempt_state` が `finished` でない）も、本文の VERDICT に関わらず `error` にし、note に理由を書く（#448・#516）
 - exit: `survived`→0 / `refuted`→3（**Stage A は advisory**・JSON が正本）
 - **so-compare が入力を拒否したら（exit 4）ここで止める**（stderr に理由・exit 2）。通すと 0 レーンの出力から VERDICT が取れず、保守側の集約が `refuted` を作るため、**入力の不備が「設計が反証された」に化ける**（#344）
 - 最小 audit を `<OE_DATA_DIR|project>/audit/oe-refute.jsonl` に 1 行追記
@@ -86,7 +86,8 @@ oe-review [--lanes N] [--base <ref>] [--context <doc>]
 - `--lanes N` … レビューレーン数（既定 `2`）。`2`→`codex,cursor` / `3`→`codex,claude,cursor`。既定で実装者 Claude を抜き多様性担保（設計SO=`oe-refute` と同方針）
 - `--base <ref>` … diff の base ref（`base...HEAD` をレビュー対象に）。省略時は自動解決: `OE_REVIEW_BASE` > `origin/HEAD` > `master` > `main`。解決不能/不在/差分ゼロは exit 2
 - `--context <doc>` … 追加コンテキスト（issue 要件等）を反証プロンプトに inline するファイル
-- 出力（stdout JSON）: `{verdict, reason, lens:"impl", lanes, dissent:[{lane,verdict,note}], reviewed_sha, diff_base, diff_hash, changed_files_count, output_dir, audit_id}`
+- 出力（stdout JSON）: `{verdict, reason, lens:"impl", lanes, dissent:[{lane,verdict,note}], reviewed_sha, diff_base, diff_hash, changed_files_count, output_dir, audit_id, so_rc, worktree_dirty}`。`so_rc` は so-compare の終了コード
+- **作業ツリーの状態**: レーンは `-w` の作業ツリーのファイルを読むので、未コミットの変更（staged・未追跡を含む）があると `reviewed_sha` / `diff_hash` とレーンが読んだコードが食い違う。起動時に `git status --porcelain --untracked-files=all` で見て（`status.showUntrackedFiles=no` の設定でも未追跡のファイルを数える。SO の出力先 `tmp/so-*`・`tmp/oe-refute-*`・`tmp/oe-review-*` のディレクトリは数えない）、変更があれば `worktree_dirty: true` を JSON と audit に記録し、stderr に警告する（止めはしない・#520）
 - **diff バインド**: `reviewed_sha`(HEAD) / `diff_base` / `diff_hash`(=`base...HEAD` 内容の `git hash-object`) を JSON と audit に記録。将来ゲートが「**現 HEAD diff に対する**実装SO が在るか」を機械判定でき、stale-SO false-pass（変更前のコードに実行済→その後コード変更）を防ぐ
 - **設計SO との識別**: 別 verb・別 audit stream（`oe-review.jsonl`）・`event_type=oe_review`・`lens=impl`・diff バインドの有無で構造的に識別可能（`oe-refute` の `oe_refute` / rubric とは別物）
 - **diff 注入**: reviewed diff を反証プロンプトに注入（`OE_REVIEW_DIFF_MAX_BYTES`=既定 30000 以内なら inline、超過時は changed-files＋base ref＋「`git diff <base>...HEAD` をレビューせよ」指示で workspace フォールバック）
@@ -113,7 +114,7 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
 - `--label <#N|name>` … registry 登録ラベル（後で `oe-send <label>` で指す）
 - `--agent <name>` … 子として起こすエージェント（既定 `claude`）。`claude` の1行は `--agent` が無いときと同じ（受入 A-1）。`codex` は `codex --no-daemon -c check_for_update_on_startup=false --approve-for-me -c developer_instructions="…"` に、sandbox の権限（下の段落）を足して起こす（既定の引数は `lib/agent.sh`）
 - `--agent-arg <arg>` … 子の起動時に追加引数を渡す（repeatable）。`--claude-arg` は同じ意味の alias。codex で `-a`・`-s`・`--approve-for-me`・bypass・`--yolo` を渡すと既定の `--approve-for-me` は外れる（同時に指定できないため）
-- elevated の判定（承認ダイジェストが必須になる）: claude は `bypassPermissions`、codex は `--dangerously-bypass-approvals-and-sandbox`・`--yolo`・`-s danger-full-access`
+- elevated の判定（承認ダイジェストが必須になる）: claude は `bypassPermissions`（`--dangerously-skip-permissions`・`--allow-dangerously-skip-permissions`・`--settings`（JSON の文字列もファイルのパスも、値を読まずに）・`--permission-mode bypassPermissions` のどれかがあれば、並びの順と大文字小文字によらず・#493）、codex は `--dangerously-bypass-approvals-and-sandbox`・`--yolo`・`-s danger-full-access`
 - 承認ダイジェストは `agent` と `agent_args` を含む（claude の承認で codex を起こす差し替えは不一致で止まる）
 - tmux 内必須（`TMUX_PANE` から親ペイン取得、`PARENT_TMUX_PANE` を子へ継承）
 - 子ペインは**親ペイン基準で split** する（`tmux split-window -t "$TMUX_PANE"`）。親が別ウィンドウを active にしている間に委譲しても、子は親のウィンドウに生える（`-d` は focus 移動の抑止のみ・#203）
@@ -228,6 +229,7 @@ oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE
   - exit: 0 付け替えた（表示の反映まで済んだ）/ 1 止まった（断った・戻した・境のあとで止まった・ほかの付け替えが走っている。どれかを出力に書く）/ 2 呼び方の誤り。手順の番号と試験用の差し替えは `lib/supervisor-rename.sh` の冒頭にある
 - `link <%N>` … 相手 %N を自分の下の子として登記（spawn を経ない委譲関係の登記）
 - guard（verb 側・横取り/事故防止）: `link` は target 非生存 / `%self`（self-cycle）/ 生存する別親の子 → 拒否（`--force` で reparent）・orphan は引き取り可・既に自分の子は冪等。`root` は生きた親を持つ委譲子の自己 root 化を拒否（`--force` で明示 re-root）
+- `link` は、target が自分の祖先（登記の `parent_pane` を自分から上へたどって当たるペイン。root を含む）のときも拒否する（#510）。自分の子にすると親子の輪になり、root が消えるためで、`--force` でも上書きしない。終わったペインの行も、GC で消えるまでは辺として数える。相手の lease が自分の lease の祖先のときも、登記を書く前に拒否し、登記も lease も書き換えない（登記の行が消えて lease の親だけが残っているときのため。登記だけを書くと、登記と lease の親子が逆向きに食い違う）。親子の向きを入れ替えたいときは、先に自分を `root --force` で root にしてから `link` する。生きた親から `root --force` で付け替えると、自分の lease の親も外す。lease の祖先で断るとき、登記に生きた親が無ければ `root --force` では lease の親が外れないので、その打ち方は勧めない。`root` が子の lease の空の親を補うときも、子の lease が自分の lease の祖先なら補わない
 - `--label` は LF/CR を fail-fast 拒否。tmux 内必須（`TMUX_PANE`）・jq 必須
 - 既存 verb・lib の write path（`oe_reg_record`）は無変更。本 verb はそれを呼ぶだけ（additive）
 
@@ -535,8 +537,8 @@ oe-activity --timeline # 時系列: 関係内の各送信を turn 順に 1 行�
 
 - 出す情報は 5 つだけ（**lifecycle-end / stall は推論しない** ＝ DJ-188-2 尊重）:
   - `TRIPS` … 関係内の `message_sent` 数（往復回数）
-  - `DELIVERY` … 直近 message の `delivery_signal`。**#336 以降、新しい記録では常に `none` である** — `message_sent` を finalize より前（literal 注入の直後）に書くようになり、finalize の観測を焼く経路が無くなったため。過去レコードには `unknown` / `suspected_miss` が残るので、この列は「古い値も混じる履歴」として読む。**到達を見る列ではない**（下の注意を参照）
-  - **【#299 注意】`MISS` 列と `suspected_miss` を未着の根拠に使わないこと。** 実測でこの値は配送失敗と**逆**を指していた（最も厳しい突合で `suspected_miss` 側 244/250=97.6% が到達確認・`none` 側 162/217=74.7%）。#299 P0 で書き込みは止めたが、**過去レコードには 342 件残っており本ビューはそれを数え続ける。** 到達を見るなら `oe-undelivered`（受領印基準・#299 P4）を使う。この列の是正は #299 のスコープ外（surface のみ）
+  - `DELIVERY` … 直近 message に**取り込み印**（`prompt_received`・#299）が在るか（#302）。値は3つである。`取り込み印あり` は、送信の nonce と一致する印を宛先ペイン自身が出している。`取り込み印なし` は、nonce は在るがその印がまだ無い（**未着とは限らない**）。`判定不可` は、nonce の無い送信で判定できない（**未着ではない**）。表の後ろに、この読み方を1行添える。取り込み印は「会話に着いた」の層で、`PENDING` と ack 行が数える受領印（`report_received`・「読んだ」の層）とは別である。窓や遅延まで含めて送信1件ごとに見るなら `oe-confirm`（#336）を使う
+  - **【#302】`delivery_signal` は判定にも表示にも使わない。** 実測でこの値は配送失敗と**逆**を指していた（最も厳しい突合で `suspected_miss` 側 244/250=97.6% が到達確認・`none` 側 162/217=74.7%・#299）。#336 以降の記録では常に `none` で、情報を持たない。#302 より前は、この列に `delivery_signal` をそのまま出し、`suspected_miss` の件数を `(×N)` で添えていた。過去の値は、当時の判定の根拠が残っていないので訂正できない。nonce の無い送信は、値が何であっても `判定不可` と出す
   - `PREVIEW` … 直近 message 先頭 ~100 字
   - `LIVE` … 子(worker)ペインの mux 存在 query（`alive`|`gone`|`?`）。report の送信元＝子なので「報告者がまだ居るか」を honest に示す。ended/stalled の分類はしない（在る=alive / 無い=gone / tmux 不在=?）
   - `PENDING`（inbox・#206A） … 自分宛て message のうち**未受領**の数（0=すべて受領済み）。`report_received` の frontier snapshot（`covers_count`/`covers_last_ts`）から read 時導出: `K = min(covers_count, |ts ≤ covers_last_ts|)` の先頭 K 件が received・複数 ack は max K（単調・巻き戻りなし）。受領は推論しない — actor が `oe-ack` で打った印だけを数える
@@ -832,10 +834,10 @@ oe-selfcheck --json   # 機械可読
 
 | 検査 | 見るもの | 陽性対照 |
 |---|---|---|
-| `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか | 入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
+| `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか。見るのは、前面のプロセスが claude で `❯` の行を持つペインだけ（#527。シェルと Codex のペイン、前面のプロセスを確かめられないペインは見ない） | 前面のプロセスが claude で入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
 | `hook-contract` | 受領印 hook が配線され、実際に印を出しているか | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
 | `transcript-format` | 受け手の記録から `promptSource=typed` を取り出せるか | 最新 transcript から1件以上 |
-| `pane-session-bridge` | heartbeat sidecar が pane を持つか | sidecar が1件以上 |
+| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
 | `retention-horizon` | 受け手側の記録をどこまで遡れるか | 値の報告のみ（良し悪しを判定しない） |
 | `vitals-freshness` | 見張り `oe-vitals` の job の最終走査（`${OE_EVENT_DIR}/oe-vitals/latest.json`）が上限（既定 2700 秒・15分の走査の3回分・`OE_SELFCHECK_VITALS_MAX_AGE_SEC`）より新しいか（#726）。ok でも、拍動が見つからない統括と、直近2時間で半分以上の回に見つからなかった統括の数を添える | 記録が無い・時刻を読めないときは `indeterminate`。job が止まったことを job 自身は言えないので、別の主体のこの検査が古さを読む |
 
@@ -982,6 +984,7 @@ oe-vitals -h | --help
 | `OE_VITALS_NOW_EPOCH` | oe-vitals: now（epoch 秒）の上書き。主にテストの鮮度決定論化用 | （`date +%s`） |
 | `OE_BOARD_FILE` | oe-vitals: 1人を見る走査で統括スコープ化に使う board（`現統括` pane を含む）の path。未設定なら scope 不能で no-op（`--all` は使わない） | （なし） |
 | `OE_SELFCHECK_VITALS_MAX_AGE_SEC` | oe-selfcheck: `vitals-freshness` が ok とする最終走査の古さの上限（秒） | `2700` |
+| `OE_SELFCHECK_BEAT_WINDOW_SEC` | oe-selfcheck: `pane-session-bridge` が数える sidecar の古さの上限（秒） | `86400` |
 | `OE_LAUNCHCTL` | 見張りの job の再登録（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ job を登録し直さない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも job を登録し直さない | `/bin/launchctl` |
 | `OE_HEARTBEAT_DIR` | oe-vitals が読む sidecar dir（**producer PR-A と共有**の env ノブ） | `~/.claude/state/oe-heartbeat` |
 

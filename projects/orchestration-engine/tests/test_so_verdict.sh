@@ -48,5 +48,30 @@ printf 'tool_status=degraded\n' > "$TMP_ROOT/codex-meta.txt"
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck '#448 remains authoritative' error "${SO_VERDICT_LANE_VERDICTS[0]}"
 ck '#448 diagnostic preserved' yes "$(printf '%s' "${SO_VERDICT_LANE_NOTES[0]}" | grep -q '道具の障害' && echo yes || echo no)"
+# #516: metaの終了コードとタイムアウト状態が正常終了を示さないレーンは、本文にVERDICTが残っていても数えない。
+check_meta_lane() {
+  local label="$1" meta="$2" body="$3" verdict="$4" note_pattern="$5"
+  printf '%s' "$body" > "$FILE"
+  printf '%s' "$meta" > "$TMP_ROOT/codex-meta.txt"
+  so_verdict_collect_lanes "$TMP_ROOT" codex
+  ck "#516 $label verdict" "$verdict" "${SO_VERDICT_LANE_VERDICTS[0]}"
+  ck "#516 $label note" yes "$(grep -qF -- "$note_pattern" <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo "no:${SO_VERDICT_LANE_NOTES[0]}")"
+}
+check_meta_lane timeout-partial $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'timeout_status=timeout_partial'
+check_meta_lane error-partial $'tool=codex\nexit_code=1\ntimeout_status=error_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'exit_code=1'
+check_meta_lane error-partial-refuted $'tool=codex\nexit_code=1\ntimeout_status=error_partial\n' $'VERDICT: refuted\nREASON: defect\n' error 'error_partial'
+check_meta_lane timeout-empty-explains-timeout $'tool=codex\nexit_code=124\ntimeout_status=timeout_empty\n' '' error 'タイムアウト'
+check_meta_lane unknown-status $'tool=codex\nexit_code=0\ntimeout_status=something_new\n' $'VERDICT: survived\nREASON: fine\n' error 'something_new'
+check_meta_lane exit-code-only $'tool=codex\nexit_code=2\n' $'VERDICT: survived\nREASON: fine\n' error 'exit_code=2'
+check_meta_lane success $'tool=codex\nexit_code=0\ntimeout_status=success\ntool_status=not_observed\n' $'VERDICT: survived\nREASON: fine\n' survived fine
+check_meta_lane legacy-meta $'tool=codex\nexit_code=0\n' $'VERDICT: survived\nREASON: fine\n' survived fine
+check_meta_lane success-empty-keeps-format-note $'tool=codex\nexit_code=0\ntimeout_status=success_empty\n' '' error 'VERDICT 行を取得できませんでした'
+check_meta_lane tool-status-first $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\ntool_status=degraded\n' $'VERDICT: survived\nREASON: fine\n' error '道具の障害'
+# #516: 試行の途中で止まった meta（#298 の開始側だけが残り、timeout_status も exit_code も無い）も数えない。
+check_meta_lane attempt-running $'tool=codex\nattempt=1\nattempt_state=running\ntimeout_limit_seconds=600\nso_compare_version=2026-12-15\n' $'VERDICT: survived\nREASON: fine\n' error 'attempt_state=running'
+check_meta_lane attempt-finished $'tool=codex\nattempt=1\nattempt_state=finished\nexit_code=0\ntimeout_status=success\n' $'VERDICT: survived\nREASON: fine\n' survived fine
+check_meta_lane before-aggregate $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'timeout_partial'
+so_verdict_aggregate refuted survived
+ck '#516 abnormal lane cannot survive' refuted "$SO_VERDICT_VERDICT"
 echo "=== so_verdict: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

@@ -10,8 +10,9 @@ set -uo pipefail
 #   - job の再登録を呼ぶ場合は、HOME を一時ディレクトリにしたサブシェルの中で呼ぶ。
 #   - 本物の形のガードは、判定の関数（oe_lj_guard_real）に値を渡して試す。偽物を渡さずに job の再登録を呼ぶ試験は書かない
 #     （本体のチェックアウトで試験を回すと、engine の場所のガードが通ってしまうため・plan の DJ-3）。
-#   - 偽物を渡して HOME が実際のホームディレクトリのままの場合だけ、job の再登録を呼んで止まることを確かめる。その前後で本物の plist の
-#     要約値が変わらないことも見る。
+#   - 偽物を渡して HOME を実際のホームディレクトリにした場合だけ、job の再登録を呼んで止まることを確かめる。その前後で本物の plist の
+#     要約値が変わらないことも見る。実際のホームディレクトリは、試験を流す側の HOME によらず、ガードと同じ形（id -un の ~）で決める
+#     （HOME を一時ディレクトリにして流しても、本物の場合を試し、本物の plist を見る）。
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -34,7 +35,10 @@ eqv() { if [ "$2" = "$3" ]; then ok "$1"; else ng "$1" "want [$3] got [$2]"; fi;
 _TMP="$(mktemp -d)"
 trap 'rm -rf "$_TMP"' EXIT
 REAL_UID="$(id -u)"
-REAL_PLIST="$HOME/Library/LaunchAgents/com.stlwolf.oe-vitals.plist"
+# shellcheck disable=SC2016  # 子の bash が展開する
+REAL_HOME="$(bash -c '. "$1"; _oe_lj_real_home' _ "$LIB")"
+[ -n "$REAL_HOME" ] || { echo "FAIL: 実際のホームディレクトリを決められない（id -un）"; exit 1; }
+REAL_PLIST="$REAL_HOME/Library/LaunchAgents/com.stlwolf.oe-vitals.plist"
 real_sum() { if [ -f "$REAL_PLIST" ]; then shasum -a 256 "$REAL_PLIST" | awk '{print $1}'; else echo none; fi; }
 REAL_SUM_BEFORE="$(real_sum)"
 
@@ -314,7 +318,7 @@ eqv "組は lease_id・generation・pid・開始時刻" "$(jq -r '.backlog[0] | 
 echo "=== [16] 試験の形のガード: 偽物を渡しても HOME が実際のホームディレクトリなら、plist も書かず launchctl も呼ばない ==="
 setup c16
 REALHOME_LOG="$C/real.log"; : > "$REALHOME_LOG"
-OUT="$( FAKE_LAUNCHCTL_LOG="$REALHOME_LOG" FAKE_LAUNCHCTL_STATE="$C/lc" \
+OUT="$( HOME="$REAL_HOME" FAKE_LAUNCHCTL_LOG="$REALHOME_LOG" FAKE_LAUNCHCTL_STATE="$C/lc" \
         bash -c '. "$1/lib/launchd-job.sh"; oe_lj_install' _ "$PROJECT_DIR" 2>&1 )"; RC=$?
 eqv "rc 3" "$RC" "3"
 has "結果は refused" "$OUT" "oe-vitals install: refused"

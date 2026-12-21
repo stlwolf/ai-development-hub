@@ -266,7 +266,8 @@ _sha256() {
 _strip_cntrl() { printf '%s' "$1" | tr -d '\000-\037\177'; }
 
 # extract_permission_mode — AGENT_ARGS から子の実効 permission mode を推定（audit / パッケージ用）。
-#   読み方はエージェントごとに lib/agent.sh が持つ（claude: --permission-mode / --dangerously-skip-permissions、
+#   読み方はエージェントごとに lib/agent.sh が持つ（claude: --permission-mode / --dangerously-skip-permissions /
+#   --allow-dangerously-skip-permissions / --settings は bypassPermissions・#493、
 #   codex: -a / -s / --approve-for-me / bypass・--yolo・-s danger-full-access は bypassPermissions）。
 extract_permission_mode() {
   oe_agent_permission_mode "$AGENT" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"}

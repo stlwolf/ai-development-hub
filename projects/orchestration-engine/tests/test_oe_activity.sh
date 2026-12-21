@@ -43,6 +43,8 @@ PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
 ckc() { # contains: <desc> <haystack> <needle>
   if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckn() { # not contains: <desc> <haystack> <needle>
+  if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 run() { env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" bash "$OE_ACTIVITY" "$@"; }
 # %66 row / %77 row を取り出す（preview マーカで一意特定）
 row_of() { printf '%s\n' "$1" | grep -F "$2"; }
@@ -63,9 +65,13 @@ r66="$(row_of "$OUT" "DONE-IMPL-REPORT")"; r77="$(row_of "$OUT" "PARTIAL-OLD-REP
 ck "%66 trips=2" "2" "$(printf '%s' "$r66" | awk '{print $2}')"
 ck "%77 trips=1" "1" "$(printf '%s' "$r77" | awk '{print $2}')"
 
-echo "[4] delivery: %77 は suspected_miss（miss 表示）/ %66 は none"
-ckc "%77 suspected_miss" "$r77" "suspected_miss"
-ckc "%66 none"           "$r66" "none"
+echo "[4] delivery（#302）: 反転期間の値（suspected_miss / none）を配送の状態として出さない → 判定不可"
+# 列: LIVE TRIPS DELIVERY ... → $3=DELIVERY。この fixture の送信は nonce を持たない（反転期間の記録）。
+# #302 より前は %77 に suspected_miss と件数（×N）、%66 に none をそのまま出していた。
+ck  "%77 DELIVERY=判定不可（suspected_miss をそのまま出さない）" "判定不可" "$(printf '%s' "$r77" | awk '{print $3}')"
+ck  "%66 DELIVERY=判定不可（none をそのまま出さない）"           "判定不可" "$(printf '%s' "$r66" | awk '{print $3}')"
+ckn "overview に suspected_miss が出ない"          "$OUT" "suspected_miss"
+ckn "overview に suspected_miss の件数（×N）が出ない" "$OUT" "(×"
 
 echo "[5] preview: 直近 message が出る"
 ckc "%66 latest preview" "$r66" "DONE-IMPL-REPORT"
@@ -149,7 +155,10 @@ ck "%66 report turn=2" "2" "$(printf '%s' "$tl_rep66" | awk '{print $1}')"
 ck "%77 report turn=1" "1" "$(printf '%s' "$tl_rep77" | awk '{print $1}')"
 ckc "%66 kick dir=kick"     "$tl_kick"  "kick"
 ckc "%66 report dir=report" "$tl_rep66" "report"
-ckc "%77 report suspected_miss" "$tl_rep77" "suspected_miss"
+# #302: 列は TURN TS DIR DELIVERY ... → $4=DELIVERY。反転期間の値をそのまま出さない。
+ck  "%77 report DELIVERY=判定不可（suspected_miss をそのまま出さない）" "判定不可" "$(printf '%s' "$tl_rep77" | awk '{print $4}')"
+ck  "%66 kick DELIVERY=判定不可（none をそのまま出さない）"             "判定不可" "$(printf '%s' "$tl_kick"  | awk '{print $4}')"
+ckn "timeline に suspected_miss が出ない" "$TL" "suspected_miss"
 # 全体は時系列（古→新）: 先頭データ行（title+header の次）= 最古 12:01 の kick
 tl_first="$(printf '%s\n' "$TL" | sed -n '3p')"
 ckc "timeline oldest-first (先頭=12:01 kick)" "$tl_first" "increment1"
@@ -329,6 +338,105 @@ ckc "overview 数値 label: 42 (%66) と出る" "$NL_OV" "42 (%66)"
 rc=0; NL_TL="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/labelnum" bash "$OE_ACTIVITY" --timeline 2>&1)" || rc=$?
 ck  "timeline 数値 label: exit 0" "0" "$rc"
 ckc "timeline 数値 label: 42 (%66) と出る" "$NL_TL" "42 (%66)"
+
+echo "[25] #302: DELIVERY は取り込み印（prompt_received）で決め、delivery_signal は見ない"
+# 規則は oe-undelivered / oe-confirm と同じ: 送信の nonce と一致する取り込み印を、宛先ペイン自身が
+# 出していれば「取り込み印あり」。nonce は在るが印が無ければ「取り込み印なし」。nonce が無ければ
+# 判定できないので「判定不可」。delivery_signal の値（none / unknown / suspected_miss）は結果に効かない。
+mkdir -p "$_TMP_DIR/receipt"
+RCF="$_TMP_DIR/receipt/oe-events.jsonl"
+N_KICK="01KZ1VQA1979K4S2MMH5YY24ZA"; N_OK="01KZ1VQA1979K4S2MMH5YY24ZB"
+N_NONE="01KZ1VQA1979K4S2MMH5YY24ZC"; N_WRONG="01KZ1VQA1979K4S2MMH5YY24ZD"
+rc_run() { env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/receipt" bash "$OE_ACTIVITY" "$@"; }
+# 列: overview は LIVE TRIPS DELIVERY → $3、inbox は LIVE TRIPS PENDING DELIVERY → $4、timeline は TURN TS DIR DELIVERY → $4
+rc_ov() { row_of "$(rc_run)" "$1" | awk '{print $3}'; }
+rc_in() { row_of "$(rc_run --inbox)" "$1" | awk '{print $4}'; }
+rc_msg() { # <ts> <from> <to> <preview> <delivery_signal> [nonce]
+  local frole=child trole=parent rcpt=""
+  if [[ "$2" == "%59" ]]; then frole=parent; trole=child; fi
+  if [[ -n "${6:-}" ]]; then rcpt=",\"delivery_receipt\":{\"nonce\":\"$6\"}"; fi
+  printf '{"ts":"%s","type":"message_sent","from":{"pane":"%s","role":"%s","label":""},"to":{"pane":"%s","role":"%s","label":""},"preview":"%s","delivery_signal":"%s"%s}\n' \
+    "$1" "$2" "$frole" "$3" "$trole" "$4" "$5" "$rcpt"
+}
+rc_rcpt() { # <ts> <取り込んだペイン> <nonce>（to.pane は emit 時に引けないので常に空）
+  printf '{"ts":"%s","type":"prompt_received","from":{"pane":"%s","role":"","label":""},"to":{"pane":"","role":"","label":""},"nonce":"%s"}\n' "$1" "$2" "$3"
+}
+{
+  printf '%s\n' '{"ts":"2026-10-02T12:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"kid"}}'
+  # kick（%59→%66）: 取り込み印が送信の記録より先に書かれていても突き合わせる（#336 より前の書き込み順）
+  rc_rcpt "2026-10-02T12:01:00+00:00" "%66" "$N_KICK"
+  rc_msg  "2026-10-02T12:01:01+00:00" "%59" "%66" "RC-KICK-OK" "none" "$N_KICK"
+  # report（%66→%59）: delivery_signal は unknown だが、宛先 %59 の取り込み印が在る
+  rc_msg  "2026-10-02T12:02:00+00:00" "%66" "%59" "RC-REP-OK" "unknown" "$N_OK"
+  rc_rcpt "2026-10-02T12:02:02+00:00" "%59" "$N_OK"
+} > "$RCF"
+ck "overview: 直近の送信に宛先の取り込み印 → 取り込み印あり" "取り込み印あり" "$(rc_ov "RC-REP-OK")"
+ck "inbox: 直近の報告に自分（宛先）の取り込み印 → 取り込み印あり" "取り込み印あり" "$(rc_in "RC-REP-OK")"
+# nonce は在るが、取り込み印が無い
+rc_msg "2026-10-02T12:03:00+00:00" "%66" "%59" "RC-REP-NONE" "none" "$N_NONE" >> "$RCF"
+ck "overview: nonce は在るが印が無い → 取り込み印なし" "取り込み印なし" "$(rc_ov "RC-REP-NONE")"
+ck "inbox: nonce は在るが印が無い → 取り込み印なし"    "取り込み印なし" "$(rc_in "RC-REP-NONE")"
+# 別のペイン（%77）が同じ nonce の印を出しても、宛先（%59）の印ではないので「あり」にしない
+{
+  rc_msg  "2026-10-02T12:04:00+00:00" "%66" "%59" "RC-REP-WRONGPANE" "none" "$N_WRONG"
+  rc_rcpt "2026-10-02T12:04:02+00:00" "%77" "$N_WRONG"
+} >> "$RCF"
+ck "overview: 宛先でないペインの印では「あり」にしない" "取り込み印なし" "$(rc_ov "RC-REP-WRONGPANE")"
+# 宛先（%59）の印があとから着けば「あり」に変わる（read のたびに記録から求め直す）
+rc_rcpt "2026-10-02T12:09:00+00:00" "%59" "$N_WRONG" >> "$RCF"
+ck "overview: 宛先の印があとから着けば 取り込み印あり に変わる" "取り込み印あり" "$(rc_ov "RC-REP-WRONGPANE")"
+# nonce の無い送信は、delivery_signal が何であっても判定不可
+rc_msg "2026-10-02T12:10:00+00:00" "%66" "%59" "RC-REP-NONONCE" "unknown" >> "$RCF"
+ck "overview: nonce 無し（unknown）→ 判定不可" "判定不可" "$(rc_ov "RC-REP-NONONCE")"
+rc_msg "2026-10-02T12:11:00+00:00" "%66" "%59" "RC-REP-LEGACY" "suspected_miss" >> "$RCF"
+RC_OV="$(rc_run)"; RC_IN="$(rc_run --inbox)"; RC_TL="$(rc_run --timeline)"
+ck "overview: nonce 無し（suspected_miss）→ 判定不可" "判定不可" "$(row_of "$RC_OV" "RC-REP-LEGACY" | awk '{print $3}')"
+ck "inbox: nonce 無し（suspected_miss）→ 判定不可"    "判定不可" "$(row_of "$RC_IN" "RC-REP-LEGACY" | awk '{print $4}')"
+# 取り込み印（prompt_received）は送信ではないので、往復回数にも timeline の行にも数えない
+ck "overview: TRIPS は message_sent の数（kick 1 + report 5 = 6）" "6" "$(row_of "$RC_OV" "RC-REP-LEGACY" | awk '{print $2}')"
+ck "timeline: 行は送信 6 件だけ（title + header + 6 + 読み方 1 行）" "9" "$(printf '%s\n' "$RC_TL" | grep -c '')"
+# timeline は送信 1 件ごとに出す
+rc_tl() { row_of "$RC_TL" "$1" | awk '{print $4}'; }
+ck "timeline: kick・宛先 %66 の印あり → 取り込み印あり"       "取り込み印あり" "$(rc_tl "RC-KICK-OK")"
+ck "timeline: report・宛先 %59 の印あり → 取り込み印あり"     "取り込み印あり" "$(rc_tl "RC-REP-OK")"
+ck "timeline: nonce は在るが印が無い → 取り込み印なし"        "取り込み印なし" "$(rc_tl "RC-REP-NONE")"
+ck "timeline: 宛先の印があとから着いた送信 → 取り込み印あり"  "取り込み印あり" "$(rc_tl "RC-REP-WRONGPANE")"
+ck "timeline: nonce 無し（unknown）→ 判定不可"                "判定不可"       "$(rc_tl "RC-REP-NONONCE")"
+ck "timeline: nonce 無し（suspected_miss）→ 判定不可"         "判定不可"       "$(rc_tl "RC-REP-LEGACY")"
+# DELIVERY の値は全角なので、表示幅（全角 = 2 桁）でそろえて後ろの列（RELATION）をずらさない。
+# timeline の DELIVERY は 16 桁 + 区切り 2 桁: 判定不可（8 桁）の後ろは空白 10、取り込み印あり（14 桁）の後ろは空白 4。
+# （timeline の RELATION は送信の記録の label を使う。この fixture では空なので、ペインの番号から始まる）
+ck "timeline: 判定不可 の後ろで RELATION の位置がそろう"       "2" "$(printf '%s\n' "$RC_TL" | grep -cE '判定不可 {10}%59 ' || true)"
+ck "timeline: 取り込み印あり の後ろで RELATION の位置がそろう" "3" "$(printf '%s\n' "$RC_TL" | grep -cE '取り込み印あり {4}%59 ' || true)"
+# overview の DELIVERY は 20 桁 + 区切り 2 桁: 判定不可（8 桁）の後ろは空白 14。
+ck "overview: 判定不可 の後ろで RELATION の位置がそろう"       "1" "$(printf '%s\n' "$RC_OV" | grep -cE '判定不可 {14}boss ' || true)"
+# 過去の値と取り込み印の結果を同じ列に混ぜない: 3 つの表示のどれにも delivery_signal の値を出さない
+for _pair in "overview:$RC_OV" "inbox:$RC_IN" "timeline:$RC_TL"; do
+  _v="${_pair%%:*}"; _o="${_pair#*:}"
+  ckn "$_v: suspected_miss を出さない" "$_o" "suspected_miss"
+  ckn "$_v: unknown を出さない"        "$_o" "unknown"
+  ckn "$_v: 件数（×N）を出さない"      "$_o" "(×"
+  # 読み方を 1 行添える: 「取り込み印なし」「判定不可」を未着と読ませない
+  ckc "$_v: DELIVERY の読み方を添える" "$_o" "DELIVERY の読み方:"
+  ckc "$_v: 判定不可は未着ではないと書く" "$(row_of "$_o" "DELIVERY の読み方:")" "判定不可=nonce が無く判定できない（未着ではない）"
+done
+
+echo "[26] #302: 壊れた記録（delivery_receipt / nonce / 取り込み印の from が期待の型でない）でも表示を続ける"
+mkdir -p "$_TMP_DIR/receiptbad"
+{
+  printf '%s\n' '{"ts":"2026-10-03T12:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"kid"}}'
+  printf '%s\n' '{"ts":"2026-10-03T12:01:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"kid"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"BAD-RECEIPT-STR","delivery_signal":"none","delivery_receipt":"oops"}'
+  printf '%s\n' '{"ts":"2026-10-03T12:02:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"kid"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"BAD-NONCE-NUM","delivery_signal":"none","delivery_receipt":{"nonce":42}}'
+  printf '%s\n' '{"ts":"2026-10-03T12:03:00+00:00","type":"prompt_received","from":"oops","to":{"pane":"","role":"","label":""},"nonce":"01KZ1VQA1979K4S2MMH5YY24ZE"}'
+  printf '%s\n' '{"ts":"2026-10-03T12:04:00+00:00","type":"prompt_received","from":{"pane":"%59","role":"","label":""},"to":{"pane":"","role":"","label":""},"nonce":42}'
+} > "$_TMP_DIR/receiptbad/oe-events.jsonl"
+rc=0; RB_TL="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/receiptbad" bash "$OE_ACTIVITY" --timeline 2>&1)" || rc=$?
+ck "timeline 壊れた記録: exit 0" "0" "$rc"
+ck "delivery_receipt が文字列 → 判定不可" "判定不可" "$(row_of "$RB_TL" "BAD-RECEIPT-STR" | awk '{print $4}')"
+ck "nonce が数値 → 判定不可"             "判定不可" "$(row_of "$RB_TL" "BAD-NONCE-NUM"   | awk '{print $4}')"
+rc=0; RB_OV="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/receiptbad" bash "$OE_ACTIVITY" 2>&1)" || rc=$?
+ck "overview 壊れた記録: exit 0" "0" "$rc"
+ck "overview 壊れた記録: 直近の送信は 判定不可" "判定不可" "$(row_of "$RB_OV" "BAD-NONCE-NUM" | awk '{print $3}')"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

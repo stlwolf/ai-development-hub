@@ -8,6 +8,7 @@
 # so-compare を PATH 先頭スタブで mock する（test_oe_refute.sh と同方式）。
 # oe-review は git 前提なので、各ケースは _TMP_DIR 配下の throwaway git repo を cwd にして実行する。
 #   SO_FAKE_<PROV>_VERDICT = refuted | survived | none | empty | survived-suffix | echo-example（既定 survived）
+#   SO_FAKE_<PROV>_META    = <timeout_status>:<exit_code>（meta に書く終わり方・#516。既定は exit_code=0 のみ）
 #   SO_FAKE_RC             = スタブ so-compare の exit code（既定 0）
 #   SO_FAKE_PROMPT_COPY    = 指定パスへ -f のプロンプト内容をコピー（diff 注入検証用）
 #   SO_FAKE_W_COPY         = 指定パスへ受け取った -w 引数を書き出す
@@ -67,7 +68,14 @@ for p in ${provs[@]+"${provs[@]}"}; do
     echo-example) printf 'analysis...\nVERDICT: survived\nREASON: lane %s survived\nVERDICT: <refuted または survived のいずれか1つ>\nREASON: <1 行の総合判断（改行を含めない）>\n' "$p" > "$f" ;;
     *) printf 'VERDICT: survived\nREASON: default\n' > "$f" ;;
   esac
-  printf 'tool=%s\nexit_code=0\n' "$p" > "${out_dir}/${p}-meta.txt"
+  # #516: SO_FAKE_<PROV>_META=<timeout_status>:<exit_code> でレーンの終わり方を meta に書く。
+  mvar="SO_FAKE_$(printf '%s' "$p" | tr '[:lower:]' '[:upper:]')_META"
+  m="${!mvar:-}"
+  if [[ -n "$m" ]]; then
+    printf 'tool=%s\nexit_code=%s\ntimeout_status=%s\n' "$p" "${m#*:}" "${m%%:*}" > "${out_dir}/${p}-meta.txt"
+  else
+    printf 'tool=%s\nexit_code=0\n' "$p" > "${out_dir}/${p}-meta.txt"
+  fi
 done
 exit "${SO_FAKE_RC:-0}"
 EOF
@@ -415,6 +423,127 @@ for duplicate in conflicting repeated; do
   ck "$duplicate: 全体はsurvivedにならない" "refuted" "$(printf '%s' "$out" | jq -r '.verdict')"
 done
 unset SO_FAKE_CODEX_VERDICT SO_FAKE_CURSOR_VERDICT
+
+echo "[#516] 正常に終わっていないレーンの VERDICT を数えず、so-compare の一部失敗（rc=1）を見せる"
+out="$( cd "$REPO" && "$REVIEW" --base master 2>/dev/null )"
+ck "全成功: so_rc=0 が JSON に載る" "0" "$(printf '%s' "$out" | jq -r '.so_rc')"
+export SO_FAKE_CODEX_VERDICT=survived SO_FAKE_CURSOR_VERDICT=survived
+export SO_FAKE_CURSOR_META=timeout_partial:124 SO_FAKE_RC=1
+rc=0
+err_out="$_TMP_DIR/err-516.txt"
+out="$( cd "$REPO" && "$REVIEW" --base master 2>"$err_out" )" || rc=$?
+ck "timeout_partial: exit 3" "3" "$rc"
+ck "timeout_partial: 全体は survived にならない" "refuted" "$(printf '%s' "$out" | jq -r '.verdict')"
+ck "timeout_partial: cursor は error" "error" "$(printf '%s' "$out" | jq -r '.dissent[] | select(.lane=="cursor") | .verdict')"
+note="$(printf '%s' "$out" | jq -r '.dissent[] | select(.lane=="cursor") | .note')"
+ck "timeout_partial: note にタイムアウトの状態が出る" "yes" \
+  "$(grep -qF 'timeout_status=timeout_partial' <<< "$note" && echo yes || echo no)"
+ck "rc=1: so_rc=1 が JSON に載る" "1" "$(printf '%s' "$out" | jq -r '.so_rc')"
+ck "rc=1: stderr に一部失敗の警告" "yes" "$(grep -qF 'rc=1' "$err_out" && echo yes || echo no)"
+unset SO_FAKE_CODEX_VERDICT SO_FAKE_CURSOR_VERDICT SO_FAKE_CURSOR_META SO_FAKE_RC
+
+echo "[#520] 未コミットの変更があれば、止めずに worktree_dirty を記録し、警告する"
+DIRTY="$_TMP_DIR/dirtyrepo"
+make_repo "$DIRTY"
+DIRTY="$( cd "$DIRTY" && git rev-parse --show-toplevel )"
+# 実際のリポジトリでは oe-review の出力先 tmp/ は gitignore 済。同じ状態にする。
+printf 'tmp/\n' >> "$DIRTY/.git/info/exclude"
+dirty_sha="$(git "${GIT_AUTHOR[@]}" -C "$DIRTY" rev-parse HEAD)"
+err_out="$_TMP_DIR/err-520.txt"
+for round in 1 2; do
+  out="$( cd "$DIRTY" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+  ck "clean ${round}回目: rc=0" "0" "$rc"
+  ck "clean ${round}回目: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+  ck "clean ${round}回目: 警告なし" "no" "$(grep -qF 'worktree_dirty' "$err_out" && echo yes || echo no)"
+done
+printf 'echo fixed\n' >> "$DIRTY/added.sh"
+rm -f "$_TMP_DIR/audit/oe-review.jsonl"
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+ck "tracked の未コミット変更: 止めない（rc=0）" "0" "$rc"
+ck "tracked の未コミット変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+ck "tracked の未コミット変更: reviewed_sha は HEAD のまま" "$dirty_sha" "$(printf '%s' "$out" | jq -r '.reviewed_sha')"
+ck "tracked の未コミット変更: stderr に警告" "yes" "$(grep -qF 'worktree_dirty=true' "$err_out" && echo yes || echo no)"
+ck "tracked の未コミット変更: audit にも worktree_dirty=true" "true" \
+  "$(tail -n 1 "$_TMP_DIR/audit/oe-review.jsonl" 2>/dev/null | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$DIRTY" add added.sh
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>/dev/null )"
+ck "staged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$DIRTY" reset -q --hard
+printf 'x\n' > "$DIRTY/untracked.txt"
+out="$( cd "$DIRTY" && "$REVIEW" --base master 2>/dev/null )"
+ck "未追跡のファイル: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$DIRTY/untracked.txt"
+
+echo "[#520] tmp/ を ignore していないリポジトリでも、SO の出力先を未コミットの変更に数えない"
+NOIGN="$_TMP_DIR/noignorerepo"
+make_repo "$NOIGN"
+NOIGN="$( cd "$NOIGN" && git rev-parse --show-toplevel )"
+for round in 1 2; do
+  out="$( cd "$NOIGN" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+  ck "ignore なし ${round}回目: rc=0" "0" "$rc"
+  ck "ignore なし ${round}回目: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+  ck "ignore なし ${round}回目: 警告なし" "no" "$(grep -qF 'worktree_dirty' "$err_out" && echo yes || echo no)"
+done
+ck "前提: 前の回の出力先が未追跡で残っている" "yes" \
+  "$(grep -qF '?? tmp/' <<< "$(git -C "$NOIGN" status --porcelain)" && echo yes || echo no)"
+mkdir -p "$NOIGN/tmp/so-20260101-000000" "$NOIGN/tmp/oe-refute-X"
+printf 'x\n' > "$NOIGN/tmp/so-20260101-000000/codex-stdout.txt"
+printf 'x\n' > "$NOIGN/tmp/oe-refute-X/codex-stdout.txt"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "so-compare と oe-refute の出力先も数えない" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+printf 'note\n' > "$NOIGN/tmp/notes.md"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "出力先でない tmp/ のファイルは数える" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$NOIGN/tmp/notes.md"
+printf 'note\n' > "$NOIGN/tmp/oe-review-notes.md"
+out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
+ck "出力先と名前が似たファイル（ディレクトリでない）は数える" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$NOIGN/tmp/oe-review-notes.md"
+
+echo "[#520] SO の出力先と同じ形のパスでも、追跡済みのファイルの変更は数える"
+TRK="$_TMP_DIR/trackedsorepo"
+make_repo "$TRK"
+TRK="$( cd "$TRK" && git rev-parse --show-toplevel )"
+mkdir -p "$TRK/tmp/so-data"
+printf 'v1\n' > "$TRK/tmp/so-data/file"
+git "${GIT_AUTHOR[@]}" -C "$TRK" add tmp/so-data/file
+git "${GIT_AUTHOR[@]}" -C "$TRK" commit -q -m "track a file under tmp/so-data"
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・変更なし: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+printf 'v2\n' > "$TRK/tmp/so-data/file"
+out="$( cd "$TRK" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+ck "追跡済み・unstaged の変更: rc=0" "0" "$rc"
+ck "追跡済み・unstaged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+ck "追跡済み・unstaged の変更: stderr に警告" "yes" "$(grep -qF 'worktree_dirty=true' "$err_out" && echo yes || echo no)"
+ck "追跡済み・unstaged の変更: audit にも worktree_dirty=true" "true" \
+  "$(tail -n 1 "$_TMP_DIR/audit/oe-review.jsonl" 2>/dev/null | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" add tmp/so-data/file
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・staged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" reset -q --hard
+git "${GIT_AUTHOR[@]}" -C "$TRK" rm -q tmp/so-data/file
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・staged の削除: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" reset -q --hard
+
+echo "[#520] status.showUntrackedFiles=no の設定でも、未追跡のファイルを見落とさない"
+NOUNTR="$_TMP_DIR/nountrackedrepo"
+make_repo "$NOUNTR"
+NOUNTR="$( cd "$NOUNTR" && git rev-parse --show-toplevel )"
+git -C "$NOUNTR" config status.showUntrackedFiles no
+out="$( cd "$NOUNTR" && "$REVIEW" --base master 2>/dev/null )"
+ck "showUntrackedFiles=no・変更なし: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+out="$( cd "$NOUNTR" && "$REVIEW" --base master 2>/dev/null )"
+ck "showUntrackedFiles=no・2回目も自分の出力先を数えない" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+printf 'x\n' > "$NOUNTR/untracked.txt"
+out="$( cd "$NOUNTR" && "$REVIEW" --base master 2>/dev/null )"
+ck "showUntrackedFiles=no・未追跡のファイル: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -f "$NOUNTR/untracked.txt"
+mkdir -p "$NOUNTR/newdir"
+printf 'x\n' > "$NOUNTR/newdir/new.sh"
+out="$( cd "$NOUNTR" && "$REVIEW" --base master 2>/dev/null )"
+ck "showUntrackedFiles=no・未追跡のディレクトリ: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+rm -rf "$NOUNTR/newdir"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

@@ -11,7 +11,7 @@ _wez_pane_exists() {
   local pane_id="$1"
   [[ "$pane_id" =~ ^[0-9]+$ ]] || return 1
   local json
-  if ! json=$(wezterm cli list --format json 2>/dev/null); then
+  if ! json=$(wezterm cli --no-auto-start list --format json 2>/dev/null); then
     return 1
   fi
   if command -v jq >/dev/null 2>&1; then
@@ -76,7 +76,7 @@ _wez_resolve_parent_window_pane() {
   fi
 
   local json
-  if ! json=$(wezterm cli list --format json 2>/dev/null); then
+  if ! json=$(wezterm cli --no-auto-start list --format json 2>/dev/null); then
     return 1
   fi
 
@@ -137,7 +137,7 @@ EOF
   done
 
   local json
-  if ! json=$(wezterm cli list --format json 2>/dev/null); then
+  if ! json=$(wezterm cli --no-auto-start list --format json 2>/dev/null); then
     wez_error "pane list: failed to list panes"
     return "${WEZ_EXIT_PANE_OP_FAILED}"
   fi
@@ -348,7 +348,7 @@ EOF
   fi
 
   local new_pane_id
-  if ! new_pane_id=$(wezterm cli split-pane "${split_args[@]}" 2>/dev/null); then
+  if ! new_pane_id=$(wezterm cli --no-auto-start split-pane "${split_args[@]}" 2>/dev/null); then
     wez_error "pane split: failed to split pane"
     return "${WEZ_EXIT_PANE_OP_FAILED}"
   fi
@@ -402,7 +402,7 @@ _wez_wait_pane_ready() {
 
   while (( elapsed_ms < timeout_ms )); do
     local curr
-    curr=$(wezterm cli get-text --pane-id "$pane_id" 2>/dev/null) || true
+    curr=$(wezterm cli --no-auto-start get-text --pane-id "$pane_id" 2>/dev/null) || true
 
     if [[ "$curr" == *[!$' \t\n']* ]]; then
       local curr_tail
@@ -489,7 +489,7 @@ EOF
     return "${WEZ_EXIT_USAGE}"
   fi
 
-  if ! printf '%s\n' "$text" | wezterm cli send-text --pane-id "$opt_pane_id" --no-paste 2>/dev/null; then
+  if ! printf '%s\n' "$text" | wezterm cli --no-auto-start send-text --pane-id "$opt_pane_id" --no-paste 2>/dev/null; then
     if ! _wez_pane_exists "$opt_pane_id"; then
       wez_error "pane send: pane ${opt_pane_id} not found"
       return "${WEZ_EXIT_PANE_NOT_FOUND}"
@@ -575,7 +575,7 @@ EOF
   [[ "$opt_raw" == true ]] && get_args+=(--escapes)
 
   local output
-  if ! output=$(wezterm cli get-text "${get_args[@]}" 2>/dev/null); then
+  if ! output=$(wezterm cli --no-auto-start get-text "${get_args[@]}" 2>/dev/null); then
     if ! _wez_pane_exists "$opt_pane_id"; then
       wez_error "pane capture: pane ${opt_pane_id} not found"
       return "${WEZ_EXIT_PANE_NOT_FOUND}"
@@ -649,7 +649,7 @@ EOF
     return "${WEZ_EXIT_USAGE}"
   fi
 
-  if ! wezterm cli kill-pane --pane-id "$opt_pane_id" 2>/dev/null; then
+  if ! wezterm cli --no-auto-start kill-pane --pane-id "$opt_pane_id" 2>/dev/null; then
     if ! _wez_pane_exists "$opt_pane_id"; then
       wez_error "pane kill: pane ${opt_pane_id} not found"
       return "${WEZ_EXIT_PANE_NOT_FOUND}"
@@ -725,7 +725,7 @@ EOF
     return "${WEZ_EXIT_USAGE}"
   fi
 
-  if ! wezterm cli activate-pane --pane-id "$opt_pane_id" 2>/dev/null; then
+  if ! wezterm cli --no-auto-start activate-pane --pane-id "$opt_pane_id" 2>/dev/null; then
     if ! _wez_pane_exists "$opt_pane_id"; then
       wez_error "pane activate: pane ${opt_pane_id} not found"
       return "${WEZ_EXIT_PANE_NOT_FOUND}"

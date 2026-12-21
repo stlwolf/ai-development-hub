@@ -394,6 +394,134 @@ mkdir -p "$EVDIR/oe-confirm"; printf 'pane|%%71\n' > "$EVDIR/oe-confirm/seen"
 run 1789129200 --notify >/dev/null
 ck "lease の無い古い子は、いままでのキーのまま（二度知らせない）" "0" "$(grep -c '%71' "$WEZ_LOG" || true)"
 
+echo "[22] #501: 一度出した report が同じ名前で書き直されたら、安定を待ってもう一度出す"
+# 走査は同じ秒のうちに続けて走るので、更新時刻は touch -t で決めて置く（実行した時刻に左右されない）。
+mkfix f22
+RD5="$_TMP_DIR/reports5"; mkdir -p "$RD5"
+R5="$RD5/report-501.md"
+run 1789129200 --reports "$RD5" >/dev/null                  # 初回 watermark（対象なし）
+printf 'first report\n' > "$R5"; TZ=UTC touch -t 202609111100 "$R5"
+: > "$WEZ_LOG"
+run 1789129200 --reports "$RD5" --notify >/dev/null         # 1通目・現れた回（pending）
+OUT="$(run 1789129200 --reports "$RD5" --notify)"
+ckc "1通目は出る" "$OUT" "report-501.md"
+ck  "1通目を通知する" "1" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
+printf 'second report after review\n' > "$R5"; TZ=UTC touch -t 202609111130 "$R5"   # 同じ名前に2通目を書く
+OUT="$(run 1789129200 --reports "$RD5" --notify)"
+ncc "書き直された回は出さない（まだ書いている途中かもしれない）" "$OUT" "report-501.md"
+ck  "書き直された回は通知しない" "1" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
+OUT="$(run 1789129200 --reports "$RD5" --notify)"
+ckc "書き直しが安定した次の回で、もう一度出す" "$OUT" "report-501.md"
+ck  "2通目も通知する（1通目の通知済みの記録で抑えない）" "2" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
+ck  "通知の本文は path で終わる（大きさや時刻を付けない）" "2" "$(grep -c 'report-501\.md$' "$WEZ_LOG" || true)"
+OUT="$(run 1789129200 --reports "$RD5" --notify)"
+ncc "同じ版は繰り返さない" "$OUT" "report-501.md"
+ck  "同じ版は二度通知しない" "2" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
+ck  "変わらなければ reports_new=0" "0" "$(run 1789129200 --reports "$RD5" --json | jq -r '.reports_new')"
+
+echo "[22b] #501: 初回に既知として取り込んだ（watermark）report も、書き直されたら出す"
+mkfix f22b
+RD6="$_TMP_DIR/reports6"; mkdir -p "$RD6"
+R6="$RD6/report-old.md"
+printf 'old\n' > "$R6"; TZ=UTC touch -t 202609111000 "$R6"
+run 1789129200 --reports "$RD6" >/dev/null                  # 初回 watermark（done として取り込む）
+OUT="$(run 1789129200 --reports "$RD6")"
+ncc "書き直されていなければ出さない" "$OUT" "report-old.md"
+printf 'old, then rewritten\n' > "$R6"; TZ=UTC touch -t 202609111130 "$R6"
+run 1789129200 --reports "$RD6" >/dev/null                  # 書き直された回（pending）
+ck  "安定した次の回で reports_new=1" "1" "$(run 1789129200 --reports "$RD6" --json | jq -r '.reports_new')"
+
+echo "[22c] #501: 大きさか更新時刻のどちらかが変われば、書き直しと見る"
+mkfix f22c
+RD7="$_TMP_DIR/reports7"; mkdir -p "$RD7"
+R7M="$RD7/report-mtime-only.md"; R7S="$RD7/report-size-only.md"
+printf 'aaaa\n' > "$R7M"; TZ=UTC touch -t 202609111000 "$R7M"
+printf 'bbbb\n' > "$R7S"; TZ=UTC touch -t 202609111000 "$R7S"
+run 1789129200 --reports "$RD7" >/dev/null                  # 初回 watermark
+printf 'cccc\n' > "$R7M"; TZ=UTC touch -t 202609111130 "$R7M"            # 大きさは同じ・時刻だけ変わる
+printf 'bbbb and more\n' > "$R7S"; TZ=UTC touch -t 202609111000 "$R7S"   # 時刻は同じ・大きさだけ変わる
+run 1789129200 --reports "$RD7" >/dev/null                  # 書き直された回（pending）
+OUT="$(run 1789129200 --reports "$RD7")"
+ckc "更新時刻だけ変わっても出す" "$OUT" "report-mtime-only.md"
+ckc "大きさだけ変わっても出す"   "$OUT" "report-size-only.md"
+
+echo "[22d] #501: これまでの形の通知済みの記録（report|path）が残っていても、書き直しの通知を抑えない"
+mkfix f22d
+RD8="$_TMP_DIR/reports8"; mkdir -p "$RD8"
+R8="$RD8/report-legacy.md"
+printf 'v1\n' > "$R8"; TZ=UTC touch -t 202609111000 "$R8"
+run 1789129200 --reports "$RD8" >/dev/null                  # 初回 watermark
+printf 'report|%s\n' "$R8" >> "$EVDIR/oe-confirm/seen"      # 直す前の版が1通目を通知したときの記録
+printf 'v2 rewritten\n' > "$R8"; TZ=UTC touch -t 202609111130 "$R8"
+: > "$WEZ_LOG"
+run 1789129200 --reports "$RD8" --notify >/dev/null         # 書き直された回（pending）
+run 1789129200 --reports "$RD8" --notify >/dev/null         # 安定した回
+ck  "書き直しを通知する" "1" "$(grep -c 'report-legacy\.md' "$WEZ_LOG" || true)"
+
+echo "[23] #498: lease の無い子のキーに子を起こした時刻を足し、同じペイン番号の前の子のキーで新しい子の消滅を抑えない"
+# 陽性対照の足場: 前の tmux サーバの %72 の子は、番号だけのキーで通知済み。キーの形を切り替えた時刻（11:00）より
+# あとに、同じ番号 %72 で lease の無い子を起こし、その子が消えた。
+mkfix f23
+mkdir -p "$EVDIR/oe-confirm"
+printf '1789124400\n' > "$EVDIR/oe-confirm/pane-key-since"
+printf 'pane|%%72\n' > "$EVDIR/oe-confirm/seen"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%72","label":"#new"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "番号だけのキーが残っていても、あとから起こした子の消滅を知らせる" "1" "$(grep -c '%72' "$WEZ_LOG" || true)"
+ckc "通知済みのキーに子を起こした時刻が入る" "$(cat "$EVDIR/oe-confirm/seen")" 'pane|%72|spawned:2026-09-11T12:00:00+00:00'
+run 1789129200 --notify >/dev/null
+ck  "同じ子は二度知らせない" "1" "$(grep -c '%72' "$WEZ_LOG" || true)"
+# tmux を起こし直したあと、同じ番号でもう一度子を起こし、その子も消えた
+printf '{"type":"child_spawned","ts":"2026-09-11T12:10:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%72","label":"#newer"}}\n' >> "$EVFILE"
+run 1789129200 --notify >/dev/null
+ck  "同じ番号で起こし直した子の消滅も知らせる（合わせて2回）" "2" "$(grep -c '%72' "$WEZ_LOG" || true)"
+ck  "同じ番号の lease の無い子は1件に数える" "1" "$(run 1789129200 --json | jq -r '.panes_gone')"
+ckc "出すのはいちばん新しく起こした子" "$(run 1789129200)" "#newer"
+ncc "前の子は出さない" "$(run 1789129200)" "#new("
+# 切り替えの時刻より前に起こした子は、番号だけのキーで通知済みなら二度知らせない（[21] の後半と同じ決まり）
+mkfix f23b
+mkdir -p "$EVDIR/oe-confirm"
+printf '1789128600\n' > "$EVDIR/oe-confirm/pane-key-since"           # 12:10
+printf 'pane|%%73\n' > "$EVDIR/oe-confirm/seen"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%73","label":"#old"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "切り替えより前に起こした子は、番号だけのキーで通知済みなら知らせない" "0" "$(grep -c '%73' "$WEZ_LOG" || true)"
+# 切り替えの時刻は、--notify の初めての走査が残す。--notify の無い走査は残さない
+mkfix f23c
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%74","label":"#first"}}\n' >> "$EVFILE"
+run 1789129200 >/dev/null
+ck  "--notify の無い走査は切り替えの時刻を残さない" "0" "$( [[ -e "$EVDIR/oe-confirm/pane-key-since" ]] && echo 1 || echo 0 )"
+: > "$WEZ_LOG"
+run 1789129200 --notify >/dev/null
+ck  "--notify の初めての走査が切り替えの時刻を残す" "1789129200" "$(cat "$EVDIR/oe-confirm/pane-key-since" 2>/dev/null || true)"
+ck  "通知済みのキーが無い子は知らせる" "1" "$(grep -c '%74' "$WEZ_LOG" || true)"
+run 1789129800 --notify >/dev/null
+ck  "切り替えの時刻は書き直さない" "1789129200" "$(cat "$EVDIR/oe-confirm/pane-key-since" 2>/dev/null || true)"
+
+echo "[24] #498: 子ペイン消滅の知らせの本文に | を入れない（wez notify は | を含む本文を終了コード64で断る）"
+# 本物の wez notify と同じく、タイトルか本文に | があれば送らずに 64 を返す偽物（projects/wezterm-ai-mode/lib/notify.sh の検査）
+STRICTBIN="$_TMP_DIR/strictbin"; mkdir -p "$STRICTBIN"
+cp "$STUB_BIN/tmux" "$STRICTBIN/tmux"
+cat > "$STRICTBIN/wez" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}\${3:-}" in *'|'*) exit 64 ;; esac
+printf '%s\n' "\$*" >> "$WEZ_LOG"
+exit 0
+EOF
+chmod +x "$STRICTBIN/wez"
+mkfix f24
+LC="CCCCCCCCCCCCCCCCCCCCCCCCCC"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:00:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%75","label":"#lease","lease_id":"%s","generation":1}}\n' "$LC" >> "$EVFILE"
+printf '{"type":"child_spawned","ts":"2026-09-11T12:01:00+00:00","from":{"pane":"%%61"},"to":{"pane":"%%76","label":"#nolease"}}\n' >> "$EVFILE"
+: > "$WEZ_LOG"
+env PATH="$STRICTBIN:$PATH" OE_EVENT_DIR="$EVDIR" OE_CONFIRM_NOW_EPOCH=1789129200 bash "$OE_CONFIRM" --notify >/dev/null 2>&1
+ck  "lease のある子の消滅が wez notify を通る" "1" "$(grep -c "lease:${LC}" "$WEZ_LOG" || true)"
+ck  "lease の無い子の消滅が wez notify を通る" "1" "$(grep -c '%76' "$WEZ_LOG" || true)"
+ckc "届いたので seen に書く（lease のある子）" "$(cat "$EVDIR/oe-confirm/seen" 2>/dev/null || true)" "pane|%75|lease:${LC}"
+ckc "届いたので seen に書く（lease の無い子）" "$(cat "$EVDIR/oe-confirm/seen" 2>/dev/null || true)" 'pane|%76|spawned:2026-09-11T12:01:00+00:00'
+
 echo ""
 echo "=== test_oe_confirm: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

@@ -258,7 +258,8 @@ oe_agent_codex_sandbox_args() {
 }
 
 # oe_agent_permission_mode <agent> <args...> — 子の実効の権限のモードの名前を出す（承認パッケージと監査の表示用）。
-#   claude: default / <--permission-mode の値> / bypassPermissions
+#   claude: default / <--permission-mode の値> / bypassPermissions（--dangerously-skip-permissions・
+#           --allow-dangerously-skip-permissions・--settings・--permission-mode bypassPermissions）
 #   codex:  approve-for-me（既定）/ <-a の値> / sandbox:<-s の値> / bypassPermissions（bypass・--yolo・-s danger-full-access）
 oe_agent_permission_mode() {
   local agent="${1:-}"; shift
@@ -304,15 +305,27 @@ oe_agent_permission_mode() {
       done
       ;;
     *)
+      # bypass に届く書き方は、並びの順によらず bypassPermissions に倒す（後ろの --permission-mode で下げない・#493）。
+      #   --dangerously-skip-permissions・--allow-dangerously-skip-permissions（起動のあとで bypass に切り替えられる）・
+      #   --permission-mode の値が bypassPermissions・--settings（JSON の文字列でもファイルのパスでも、値を読まずに在るだけで倒す。
+      #   settings は defaultMode・allow・hooks で承認を外せ、ファイルは子の workspace から読まれ承認のあとにも書き換えられるため）。
+      #   flag の名前と --permission-mode の値は大文字小文字を問わない。
       mode="default"
+      local bypass="" lc
       for a in "$@"; do
-        case "$a" in
-          --dangerously-skip-permissions) mode="bypassPermissions" ;;
-          --permission-mode=*) mode="${a#--permission-mode=}" ;;
+        lc="$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')"
+        case "$lc" in
+          --dangerously-skip-permissions|--dangerously-skip-permissions=*) bypass=1 ;;
+          --allow-dangerously-skip-permissions|--allow-dangerously-skip-permissions=*) bypass=1 ;;
+          --settings|--settings=*) bypass=1 ;;
+          --permission-mode=*) mode="${a#*=}"; [ "${lc#*=}" != "bypasspermissions" ] || bypass=1 ;;
         esac
-        [ "$prev" = "--permission-mode" ] && mode="$a"
-        prev="$a"
+        if [ "$prev" = "--permission-mode" ]; then
+          mode="$a"; [ "$lc" != "bypasspermissions" ] || bypass=1
+        fi
+        prev="$lc"
       done
+      [ -z "$bypass" ] || mode="bypassPermissions"
       ;;
   esac
   printf '%s' "$mode"

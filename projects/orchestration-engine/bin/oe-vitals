@@ -726,7 +726,13 @@ if [[ -n "$LEASE_ID" ]] && cur="$(oe_lease_get "$LEASE_ID" 2>/dev/null)"; then
     sup_sid="${LEASE_ID}:${l_gen}"; sup_ts=-1
   else
     echo "oe-vitals: 統括の ${LEASE_LABEL} の heartbeat が見つかりません（プロセス=${plive}）→ 検知なし。"
-    echo "  note: statusLine の producer が sidecar を書けているか、lease の session_id が登録されているかを確認してください。"
+    if [[ -z "$l_spid" ]]; then
+      # 拍動は tmux のサーバの pid で探す。cron などの下では $TMUX が空で tmux も PATH に無いことがあり、そのときは
+      # 探していない。producer の確認へ誘導すると、原因を取り違える（#507）。
+      echo "  note: tmux のサーバが分からない（\$TMUX が空で、tmux にも問い合わせられない）ので、拍動を探していない。context% は判定していない。"
+    else
+      echo "  note: statusLine の producer が sidecar を書けているか、lease の session_id が登録されているかを確認してください。"
+    fi
     exit 0
   fi
   SUP="${sup_pane:-${LEASE_LABEL}}"
@@ -779,6 +785,11 @@ age=$(( NOW_EPOCH - sup_ts ))
 [[ "$age" -lt 0 ]] && age=0   # 未来 ts（時計ずれ）は 0 秒扱い（fresh 側・誤検知回避）
 # lease で決めたときは、plive は binding のプロセスの生死（上で決めた）。board で決めたときはペインの生死。
 [[ -n "$LEASE_LABEL" ]] || plive="$(liveness_of "$sup_pane")"
+# tmux を使えないと、board のペインの生死は ? になり death を判定しない（偽の死を出さないための代償）。それを言わずに
+# 「検知なし」とだけ書くと、見張りが働いているように見える（#507）。
+if [[ -z "$LEASE_LABEL" && "$TMUX_AVAIL" != "1" ]]; then
+  echo "oe-vitals: note: tmux のペインの一覧を読めない（tmux が無いか、サーバに繋がらない）ので、ペインの生死を判定していない。death は判定していない。"
+fi
 
 vitals_judge "$plive" "$sup_ts" "$sup_ctx" "$age"
 
@@ -854,6 +865,9 @@ elif ! seen_has "$key" && command -v wez >/dev/null 2>&1; then
       err "seen cache dir を作成できませんでした（${SEEN_DIR}）— 二重通知抑止は無効・検知は継続"
     fi
   fi
+elif ! seen_has "$key"; then
+  # 知らせ済みでないのに wez が無い。黙って飛ばすと、見張りが働いているように見える（#507・--all の走査と同じく出す）。
+  echo "oe-vitals: 知らせていない: wez が無い（PATH に見つからない）。検知は上の行にある。"
 fi
 
 exit 0

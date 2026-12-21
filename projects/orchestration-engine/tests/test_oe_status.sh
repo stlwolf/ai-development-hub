@@ -14,6 +14,13 @@ FX="$(mktemp -d)"
 mkdir -p "${FX}/audit" "${FX}/state"
 trap 'rm -rf "$FX" "${PATHBIN:-/nonexistent-xyz}"' EXIT
 export OE_DATA_DIR="$FX"
+# #717: 引数なしの oe-status の DELEGATE 区画は、PATH の tmux の全ペインと HOME の下の登記を読む
+# （bin/oe-status の _oe_status_delegate_section・lib/delegate-registry.sh）。本物の tmux と登記を読まないよう、
+# HOME を一時ディレクトリにし、ペインを1枚も返さない偽の tmux を PATH の先頭に置く（[6] は自分の PATH で tmux を外す）。
+export HOME="${FX}/home"; mkdir -p "$HOME"
+mkdir -p "${FX}/stub"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${FX}/stub/tmux"; chmod +x "${FX}/stub/tmux"
+export PATH="${FX}/stub:${PATH}"
 
 # --- 有効な Crockford ULID（14 桁日付 + 12 文字・I/L/O/U 除外） ---
 OK=202606200100000000000000AA   # success
@@ -90,7 +97,7 @@ ck "KVS-only 行に partial" "yes" "$(printf '%s' "$KVO_ROW" | grep -q "partial"
 ck "KVS-only 行に kvs-only 注記" "yes" "$(printf '%s' "$KVO_ROW" | grep -q "kvs-only" && echo yes || echo no)"
 
 echo "[3] DJ-4: oe-refute.jsonl（別スキーマ）は ENGINE 区画に出ない"
-# DELEGATE 区画は実 tmux 由来のラベルに 'refute' を含みうるため ENGINE 区画に限定して確認する
+# DELEGATE 区画は tmux 由来のラベルに 'refute' を含みうるため ENGINE 区画に限定して確認する
 ENGINE_SECTION="$("$OE_STATUS" 2>/dev/null | sed -n '/=== ENGINE/,/=== DELEGATE/p')"
 ck "ENGINE 区画に refute 行が無い" "" "$(printf '%s\n' "$ENGINE_SECTION" | grep -iE 'refute' || true)"
 

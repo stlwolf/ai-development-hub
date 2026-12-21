@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# test_oe_selfcheck.sh — oe-selfcheck の vitals-freshness（#726・統括の見張り oe-vitals の最終走査の鮮度）の検証。
+# test_oe_selfcheck.sh — oe-selfcheck の vitals-freshness（#726・統括の見張り oe-vitals の最終走査の鮮度）と、
+# pane-session-bridge（#525・直近に書かれた sidecar だけで判定する）の検証。
 #
 # 見張りの job が止まったことを job 自身は言えないので、job が書く latest.json の古さを oe-selfcheck が読む。
 # watchdog-freshness（oe-confirm の鮮度・tests/test_oe_confirm.sh の [12]）と同じ3値で、上限は 2700 秒。
@@ -75,6 +76,72 @@ echo "[6] --json の配列に vitals-freshness の要素が1つだけあり、�
 ck  "vitals-freshness は1つ" "1" "$(sc "$NOW" --json | jq '[.[] | select(.check == "vitals-freshness")] | length')"
 ck  "要素の形は check・detail・verdict" "check,detail,verdict" "$(vf "$NOW" | jq -r 'keys | sort | join(",")')"
 ck  "watchdog-freshness も残る" "1" "$(sc "$NOW" --json | jq '[.[] | select(.check == "watchdog-freshness")] | length')"
+
+# --- pane-session-bridge（#525）---
+# heartbeat の sidecar は書き手が消さないので、置き場には古いものが残り続ける。判定は、直近（既定 86400 秒）に
+# statusLine か hook が書いた sidecar だけで決める。sidecar の置き場は一時ディレクトリにする。
+BD="$_TMP_DIR/beat"
+# pb <now> [args...] — pane-session-bridge の要素だけを JSON で出す
+pb() { OE_HEARTBEAT_DIR="$BD" sc "$@" --json | jq -c '.[] | select(.check == "pane-session-bridge")'; }
+# beat <名前> <ts> <pane> [足す項目の JSON] — statusLine が書く形の sidecar を置く
+beat() {
+  local extra="${4:-}"
+  [[ -n "$extra" ]] || extra='{}'
+  jq -cn --argjson ts "$2" --arg pane "$3" --argjson extra "$extra" '{ts:$ts, context_pct:0, pane:$pane, server_pid:"", model:{}} + $extra' > "$BD/$1.json"
+}
+beat_reset() { rm -rf "$BD"; mkdir -p "$BD"; }
+
+echo "[7] #525: 古い sidecar が pane を持っていても、直近の sidecar の pane がすべて空なら broken"
+beat_reset
+beat old 1000 "%3"
+beat new1 "$((NOW - 10))" ""; beat new2 "$((NOW - 20))" ""; beat new3 "$((NOW - 30))" ""
+ck  "verdict は broken（古い1件で ok にしない）" "broken" "$(pb "$NOW" | jq -r .verdict)"
+ckc "直近の件数と、pane がすべて空であることを言う" "$(pb "$NOW" | jq -r .detail)" "sidecar 3 件の pane がすべて空"
+
+echo "[8] #525: 直近の sidecar が1件でも pane を持てば ok（数えるのは直近の分だけ）"
+beat new4 "$((NOW - 5))" "%7"
+ck  "verdict は ok" "ok" "$(pb "$NOW" | jq -r .verdict)"
+ckc "直近の件数で言う（古い1件を足さない）" "$(pb "$NOW" | jq -r .detail)" "sidecar 4 件中 1 件が pane を持つ"
+
+echo "[9] #525: sidecar はあるが直近に書かれたものが無ければ indeterminate（古い sidecar で ok にも broken にもしない）"
+beat_reset
+beat old 1000 "%3"
+ck  "古い sidecar が pane を持っていても indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
+ckc "直近に書かれたものが無いと言う" "$(pb "$NOW" | jq -r .detail)" "直近 86400 秒に.*書いたものが無い"
+beat_reset
+beat old 1000 ""
+ck  "古い sidecar の pane が空でも indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
+
+echo "[10] #525: 窓は 86400 秒（ちょうどなら数える・1秒でも古ければ数えない）"
+beat_reset
+beat edge "$((NOW - 86400))" "%1"
+ck  "86400 秒前は数える" "ok" "$(pb "$NOW" | jq -r .verdict)"
+beat edge "$((NOW - 86401))" "%1"
+ck  "86401 秒前は数えない" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
+ck  "窓は OE_SELFCHECK_BEAT_WINDOW_SEC で変えられる" "ok" "$(OE_SELFCHECK_BEAT_WINDOW_SEC=90000 pb "$NOW" | jq -r .verdict)"
+
+echo "[11] #525: 時刻を読めない sidecar と、未来の時刻の sidecar は、直近に数えない"
+beat_reset
+beat new1 "$((NOW - 10))" ""
+printf '{"pane":"%%3"}\n' > "$BD/no-ts.json"
+printf '{"ts":"yesterday","pane":"%%4"}\n' > "$BD/bad-ts.json"
+printf 'not json\n' > "$BD/broken.json"
+beat future "$((NOW + 3600))" "%5"
+ck  "数えるのは直近の1件だけで、その pane が空なので broken" "broken" "$(pb "$NOW" | jq -r .verdict)"
+ckc "直近の件数は 1 件" "$(pb "$NOW" | jq -r .detail)" "sidecar 1 件の pane がすべて空"
+
+echo "[12] #525: 拍動の床（engine が lease の名前で書く sidecar）は、pane を必ず持つので数えない"
+beat_reset
+beat new1 "$((NOW - 10))" ""
+beat 01KZ1VQA1979K4S2MMH5YY24ZJ "$((NOW - 5))" "%9" '{"lease_id":"01KZ1VQA1979K4S2MMH5YY24ZJ","generation":1,"floor":true}'
+ck  "床が pane を持っていても、ほかの直近の sidecar の pane が空なら broken" "broken" "$(pb "$NOW" | jq -r .verdict)"
+rm -f "$BD/new1.json"
+ck  "直近にあるのが床だけなら indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
+
+echo "[13] #525: sidecar が1件も無いときは、今までどおり indeterminate"
+beat_reset
+ck  "0 件は indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
+ckc "0 件と言う" "$(pb "$NOW" | jq -r .detail)" "sidecar が 0 件"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
