@@ -96,7 +96,7 @@ cleanup() {
     git -C "$REPO" worktree prune >/dev/null 2>&1 || true
   fi
   if [ "$KEEP" = "1" ] && [ -n "$BASE_TREE" ]; then
-    note "比べる元の worktree を残した: $BASE_TREE（消すとき: git worktree remove --force '$BASE_TREE'）"
+    note "比べる元の worktree を残した: ${BASE_TREE}（消すとき: git worktree remove --force '$BASE_TREE'）"
   else
     rm -rf "$WORK"
   fi
@@ -151,7 +151,7 @@ fi
 say "作業ツリー: $HEAD_BRANCH @ $(git rev-parse --short HEAD)"
 say "比べる元: $BASE_REF @ $(git rev-parse --short "$BASE_SHA")"
 if [ -n "$REMOTE_PR_SHA" ] && [ "$REMOTE_PR_SHA" != "$HEAD_SHA" ]; then
-  say "注意: 作業ツリーの HEAD が origin/$PR_BRANCH（$(git rev-parse --short "$REMOTE_PR_SHA")）と違う。pull したかを確かめる"
+  say "注意: 作業ツリーの HEAD が origin/${PR_BRANCH}（$(git rev-parse --short "$REMOTE_PR_SHA")）と違う。pull したかを確かめる"
 fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   say "注意: 作業ツリーに commit していない変更がある（テストはその変更込みで流れる）"
@@ -226,7 +226,7 @@ check_no_spawn() { # <名前> <コマンド...>
   elif [ "$rc" -eq 0 ]; then
     wez_ng "$name" "中身の無いソケットなのに成功で返った（rc=0）"
   else
-    wez_ok "$name（rc=$rc、mux サーバは起動していない）"
+    wez_ok "${name}（rc=${rc}、mux サーバは起動していない）"
   fi
 }
 
@@ -248,7 +248,7 @@ if [ "$DO_WEZ" = "1" ]; then
       rc=$?
       if [ "$rc" -eq 0 ] && [[ "$new_id" =~ ^[0-9]+$ ]]; then
         SPLIT_PANE="$new_id"
-        wez_ok "wez pane split --bottom --percent 25（新しいペイン $new_id）"
+        wez_ok "wez pane split --bottom --percent 25（新しいペイン ${new_id}）"
         sleep 2
         # 打った文字そのものでなく、実行した結果を探す（O を 0 に置き換えた文字列は、実行しないと出ない）
         if "$WEZ" pane send "$new_id" "echo PR822_WEZ_OK | tr O 0" >>"$WEZ_LOG" 2>&1; then
@@ -270,7 +270,7 @@ if [ "$DO_WEZ" = "1" ]; then
           wez_ng "wez pane kill" "rc=$?（ペイン $new_id が残っていたら手で閉じる）"
         fi
       else
-        wez_ng "wez pane split --bottom --percent 25" "rc=$rc、出力=[$new_id]"
+        wez_ng "wez pane split --bottom --percent 25" "rc=${rc}、出力=[$new_id]"
       fi
     fi
 
@@ -300,7 +300,7 @@ if [ "$DO_WEZ" = "1" ]; then
           kill -KILL $added 2>/dev/null
           say "  [参考] --no-auto-start なしでは mux サーバが起動した（pid ${added% }、止めた）。#673 の不具合をこの wezterm で再現し、付けると起動しないことを確かめた"
         else
-          say "  [参考] --no-auto-start なしでも mux サーバは起動しなかった（rc=$rc）。この試し方では #673 の不具合の条件に当たっていない。付けて壊れていないことは確かめた"
+          say "  [参考] --no-auto-start なしでも mux サーバは起動しなかった（rc=${rc}）。この試し方では #673 の不具合の条件に当たっていない。付けて壊れていないことは確かめた"
         fi
       fi
     fi
@@ -398,7 +398,7 @@ if [ "$DO_TESTS" = "1" ]; then
     cp "$WORK/tests-all" "$WORK/tests"
   fi
   total="$(grep -c . "$WORK/tests")"
-  say "  本数: $total（$([ "$MAC_ONLY" = "1" ] && echo "cloud で流せなかった7本だけ" || echo "engine・wez・tests/ の全本")）、1本の上限 ${TIMEOUT} 秒"
+  say "  本数: ${total}（$([ "$MAC_ONLY" = "1" ] && echo "cloud で流せなかった7本だけ" || echo "engine・wez・tests/ の全本")）、1本の上限 ${TIMEOUT} 秒"
   say ""
 
   i=0
@@ -407,10 +407,10 @@ if [ "$DO_TESTS" = "1" ]; then
     [ -n "$rel" ] || continue
     i=$((i + 1))
     key="$(printf '%s' "$rel" | tr '/' '_')"
-    note "[$i/$total] $rel（作業ツリー）"
+    note "[$i/$total] ${rel}（作業ツリー）"
     run_test "$REPO" "$rel" "$OUT/head/$key.log"
     if [ -f "$BASE_TREE/$rel" ]; then
-      note "[$i/$total] $rel（比べる元）"
+      note "[$i/$total] ${rel}（比べる元）"
       run_test "$BASE_TREE" "$rel" "$OUT/base/$key.log"
     fi
   done < "$WORK/tests"
@@ -444,9 +444,9 @@ if [ "$DO_TESTS" = "1" ]; then
       elif [ "$hf" -gt 0 ]; then
         verdict="前からある失敗（増えていない）"; mark=0
       elif [ "$brc" -ne 0 ] && [ "$bf" -eq 0 ] && [ "$bto" != "1" ]; then
-        verdict="前から途中で止まる（rc=$hrc）"; mark=0
+        verdict="前から途中で止まる（rc=${hrc}）"; mark=0
       else
-        verdict="途中で止まった（rc=$hrc）"; mark=1
+        verdict="途中で止まった（rc=${hrc}）"; mark=1
       fi
     fi
     [ "$mark" = "1" ] && { verdict="$verdict  ← 見る"; NEED_LOOK=$((NEED_LOOK + 1)); looks="$looks $rel"; }
@@ -486,4 +486,10 @@ fi
 say "記録の置き場: $OUT"
 note ""
 note "summary.txt の中身をそのまま貼って返す: $SUMMARY"
+# pbcopy は LANG が UTF-8 でないと Mac Roman として読み、日本語が化けるので、UTF-8 を渡す
+if command -v pbcopy >/dev/null 2>&1; then
+  if LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pbcopy < "$SUMMARY"; then
+    note "summary.txt の中身をクリップボードに入れた（そのまま貼れる）"
+  fi
+fi
 [ "$NEED_LOOK" -eq 0 ]
