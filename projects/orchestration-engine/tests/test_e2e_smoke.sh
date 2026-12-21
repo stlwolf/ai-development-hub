@@ -81,7 +81,10 @@ if [[ "${1:-}" == "pane" && "${2:-}" == "send" ]]; then
   fi
   # #114/#98: target pane (777) も file-redirect 経路に統一。payload の tee "...-target.log" を
   # 検知し、@@OE_EXIT:0 を log file へ書く（monitor は wez pane capture でなく本 file を走査する）。
-  if [[ "$pane_id" == "777" ]] && [[ "$payload" =~ tee[[:space:]]+\"([^\"]+-target\.log)\" ]]; then
+  # #795: OE_MOCK_RUN_TARGET があれば、送られた行を本当に実行する（子の CLI は PATH の先頭の stub）。
+  if [[ "$pane_id" == "777" && -n "${OE_MOCK_RUN_TARGET:-}" ]]; then
+    bash -c "$payload" >/dev/null 2>&1 || true
+  elif [[ "$pane_id" == "777" ]] && [[ "$payload" =~ tee[[:space:]]+\"([^\"]+-target\.log)\" ]]; then
     target_log="${BASH_REMATCH[1]}"
     printf 'mock target output\n@@OE_EXIT:0\n' > "$target_log"
   fi
@@ -285,6 +288,29 @@ assert_eq "入口越しの oe run は exit 0" "0" "$entry_rc"
 entry_state="$(echo "${_TMP_DIR}/data-entry"/state/*.state.json)"
 assert_eq "入口越しの state file exists" "true" "$( [[ -f "$entry_state" ]] && echo true || echo false )"
 assert_eq "入口越しの state.state" "success" "$( [[ -f "$entry_state" ]] && jq -r '.state' "$entry_state" || echo missing)"
+
+# #795: 終了コード 1 で終わった子の分類が、監査の記録（state_change・session_end）と状態のファイルの3か所に
+# 同じ値で残ることを、oe-run を通して確かめる。送る行は本当に実行し、子の CLI だけを終了コード 1 の stub にする。
+echo ""
+echo "=== #795: 終了コード 1 の子の分類（oe-run を通す） ==="
+for _stub in claude cursor-agent; do
+  printf '#!/usr/bin/env bash\necho "stub %s"\nexit 1\n' "$_stub" > "${_TMP_DIR}/bin/${_stub}"
+  chmod +x "${_TMP_DIR}/bin/${_stub}"
+done
+states_of_run() { # <OE_TARGET_AI_CLI> -> "<state_change> <session_end> <状態のファイル>"
+  local cli="$1" d="${_TMP_DIR}/exit1-$1" sf af
+  mkdir -p "$d/logs" "$d/data"
+  OE_MOCK_RUN_TARGET=1 OE_TARGET_AI_CLI="$cli" OE_TARGET_AI_MODEL=stub OE_MOCK_LOG_DIR="$d/logs" OE_DATA_DIR="$d/data" \
+    bash "${PROJECT_DIR}/bin/oe-run" "exit 1 task" >"$d/out.log" 2>&1 || true
+  sf="$(echo "$d"/data/state/*.state.json)"; af="$(echo "$d"/data/audit/*.jsonl)"
+  printf '%s %s %s' \
+    "$(jq -r 'select(.event_type=="state_change") | .state' "$af" 2>/dev/null | paste -sd, -)" \
+    "$(jq -r 'select(.event_type=="session_end") | .state' "$af" 2>/dev/null | paste -sd, -)" \
+    "$(jq -r '.state' "$sf" 2>/dev/null)"
+}
+assert_eq "claude の子は3か所とも protocol_error" "protocol_error protocol_error protocol_error" "$(states_of_run claude)"
+assert_eq "claude-safe の子も3か所とも protocol_error" "protocol_error protocol_error protocol_error" "$(states_of_run claude-safe)"
+assert_eq "cursor-agent の子は3か所とも partial のまま" "partial partial partial" "$(states_of_run cursor-agent)"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="

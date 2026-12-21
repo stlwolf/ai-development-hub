@@ -322,6 +322,22 @@ echo "-- exit_code=1 → partial --"
 oe_capture_classify 1
 assert_eq "state" "partial" "$OE_CLASSIFY_STATE"
 
+# #795: Claude Code の終了コード 1 は、始められなかったか止められた子なので partial にしない（子の CLI は第3引数）
+echo "-- #795: exit_code=1 は子の CLI で分ける --"
+for _cli in claude claude-safe; do
+  oe_capture_classify 1 "false" "$_cli"
+  assert_eq "${_cli} の 1 は protocol_error" "protocol_error" "$OE_CLASSIFY_STATE"
+done
+for _cli in cursor-agent cursor codex ""; do
+  oe_capture_classify 1 "false" "$_cli"
+  assert_eq "${_cli:-指定なし} の 1 は partial のまま" "partial" "$OE_CLASSIFY_STATE"
+done
+echo "-- #795: 1 以外は claude でも同じ分け方 --"
+oe_capture_classify 0 "false" claude;   assert_eq "claude の 0" "success" "$OE_CLASSIFY_STATE"
+oe_capture_classify 2 "false" claude;   assert_eq "claude の 2" "retryable_failure" "$OE_CLASSIFY_STATE"
+oe_capture_classify 2 "true" claude;    assert_eq "claude の 2 と blocked" "blocked" "$OE_CLASSIFY_STATE"
+oe_capture_classify 124 "false" claude; assert_eq "claude の 124" "timeout" "$OE_CLASSIFY_STATE"
+
 echo "-- exit_code=2 → retryable_failure --"
 oe_capture_classify 2
 assert_eq "state" "retryable_failure" "$OE_CLASSIFY_STATE"

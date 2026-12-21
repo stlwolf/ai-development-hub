@@ -2,6 +2,10 @@
 # shellcheck disable=SC2034
 # capture.sh — 成果物キャプチャ・分類・KVS 書き込み（source 専用）
 
+# 子の CLI ごとの終了コード 1 の分け方（oe_agent_exit1_state・#795）
+# shellcheck source=agent.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent.sh"
+
 # グローバル変数: oe_capture_scan() の戻り値
 OE_SCAN_MARKER_TYPE=""
 OE_SCAN_VALUE=""
@@ -155,17 +159,20 @@ _oe_capture_scan_parse() {
 
 # oe_capture_classify — exit code を failure-taxonomy 6 値に分類
 #
-# 引数: exit_code（整数）, [blocked_flag]（"true" の場合 blocked 上書き）
+# 引数: exit_code（整数）, [blocked_flag]（"true" の場合 blocked 上書き）,
+#       [ai_cli]（子の CLI。終了コード 1 の分け方だけに使う・#795。手で印を出す attach の経路は渡さず、
+#       engine の約束どおり 1 = partial になる）
 # 戻り値: OE_CLASSIFY_STATE に 6 値文字列を設定
 oe_capture_classify() {
   local exit_code="$1"
   local blocked_flag="${2:-}"
+  local ai_cli="${3:-}"
 
   OE_CLASSIFY_STATE=""
 
   case "$exit_code" in
     0)   OE_CLASSIFY_STATE="success" ;;
-    1)   OE_CLASSIFY_STATE="partial" ;;
+    1)   OE_CLASSIFY_STATE="$(oe_agent_exit1_state "$ai_cli")" ;;
     2)
       if [[ "$blocked_flag" == "true" ]]; then
         OE_CLASSIFY_STATE="blocked"

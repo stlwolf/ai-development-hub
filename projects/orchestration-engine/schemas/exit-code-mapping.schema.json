@@ -84,7 +84,7 @@
         "exit_code": 1,
         "primary_state": "partial",
         "auxiliary_override": null,
-        "note": "部分完了。成果物は一部生成されたが完全ではない。"
+        "note": "部分完了。成果物は一部生成されたが完全ではない。例外: 子の CLI が Claude Code（claude / claude-safe）のときは protocol_error にする。Claude Code の 1 は、始められなかったか途中で止められたことを表し、一部成功を表さない（分け方の正本は lib/agent.sh の oe_agent_exit1_state・#795）。"
       },
       {
         "exit_code": 2,
