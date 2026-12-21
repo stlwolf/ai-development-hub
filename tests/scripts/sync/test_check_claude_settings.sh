@@ -61,15 +61,19 @@ build_green() {
   while IFS=$'\t' read -r ptr op file sptr; do
     [[ "$op" == "absent" ]] && continue
     src="$file"; [[ "$src" != /* ]] && src="$REPO_ROOT/$src"
+    # source.pointer が空か省いてあれば（下の読み出しで "-" にしてある）、check・apply と同じく
+    # 正本のファイル全体を値にする。paths は文書全体の [] を出さないので、長さ 0 は別に通す。
+    [[ "$sptr" == "-" ]] && sptr=""
     # 値が false / null のときも引けたことにする。パスが無いときだけ失敗にする。
     if ! val="$(jq -c --arg p "$sptr" "$JQ_PTR"' ptr2path($p) as $path
-                | if any(paths; . == $path) then getpath($path) else error("no path") end' "$src" 2>/dev/null)"; then
+                | if ($path | length) == 0 or any(paths; . == $path) then getpath($path) else error("no path") end' "$src" 2>/dev/null)"; then
       echo "  FAIL: build_green: 正本を引けない: $ptr → $file#$sptr"; FAIL=$((FAIL+1)); return 1
     fi
     if ! doc="$(jq -c --arg p "$ptr" --argjson v "$val" "$JQ_PTR"' setpath(ptr2path($p); $v)' <<< "$doc")"; then
       echo "  FAIL: build_green: 組み立てられない: $ptr"; FAIL=$((FAIL+1)); return 1
     fi
-  done < <(jq -r '.items[] | [.pointer, .op, (.source.file // "-"), (.source.pointer // "-")] | @tsv' "$decl")
+  done < <(jq -r '.items[] | [.pointer, .op, (.source.file // "-"),
+                              (if (.source.pointer // "") == "" then "-" else .source.pointer end)] | @tsv' "$decl")
   printf '%s\n' "$doc" > "$ST"
 }
 
@@ -438,7 +442,9 @@ echo "[33] 宣言に項目を足しても、build_green を書き換えずに緑
 # build_green が項目を名指しで並べていると、足した項目が「未適用」になってここが落ちる。
 fresh c33
 printf '%s' '{"probeReplace":{"nested":{"k":[1,"two",null,false]}},"probeMerge":{"a":false,"b":null,"c":[1]},"probeUnion":["x",{"y":false}]}' > "$CASE/probe.values.json"
-jq --arg f "$CASE/probe.values.json" '.items += [
+# source.pointer を省いた項目と空文字の項目は、check・apply と同じく正本のファイル全体を値にする。
+printf '%s' '{"whole":[1,{"z":null}]}' > "$CASE/probe.whole.json"
+jq --arg f "$CASE/probe.values.json" --arg w "$CASE/probe.whole.json" '.items += [
     {pointer: "/hub454Replace", op: "replace", scope_behavior: "override",
      source: {file: $f, pointer: "/probeReplace"}},
     {pointer: "/hub454Nest/inner", op: "replace", scope_behavior: "override",
@@ -447,9 +453,13 @@ jq --arg f "$CASE/probe.values.json" '.items += [
      source: {file: $f, pointer: "/probeMerge"}},
     {pointer: "/hub454Union", op: "union-array", scope_behavior: "merge",
      source: {file: $f, pointer: "/probeUnion"}},
-    {pointer: "/hub454Absent", op: "absent", scope_behavior: "override"}
+    {pointer: "/hub454Absent", op: "absent", scope_behavior: "override"},
+    {pointer: "/hub454WholeOmitted", op: "replace", scope_behavior: "override",
+     source: {file: $w}},
+    {pointer: "/hub454WholeEmpty", op: "replace", scope_behavior: "override",
+     source: {file: $w, pointer: ""}}
   ]' "$DECL" > "$CASE/decl.json"
-ck  "宣言の写しが5項目増えた" "$(( $(jq '.items | length' "$DECL") + 5 ))" "$(jq '.items | length' "$CASE/decl.json")"
+ck  "宣言の写しが7項目増えた" "$(( $(jq '.items | length' "$DECL") + 7 ))" "$(jq '.items | length' "$CASE/decl.json")"
 build_green "$CASE/decl.json"
 OUT="$("$CHECK" --settings "$ST" --project-root "$PROJ" --declaration "$CASE/decl.json" 2>&1)"; RC=$?
 ck  "exit 0" "0" "$RC"
@@ -461,6 +471,8 @@ while IFS= read -r p; do
 done < <(jq -r '.items[].pointer' "$CASE/decl.json")
 ck  "absent の項目は置かない" "false" "$(jq -r 'has("hub454Absent")' "$ST")"
 ck  "入れ子の pointer にも正本の値が入る" '{"nested":{"k":[1,"two",null,false]}}' "$(jq -c '.hub454Nest.inner' "$ST")"
+ck  "source.pointer を省くと、正本のファイル全体が入る" '{"whole":[1,{"z":null}]}' "$(jq -c '.hub454WholeOmitted' "$ST")"
+ck  "source.pointer が空文字でも、正本のファイル全体が入る" '{"whole":[1,{"z":null}]}' "$(jq -c '.hub454WholeEmpty' "$ST")"
 
 echo "[34] 宣言の各項目の正本の向き先を名指しで固定する（#454）"
 # build_green も check も、正本を宣言の source から引く。宣言が別の正本（たとえば
