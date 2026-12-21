@@ -153,7 +153,7 @@ tags: [research, feedback, autonomous-run, orchestration-engine]
 | 20 | #815 | 作業ブランチに載せない。commit は worktree に残した | 手順どおりに使っても毎回案内が出て、案内に従うと label が上書きされる、とレビューが判定した |
 | 21 | 子が足した `.git/info/exclude` の5行 | 統括が消して、git の既定のひな形に戻した | 子がテストの外で setup を流して足したもの。worktree の全部が共有するファイルで、手元の機械の設定とは関係が無い |
 | 22 | #337 | 作業ブランチに載せない。commit は worktree に残した | レビューが owner の判断とした。#603 より先に塞ぐと決めるなら、そのままマージしてよい。設計のセカンドオピニオンと macOS の ps の実測は済んでいない |
-| 23 | 載せなかった4本の残し方 | patch にして `docs/draft/2026-12-18-unlanded-patches/` に置き、作業ブランチに push した | push してよいのは作業ブランチだけで、cloud のコンテナが消えると worktree の commit も消える。判断が済んだらディレクトリごと消す |
+| 23 | 載せなかった4本の残し方 | patch にして作業ブランチに push し、そのあとブランチの先頭からは外した。commit `55353bf` の時点のもの（[patch 4本と README](https://github.com/stlwolf/ai-development-hub/tree/55353bfad572ba40a3d68bda4952eb989edb328c/docs/draft/2026-12-18-unlanded-patches)）で読める | push してよいのは作業ブランチだけで、cloud のコンテナが消えると worktree の commit も消える。patch は文書でないので、master には入れない |
 
 ## 次に直すこと
 
