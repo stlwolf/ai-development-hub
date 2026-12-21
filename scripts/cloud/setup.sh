@@ -161,7 +161,12 @@ fi
 # 張る先が書けるディレクトリでなければ何も作らない。張る先に、~/bin の同じ名前を指すリンクでないもの
 # （ファイルや、ほかを指すリンク）が先にあれば触らない。どちらも知らせて 1 で終わる。
 # ~/bin に無い名前は張らない（欠けていることは上の --check が知らせる）。
+# ~/bin の名前が hub の正本へのリンクでなければ（sync が飛ばしたファイルや、ほかを指すリンク）、
+# その名前は張らない。前の回に張ったリンクがあれば外す。別の実行ファイルを PATH に載せないため。
+# hub の正本へのリンクかどうかは、リンクをたどった先が repo の中にあるファイルかで見る。sync-bin.sh は
+# リンクを ln -sfn で張り直すので、sync のあとに repo の中の別のファイルを指すリンクは残らない。
 SYSTEM_BIN="${CLOUD_SETUP_SYSTEM_BIN_DIR:-/usr/local/bin}"
+REPO_REAL="$(cd "$REPO" && pwd -P)"
 if [[ ! -d "$SYSTEM_BIN" || ! -w "$SYSTEM_BIN" ]]; then
   err "Bash ツールの PATH: $SYSTEM_BIN に書けないので、リンクを張らない"
   FAILED=$((FAILED + 1))
@@ -175,6 +180,21 @@ else
     src="$HOME/bin/$name"
     dst="$SYSTEM_BIN/$name"
     [[ -e "$src" ]] || continue
+    real=""
+    [[ -L "$src" ]] && real="$(readlink -f "$src")"
+    if [[ -z "$real" || ! -f "$real" || "$real" != "$REPO_REAL"/* ]]; then
+      if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+        if rm -f "$dst"; then
+          err "Bash ツールの PATH: $src が hub の CLI へのリンクでないので、$dst から外した"
+        else
+          err "Bash ツールの PATH: $src が hub の CLI へのリンクでないのに、$dst を外せなかった"
+        fi
+      else
+        err "Bash ツールの PATH: $src が hub の CLI へのリンクでないので、$dst に張らない"
+      fi
+      SKIPPED=$((SKIPPED + 1))
+      continue
+    fi
     if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
       continue
     elif [[ -e "$dst" || -L "$dst" ]]; then

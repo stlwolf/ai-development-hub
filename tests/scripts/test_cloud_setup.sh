@@ -177,6 +177,27 @@ ck  "ディレクトリを作らない" "no" "$([[ -e "$_TMP_DIR/no-such-bin" ]]
 run --cloud
 ck  "張る先を戻すと exit 0" "0" "$RC"
 
+echo "[3i] sync が飛ばした HOME の bin の別のファイルは、張る先に載せない（#791）"
+rm -f "$FAKE_HOME/bin/oe"
+printf '#!/bin/sh\necho not-hub\n' > "$FAKE_HOME/bin/oe"
+chmod +x "$FAKE_HOME/bin/oe"
+OUT="$(HOME="$FAKE_HOME" CLOUD_SETUP_SYSTEM_BIN_DIR="$_TMP_DIR/empty-bin" bash -c 'mkdir -p "$CLOUD_SETUP_SYSTEM_BIN_DIR" && bash "$1" --cloud' _ "$SETUP" 2>&1)"; RC=$?
+ck  "空の張る先: exit 1" "1" "$RC"
+ck  "空の張る先: oe を作らない" "no" "$([[ -e "$_TMP_DIR/empty-bin/oe" || -L "$_TMP_DIR/empty-bin/oe" ]] && echo yes || echo no)"
+ckc "空の張る先: 張らないと言う" "$OUT" "$FAKE_HOME/bin/oe"
+ck  "空の張る先: ほかの CLI は張る" "$FAKE_HOME/bin/oe-tree" "$(readlink "$_TMP_DIR/empty-bin/oe-tree")"
+ck  "空の張る先: PATH から oe を引けない" "" \
+  "$(cd / && PATH="$_TMP_DIR/empty-bin:/usr/bin:/bin" command -v oe 2>/dev/null)"
+run --cloud
+ck  "前に張ったリンク: exit 1" "1" "$RC"
+ck  "前に張ったリンク: 張る先から外す" "no" "$([[ -e "$SYS_BIN/oe" || -L "$SYS_BIN/oe" ]] && echo yes || echo no)"
+ck  "前に張ったリンク: ほかの CLI は張ったまま" "$FAKE_HOME/bin/oe-tree" "$(readlink "$SYS_BIN/oe-tree")"
+ck  "HOME の bin の別のファイルは変わらない" "not-hub" "$("$FAKE_HOME/bin/oe")"
+rm -f "$FAKE_HOME/bin/oe"
+run --cloud
+ck  "HOME の bin を戻すと exit 0" "0" "$RC"
+ck  "HOME の bin を戻すと oe を張り直す" "$FAKE_HOME/bin/oe" "$(readlink "$SYS_BIN/oe")"
+
 echo "[4] CLI の正本が欠けていれば、0 で終わらせずに知らせる"
 rm -rf "$HUB/projects/wezterm-ai-mode"
 run --cloud
