@@ -289,6 +289,7 @@ _tf="$(title_file sid-t3)"; jq -c '.name = "cockpit c gen4" | .requested_at = "2
 _before="$(cat "$_tf")"
 reg17 2300 sid-t3 %23 root -w "$WS17T/c"
 ck "打ち直しても、同じ席の要求（代つきの名前）を書き直さない" "$_before" "$(cat "$_tf")"
+ck "書き直さない理由を出す"                        "yes"       "$(err17 'この席のセッション名の要求はもうあるので、書き直しません')"
 # 要求が無いまま席にいる統括は、打ち直すと要求が書かれる
 rm -f "$_tf"; reg17 2300 sid-t3 %23 root -w "$WS17T/c"
 ck "要求の無い統括は、打ち直すと要求を書く"        "cockpit c" "$(title_of_sid sid-t3)"
@@ -311,6 +312,12 @@ reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
 ck "自分の lease が1つに決まらなければ書かない"    ""          "$(title_of_sid sid-t5)"
 ck "1つに決まらない理由を出す"                     "yes"       "$(err17 '自分の lease が1つに決まらないので、セッション名の要求を書きません')"
 rm -f "$OE_LEASE_DIR/$_dup.json"
+# 退任した統括のセッションが打っても、統括の名前は付けない（label が cockpit のときだけ、いままでどおり書く）
+jq -c '.generations[0].state = "retired" | .current_generation = 2 | .generations += [.generations[0] | .generation = 2 | .state = "active" | .session_ids = ["sid-next"] | .binding = null]' "$_lf" > "$_lf.next" && mv "$_lf.next" "$_lf"
+reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
+ck "退任した統括の root も exit 0"                 "0"         "$RC"
+ck "退任した統括には要求を書かない"                ""          "$(title_of_sid sid-t5)"
+ck "退任したという理由を出す"                      "yes"       "$(err17 '自分の席（generation 1）は退任済みなので、セッション名の要求を書きません')"
 RC=0; TMUX_PANE=%25 bash "$OE_REGISTER" root --label "#5" -w "$WS17T/e" >/dev/null 2>"$_TMP_DIR/r17.err" || RC=$?
 ck "session_id が無くても exit 0"                  "0"         "$RC"
 ck "session_id が無い理由を出す"                   "yes"       "$(err17 'CLAUDE_CODE_SESSION_ID が無いので、セッション名の要求を書きません')"
