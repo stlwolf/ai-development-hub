@@ -71,7 +71,9 @@ oe_hb_pane_for() {
     IFS="$_OE_HB_TAB" read -r ts pane rspid rlid rgen _rfloor <<EOF
 $row
 EOF
-    case "$ts" in ''|*[!0-9]*) continue ;; esac
+    # 先頭が 0 の数字（"0999" など）も外す。awk は十進で読むが、呼ぶ側の bash の算術は八進数として読んで失敗する
+    # （#639 の実装SO の指摘。前は lib の中の算術がその場で失敗し、呼び出しごと止まっていた）。
+    case "$ts" in ''|*[!0-9]*|0?*) continue ;; esac
     [ "$pane" != "-" ] || continue
     [ "$rspid" = "$spid" ] || continue
     sid="$(basename "$f" .json)"

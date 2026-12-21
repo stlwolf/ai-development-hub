@@ -452,6 +452,7 @@ DSTUB="$_TMP_DIR/date31"; mkdir -p "$DSTUB"
 cat > "$DSTUB/date" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = "+%s" ]; then
+  echo x >> "$DSTUB/calls"
   if [ -e "$DSTUB/first" ]; then echo $((NOW + 5)); else : > "$DSTUB/first"; echo $NOW; fi
 else exec /bin/date "\$@"; fi
 EOF
@@ -460,7 +461,8 @@ beat sid-a1 "$((NOW + 4))" 30 "%21" "$ALIVE_SPID" "$LA1" 4
 OUT="$(env PATH="$DSTUB:$STUB_BIN:$PATH" TMUX="/tmp/fake-tmux,${ALIVE_SPID},0" OE_LEASE_DIR="$LD" OE_HEARTBEAT_DIR="$HB" OE_EVENT_DIR="$EV" \
   OE_VITALS_LEASE_ID="$LA1" OE_VITALS_NOTIFY=0 bash "$OE_VITALS" 2>&1)"
 ncc "時刻を固定しない1人を見る走査は、走査を始めたあとに書き直された拍動も見つける（#639）" "$OUT" "heartbeat が見つかりません"
-ck  "偽物の date が2回以上呼ばれた（足場の確認）" "yes" "$([ -e "$DSTUB/first" ] && echo yes || echo no)"
+ckc "見つけた拍動（%21・ctx 30%）を fresh として判定する" "$OUT" "現統括 %21は健全（beat fresh/0m · ctx=30%"
+ck  "偽物の date が2回以上呼ばれた（足場の確認）" "yes" "$([ "$(wc -l < "$DSTUB/calls" | tr -d ' ')" -ge 2 ] && echo yes || echo no)"
 
 echo "[32] #726: 拍動が見つからない理由を分けて記録する（候補なし・同じ時刻で分かれた・サーバが生きていない）"
 mkall a32

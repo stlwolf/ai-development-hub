@@ -182,6 +182,9 @@ race() { # <走査の前の時計> <拍動の ts> <書き直すか yes|no> -> "r
 ck "走査のあいだに書き直された拍動も候補にする" "0 %7${TAB}sid-r" "$(race 1000 990 yes)"
 ck "本当に未来の拍動は外したまま" "1 " "$(race 1000 1005 no)"
 ck "窓の外の拍動は外したまま" "1 " "$(race 10000 990 no)"
+printf '{"ts":"0999","context_pct":10,"pane":"%%8","server_pid":"900"}' > "$OE_HEARTBEAT_DIR/sid-z.json"
+ck "先頭が 0 の時刻の拍動は外す（呼ぶ側の算術が八進数として読むため）" "1" "$(OE_HB_NOW_EPOCH=1000 rc_of oe_hb_pane_for 900 3600 "" "" sid-z)"
+rm -f "${OE_HEARTBEAT_DIR:?}/sid-z.json"
 rm -f "${OE_HEARTBEAT_DIR:?}/sid-r.json"
 
 echo "=== (4) binding の張り替え ==="
