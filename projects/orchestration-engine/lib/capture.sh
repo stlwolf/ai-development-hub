@@ -4,7 +4,7 @@
 
 # 子の CLI ごとの終了コード 1 の分け方（oe_agent_exit1_state・#795）
 # shellcheck source=agent.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent.sh"
+source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent.sh"
 
 # グローバル変数: oe_capture_scan() の戻り値
 OE_SCAN_MARKER_TYPE=""

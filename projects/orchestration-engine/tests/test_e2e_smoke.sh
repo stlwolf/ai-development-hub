@@ -294,23 +294,26 @@ assert_eq "入口越しの state.state" "success" "$( [[ -f "$entry_state" ]] &&
 echo ""
 echo "=== #795: 終了コード 1 の子の分類（oe-run を通す） ==="
 for _stub in claude cursor-agent; do
-  printf '#!/usr/bin/env bash\necho "stub %s"\nexit 1\n' "$_stub" > "${_TMP_DIR}/bin/${_stub}"
+  printf '#!/usr/bin/env bash\necho "stub %s"\necho "%s" >> "%s"\nexit 1\n' "$_stub" "$_stub" "${_TMP_DIR}/stub-ran.log" > "${_TMP_DIR}/bin/${_stub}"
   chmod +x "${_TMP_DIR}/bin/${_stub}"
 done
 states_of_run() { # <OE_TARGET_AI_CLI> -> "<state_change> <session_end> <状態のファイル>"
   local cli="$1" d="${_TMP_DIR}/exit1-$1" sf af
-  mkdir -p "$d/logs" "$d/data"
+  mkdir -p "$d/logs" "$d/data"; : > "${_TMP_DIR}/stub-ran.log"
   OE_MOCK_RUN_TARGET=1 OE_TARGET_AI_CLI="$cli" OE_TARGET_AI_MODEL=stub OE_MOCK_LOG_DIR="$d/logs" OE_DATA_DIR="$d/data" \
     bash "${PROJECT_DIR}/bin/oe-run" "exit 1 task" >"$d/out.log" 2>&1 || true
   sf="$(echo "$d"/data/state/*.state.json)"; af="$(echo "$d"/data/audit/*.jsonl)"
+  # どの stub が動いたかを出す（子のログは oe-run の後始末で消えるので、stub が自分で書き残す）。stub が動かずに
+  # 127 などで終わっても protocol_error になるので、名前が無ければ通さない。
+  printf '%s ' "$(paste -sd, - < "${_TMP_DIR}/stub-ran.log" 2>/dev/null)"
   printf '%s %s %s' \
     "$(jq -r 'select(.event_type=="state_change") | .state' "$af" 2>/dev/null | paste -sd, -)" \
     "$(jq -r 'select(.event_type=="session_end") | .state' "$af" 2>/dev/null | paste -sd, -)" \
     "$(jq -r '.state' "$sf" 2>/dev/null)"
 }
-assert_eq "claude の子は3か所とも protocol_error" "protocol_error protocol_error protocol_error" "$(states_of_run claude)"
-assert_eq "claude-safe の子も3か所とも protocol_error" "protocol_error protocol_error protocol_error" "$(states_of_run claude-safe)"
-assert_eq "cursor-agent の子は3か所とも partial のまま" "partial partial partial" "$(states_of_run cursor-agent)"
+assert_eq "claude の子は3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" "$(states_of_run claude)"
+assert_eq "claude-safe の子も3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" "$(states_of_run claude-safe)"
+assert_eq "cursor-agent の子は3か所とも partial のまま" "cursor-agent partial partial partial" "$(states_of_run cursor-agent)"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
