@@ -500,6 +500,32 @@ out="$( cd "$NOIGN" && "$REVIEW" --base master 2>/dev/null )"
 ck "出力先と名前が似たファイル（ディレクトリでない）は数える" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
 rm -f "$NOIGN/tmp/oe-review-notes.md"
 
+echo "[#520] SO の出力先と同じ形のパスでも、追跡済みのファイルの変更は数える"
+TRK="$_TMP_DIR/trackedsorepo"
+make_repo "$TRK"
+TRK="$( cd "$TRK" && git rev-parse --show-toplevel )"
+mkdir -p "$TRK/tmp/so-data"
+printf 'v1\n' > "$TRK/tmp/so-data/file"
+git "${GIT_AUTHOR[@]}" -C "$TRK" add tmp/so-data/file
+git "${GIT_AUTHOR[@]}" -C "$TRK" commit -q -m "track a file under tmp/so-data"
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・変更なし: worktree_dirty=false" "false" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+printf 'v2\n' > "$TRK/tmp/so-data/file"
+out="$( cd "$TRK" && "$REVIEW" --base master 2>"$err_out" )"; rc=$?
+ck "追跡済み・unstaged の変更: rc=0" "0" "$rc"
+ck "追跡済み・unstaged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+ck "追跡済み・unstaged の変更: stderr に警告" "yes" "$(grep -qF 'worktree_dirty=true' "$err_out" && echo yes || echo no)"
+ck "追跡済み・unstaged の変更: audit にも worktree_dirty=true" "true" \
+  "$(tail -n 1 "$_TMP_DIR/audit/oe-review.jsonl" 2>/dev/null | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" add tmp/so-data/file
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・staged の変更: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" reset -q --hard
+git "${GIT_AUTHOR[@]}" -C "$TRK" rm -q tmp/so-data/file
+out="$( cd "$TRK" && "$REVIEW" --base master 2>/dev/null )"
+ck "追跡済み・staged の削除: worktree_dirty=true" "true" "$(printf '%s' "$out" | jq -r '.worktree_dirty')"
+git "${GIT_AUTHOR[@]}" -C "$TRK" reset -q --hard
+
 echo "[#520] status.showUntrackedFiles=no の設定でも、未追跡のファイルを見落とさない"
 NOUNTR="$_TMP_DIR/nountrackedrepo"
 make_repo "$NOUNTR"

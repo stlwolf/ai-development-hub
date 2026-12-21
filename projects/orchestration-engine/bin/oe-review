@@ -171,16 +171,22 @@ DIFF_CONTENT="$(git -C "$WORKSPACE" diff "$DIFF_RANGE" 2>/dev/null || true)"
 # 未コミットの変更（staged・未追跡を含む。gitignore 済みのものは数えない）があると、
 # 記録する reviewed_sha / diff_hash と、レーンが読んだコードが食い違う。止めずに記録と警告で開示する。
 # 出力先を作る前・so-compare を起動する前に見る。
-# SO の出力先（tmp/so-* ・tmp/oe-refute-* ・tmp/oe-review-* のディレクトリ。oe-lane-explain が集める型と同じ）は
-# 数えない。tmp/ を ignore していないリポジトリでは、数えると前の回の自分の出力先で毎回 true になる。
-# --untracked-files=all で未追跡のファイルを1つずつ出す。status.showUntrackedFiles=no の設定でも
-# 未追跡のファイルを見落とさず、古い git（2.25.1 で観測）で除外が `?? tmp/` のまとまりに効かない穴も塞ぐ。
-if ! WORKTREE_STATUS="$(git -C "$WORKSPACE" status --porcelain --untracked-files=all -- . \
-    ':(top,exclude)tmp/so-*/*' ':(top,exclude)tmp/oe-refute-*/*' ':(top,exclude)tmp/oe-review-*/*' 2>/dev/null)"; then
+# 追跡済みのファイルの変更（unstaged・staged・削除）は、パスを問わずすべて数える。
+# SO の出力先（tmp/so-* ・tmp/oe-refute-* ・tmp/oe-review-* のディレクトリ。oe-lane-explain が集める型と同じ）を
+# 外すのは、未追跡のファイルだけである。tmp/ を ignore していないリポジトリでは、外さないと前の回の
+# 自分の出力先で毎回 true になる。追跡済みのファイルにまで除外をかけると、出力先と同じ形のパスの
+# 追跡済みのファイルの変更を見落とす。
+# 未追跡のファイルは ls-files --others で1つずつ出す。status.showUntrackedFiles=no の設定に左右されず、
+# 古い git（2.25.1 で観測）で除外が `?? tmp/` のまとまりに効かない穴もない。gitignore 済みのものは数えない。
+if ! WORKTREE_TRACKED="$(git -C "$WORKSPACE" status --porcelain --untracked-files=no -- . 2>/dev/null)"; then
   err "git status failed in ${WORKSPACE}; cannot tell whether the worktree matches ${REVIEWED_SHA}"; exit 2
 fi
+if ! WORKTREE_UNTRACKED="$(git -C "$WORKSPACE" ls-files --others --exclude-standard -- . \
+    ':(top,exclude)tmp/so-*/*' ':(top,exclude)tmp/oe-refute-*/*' ':(top,exclude)tmp/oe-review-*/*' 2>/dev/null)"; then
+  err "git ls-files failed in ${WORKSPACE}; cannot tell whether the worktree matches ${REVIEWED_SHA}"; exit 2
+fi
 WORKTREE_DIRTY=false
-if [[ -n "$WORKTREE_STATUS" ]]; then
+if [[ -n "$WORKTREE_TRACKED" || -n "$WORKTREE_UNTRACKED" ]]; then
   WORKTREE_DIRTY=true
   err "warning: 作業ツリーに未コミットの変更があります（worktree_dirty=true）。レーンは作業ツリーのファイルを読むため、記録する reviewed_sha（${REVIEWED_SHA}）の diff と食い違うことがあります。commit してから回すと揃います"
 fi
