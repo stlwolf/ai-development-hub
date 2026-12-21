@@ -321,6 +321,24 @@ count_re() { # <ファイル> <正規表現>
   printf '%s' "${n:-0}"
 }
 
+# 通った数と落ちた数を「通 落」で出す。1件ずつの行が無いテストは、終わりの集計の行（PASS=N FAIL=M か N passed, M failed）を読む
+count_pass_fail() { # <ファイル>
+  local p f line
+  p="$(count_re "$1" "$PASS_RE")"; f="$(count_re "$1" "$FAIL_RE")"
+  if [ "$p" -eq 0 ] && [ "$f" -eq 0 ]; then
+    line="$(grep -oE 'PASS=[0-9]+ FAIL=[0-9]+' "$1" 2>/dev/null | tail -1)"
+    if [ -n "$line" ]; then
+      p="${line#PASS=}"; p="${p%% *}"; f="${line##*FAIL=}"
+    else
+      line="$(grep -oE '[0-9]+ passed, [0-9]+ failed' "$1" 2>/dev/null | tail -1)"
+      if [ -n "$line" ]; then
+        p="${line%% *}"; f="${line#*, }"; f="${f%% *}"
+      fi
+    fi
+  fi
+  printf '%s %s' "$p" "$f"
+}
+
 # 失敗の行から、走るたびに変わる部分（want/got の中身、一時ディレクトリのパス）を落として、比べる鍵にする
 fail_keys() { # <ファイル>
   grep -E "$FAIL_RE" "$1" 2>/dev/null \
@@ -357,7 +375,7 @@ run_test() {
   t1="$(date +%s)"
   rm -rf "$h"
   [ -f "$log.timeout" ] && to=1
-  printf '%s %s %s %s %s\n' "$rc" "$(count_re "$log" "$PASS_RE")" "$(count_re "$log" "$FAIL_RE")" "$((t1 - t0))" "$to" > "$log.res"
+  printf '%s %s %s %s\n' "$rc" "$(count_pass_fail "$log")" "$((t1 - t0))" "$to" > "$log.res"
 }
 
 if [ "$DO_TESTS" = "1" ]; then
