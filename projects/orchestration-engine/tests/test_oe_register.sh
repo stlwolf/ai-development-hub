@@ -391,9 +391,33 @@ ck "親の登記は書かない（登記と lease が食い違わない）" "" "
 ck "lease の親は書き換えない（lease の輪を作らない）" "" "$(lease_parent "$P20")"
 ck "子の lease の親は親の lease のまま"          "$P20" "$(lease_parent "$C20")"
 ck "断った理由（lease の祖先・輪）を出す"        "yes" "$(grep -q "lease ${P20} は自分の lease ${C20} の祖先" "$_TMP_DIR/r17.err" && grep -q '輪' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+ck "登記から親を確かめられないので、効かない root --force を勧めない" "no" "$(grep -q 'root --force' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+ck "登記からは親を確かめられないことを出す"     "yes" "$(grep -q '登記からはこのペインの親を確かめられない' "$_TMP_DIR/r17.err" && echo yes || echo no)"
 reg17 1212 sid-c20 %12 link %11 --force
 ck "--force でも lease の祖先なら exit 1"        "1"   "$RC"
 ck "--force でも親の登記は書かない"              ""    "$(ent_parent %11)"
+# 第三者レビューの再現: 登記の行が無いまま root --force を打っても、lease の親は外れない（生きた親の登記が無い）。
+# そのあとの link も同じ理由で断り、やはり root --force は勧めない。
+reg17 1212 sid-c20 %12 root --force
+ck "登記の行が無い root --force は exit 0"      "0"   "$RC"
+ck "登記の行が無い root --force は lease の親を外さない" "$P20" "$(lease_parent "$C20")"
+reg17 1212 sid-c20 %12 link %11
+ck "root --force のあとの link も exit 1"        "1"   "$RC"
+ck "root --force のあとも、効かない root --force を勧めない" "no" "$(grep -q 'root --force' "$_TMP_DIR/r17.err" && echo yes || echo no)"
+# 登記に生きた親（%13）があり、登記の鎖は相手に届かないが、lease では祖先のとき: root --force が効くので勧め、
+# 案内どおりに打つと向きを入れ替えられる。
+fake_proc_add 1313 "$S20" claude ttys013 1313; fake_pane_add %13 /dev/ttys013
+export MOCK_LIVE_PANES="%11 %12 %13"
+put_entry %12 %13 "#c20"
+reg17 1212 sid-c20 %12 link %11
+ck "登記に生きた親があり lease で祖先なら exit 1" "1"  "$RC"
+ck "このときは root --force を勧める"            "yes" "$(grep -qF "'oe register root --force'" "$_TMP_DIR/r17.err" && echo yes || echo no)"
+reg17 1212 sid-c20 %12 root --force
+ck "生きた親からの root --force は lease の親を外す" "" "$(lease_parent "$C20")"
+reg17 1212 sid-c20 %12 link %11
+ck "案内どおりに打つと link は exit 0"           "0"   "$RC"
+ck "向きを入れ替えた登記（%11 の親が %12）"      "%12" "$(ent_parent %11)"
+ck "向きを入れ替えた lease（親の lease の親が子の lease）" "$C20" "$(lease_parent "$P20")"
 
 echo "[21] #510: 案内どおりに向きを入れ替え、root を打ち直しても、登記と lease の親子が輪にならず、向きがそろう"
 # [20] と同じ偽の ps・tmux で、親 %21 と子 %22 から始める（第三者レビューの再現の手順）。

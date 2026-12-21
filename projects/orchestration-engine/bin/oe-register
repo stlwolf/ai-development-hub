@@ -318,10 +318,19 @@ lease_link_resolve() {
 # link の lease の輪の guard（#510）: 登記を書く前に見る。登記の行が消えていて登記の guard を通ったときも、相手の lease が
 # 自分の lease の祖先なら、登記も lease も書かずに断る（登記だけ書くと、登記と lease の親子が逆向きに食い違い、そのあとの
 # root の補完が lease の輪を作る）。lease が決まらないときは判定できないので、登記の guard だけで進む。
+# 案内は、root --force が自分の lease の親を外せるとき（登記に生きた親があるとき）だけ、その打ち方を勧める。登記に
+# 自分の行が無い・親が空・親のペインが終わっているときは、root --force を打っても lease の親は外れないので、勧めない。
 lease_link_cycle_guard() {
   lease_link_resolve || return 0
   oe_lease_is_ancestor "$LL_CHILD" "$LL_MINE" || return 0
-  echo "oe-register: ${TARGET} の lease ${LL_CHILD} は自分の lease ${LL_MINE} の祖先で、link すると lease の親子が輪になるので、登記も lease も書き換えません（--force でも上書きしません）。向きを入れ替えるなら、先にこのペインで 'oe register root --force' を打ち、自分の lease の親を外してから link します" >&2
+  local msg sp=""
+  msg="oe-register: ${TARGET} の lease ${LL_CHILD} は自分の lease ${LL_MINE} の祖先で、link すると lease の親子が輪になるので、登記も lease も書き換えません（--force でも上書きしません）。"
+  if entry_exists "$SELF" && sp="$(read_parent "$SELF" 2>/dev/null)" && [[ -n "$sp" && "$sp" != "$SELF" ]] && is_live "$sp"; then
+    msg+="向きを入れ替えるなら、先にこのペインで 'oe register root --force' を打ち、自分の lease の親を外してから link します"
+  else
+    msg+="登記からはこのペインの親を確かめられない（行が無いか、親が空か、親のペインが終わっている）ので、lease の親子だけで祖先と判定しました"
+  fi
+  echo "$msg" >&2
   exit 1
 }
 
