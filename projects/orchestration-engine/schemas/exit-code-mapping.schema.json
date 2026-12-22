@@ -68,6 +68,23 @@
               "description": "マーカー検出パターン"
             }
           }
+        },
+        "child_cli_claude": {
+          "type": "object",
+          "description": "oe run の子の CLI（OE_TARGET_AI_CLI）が Claude Code かを見る補助シグナル（#795）。Claude Code の終了コード 1 は一部成功を表さないので、exit 1 の partial を protocol_error に上書きする。手で終端の印を出す attach の経路には当てない",
+          "required": ["method", "values"],
+          "properties": {
+            "method": {
+              "type": "string",
+              "description": "検査方法",
+              "enum": ["child_cli"]
+            },
+            "values": {
+              "type": "array",
+              "description": "当たる CLI の名前",
+              "items": { "type": "string" }
+            }
+          }
         }
       }
     }
@@ -83,8 +100,11 @@
       {
         "exit_code": 1,
         "primary_state": "partial",
-        "auxiliary_override": null,
-        "note": "部分完了。成果物は一部生成されたが完全ではない。"
+        "auxiliary_override": {
+          "signal": "child_cli_claude",
+          "override_state": "protocol_error"
+        },
+        "note": "部分完了。成果物は一部生成されたが完全ではない。例外: 子の CLI が Claude Code（claude / claude-safe）のときは protocol_error に上書きする（補助シグナル child_cli_claude）。Claude Code の 1 は、始められなかったか途中で止められたことを表し、一部成功を表さない（分け方の正本は lib/agent.sh の oe_agent_exit1_state・#795）。"
       },
       {
         "exit_code": 2,
@@ -112,6 +132,10 @@
       "end_marker_blocked": {
         "method": "end_marker_scan",
         "pattern": "@@OE_BLOCKED"
+      },
+      "child_cli_claude": {
+        "method": "child_cli",
+        "values": ["claude", "claude-safe"]
       }
     }
   }

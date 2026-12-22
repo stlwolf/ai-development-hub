@@ -103,6 +103,13 @@ ck "unknown falls back to claude" '❯' "$(oe_agent_prompt_chars '')"
 ck "codex placeholder includes Ask Codex" yes "$(oe_agent_placeholder_re codex | grep -qF 'Ask Codex to do anything' && echo yes || echo no)"
 ck "claude placeholder has no Ask Codex" no "$(oe_agent_placeholder_re claude | grep -qF 'Ask Codex' && echo yes || echo no)"
 
+echo "[7b] #795: 終了コード 1 の子の分類（oe_agent_exit1_state）"
+ck "claude exit 1" protocol_error "$(oe_agent_exit1_state claude)"
+ck "claude-safe exit 1" protocol_error "$(oe_agent_exit1_state claude-safe)"
+ck "codex exit 1" partial "$(oe_agent_exit1_state codex)"
+ck "cursor-agent exit 1" partial "$(oe_agent_exit1_state cursor-agent)"
+ck "no cli exit 1" partial "$(oe_agent_exit1_state "")"
+
 echo "[8] oe_agent_self: claude の環境"
 # shellcheck disable=SC2016
 out="$(env -u CODEX_THREAD_ID CLAUDE_PID=4242 CLAUDE_CODE_SESSION_ID=sid-1 bash -c '. "$0"; oe_agent_self && printf "%s %s %s" "$OE_AGENT_SELF" "$OE_AGENT_SELF_PID" "$OE_AGENT_SELF_SID"' "$PROJECT_DIR/lib/agent.sh")"

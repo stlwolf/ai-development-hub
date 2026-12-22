@@ -15,6 +15,7 @@
 #   - 送る側の finalize の既定（oe_agent_finalize_default）
 #   - 自分のプロセスと会話の ID の読み方（oe_agent_self）
 #   - 復帰の案内の1行（oe_agent_resume_hint）
+#   - oe run の子が終了コード 1 で終わったときの分類（oe_agent_exit1_state）
 # hook のスクリプト・配布物・表示は寄っていない（plan の DJ-1）。
 #
 # bash 3.2 と 5 の両方で動く形で書く（連想配列・${var,,} を使わない）。
@@ -388,6 +389,18 @@ oe_agent_self() {
     return 1
   fi
   return 1
+}
+
+# --- oe run の子の終了コード ---
+# oe_agent_exit1_state <ai_cli> — oe run の子が終了コード 1 で終わったときの分類を出す（#795）。
+# <ai_cli> は OE_TARGET_AI_CLI の値で、委譲の子の名前（OE_AGENTS）とは別の集合である。
+# Claude Code の 1 は一部成功を表さない。2.1.353 で測ると、予算の上限・API のエラー・プロンプトの組み立ての失敗が
+# どれも 1 だった。そのままやり直しても直らないものを含むので、retryable_failure でなく protocol_error にする。
+oe_agent_exit1_state() {
+  case "${1:-}" in
+    claude|claude-safe) printf 'protocol_error' ;;
+    *) printf 'partial' ;;
+  esac
 }
 
 # --- 復帰の案内 ---

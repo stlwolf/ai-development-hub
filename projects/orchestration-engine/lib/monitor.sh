@@ -115,7 +115,8 @@ oe_monitor_loop() {
 
       case "$OE_SCAN_MARKER_TYPE" in
         EXIT)
-          oe_capture_classify "$OE_SCAN_VALUE" "$OE_SCAN_BLOCKED"
+          # 子の CLI は oe_spawn_send の既定と同じ読み方で渡す（終了コード 1 の意味が CLI で違う・#795）
+          oe_capture_classify "$OE_SCAN_VALUE" "$OE_SCAN_BLOCKED" "${OE_TARGET_AI_CLI:-cursor-agent}"
 
           # 状態変化時に state_change → session_end の順で emit
           local _prev_ls

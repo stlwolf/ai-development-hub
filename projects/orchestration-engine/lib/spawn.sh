@@ -205,6 +205,10 @@ _oe_spawn_build_cli_command() {
       ;;
     claude|claude-safe)
       # claude 直接 (wez pane の独立 pty で TTY 競合なし、Step 4-4 Phase A Step 1 F-7 確認)
+      # #795: 出力は text のままにし、失敗したかは終了コードだけで見る。json の is_error と subtype は当てに
+      #   ならない（2.1.353 で、API のエラーは subtype が success、プロンプトの組み立ての失敗は is_error が false）。
+      #   auto mode が操作を確かめられないときの終了コード 1 も、止まったことを記録に残したいので、
+      #   CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR では消さない。
       printf "claude -p '%s' --model %s --add-dir %s --add-dir /tmp --output-format text --no-session-persistence --max-budget-usd 1.0" \
         "$prompt" "$ai_model" "$repo_root"
       ;;
