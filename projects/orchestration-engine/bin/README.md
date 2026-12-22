@@ -369,7 +369,7 @@ verb がすること:
 
 - 同じ会話の復帰では generation を進めず、いまの generation の binding を自分に張り替える。張り替える前の binding は lease の記録の `rebinds` に残る。張り替えるのは、前の binding のプロセスが生きていないと確かめられたときだけである。
 - 張り替えのあと、board の現統括の表示（註は「前のペイン `%N` は応答なし・復帰で張り替え」）と registry（自分と、lease の記録で自分を親に持つ子）を、lease の記録といまの観測から作り直す。子の lease の記録は書き換えない（`OE_LEASE_ID` を持つ子は親の lease へ送るので、統括が同じ lease に戻れば届く）。
-- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。
+- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。行の理由（`held_reason`）は、`no_lease_record`（親の lease の記録が無い）・`no_heartbeat`（いまの generation の拍動の候補が無い）・`ambiguous_heartbeat`（いちばん新しい候補が同じ時刻で別のペインに分かれた）・`not_self`・`no_binding`・`closed`・`unknown` のどれかで、#639 の前の行には、はじめの3つをまとめた `unresolved` が残る。
 - 最後に `supervisor_recovery` の event を1行書く。`complete: false` の行は「復帰の変換が終わっていない」である。
 - 止まったとき（前の claude が生きている・lease が決まらない・退任している など）は、「いまの状況」「書いたもの・書かなかったもの」「次にやること」の3つを出す。前の claude が生きているときは閉じない。どのペインのフォアグラウンドにいるかを確かめられたときだけ `tmux kill-pane -t %N` を案内し、閉じるのは owner である。
 - 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え（同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。`--board` の席の宣言の置き場が付け替えで閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す（そのパスを `--board` に渡して打ち直す）。名前が要るワークスペースの名前の無い統括には、名前を付ける案内を診断として出す（済んでいない工程には入れない）。

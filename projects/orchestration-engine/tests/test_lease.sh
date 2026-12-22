@@ -153,6 +153,40 @@ ck "同じ時刻で別のペインに分かれたら rc 3" "3" "$(rc_of oe_hb_pa
 ck "ペインから session_id" "sid-a" "$(oe_hb_session_for_pane 900 3600 %1)"
 rm -f "$OE_HEARTBEAT_DIR"/*.json
 
+# #639: 走査のあいだに書き直された拍動を「未来」として外さない（いまの時刻は走査のあとに取る）。
+# 偽物の date は時計のファイルを読み、偽物の jq は対象の sidecar を読む直前に時計を1秒進めて拍動を書き直す。
+REALJQ="$(command -v jq)"; RACE="$_TMP_DIR/race"; mkdir -p "$RACE/bin"
+cat > "$RACE/bin/date" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = "+%s" ]; then cat "$RACE/clock"; else exec /bin/date "\$@"; fi
+EOF
+cat > "$RACE/bin/jq" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "$OE_HEARTBEAT_DIR/sid-r.json" ] && [ ! -e "$RACE/done" ]; then
+    : > "$RACE/done"; printf '1001' > "$RACE/clock"
+    "$REALJQ" -cn '{ts:1001, context_pct:10, pane:"%7", server_pid:"900"}' > "\$a"
+  fi
+done
+exec "$REALJQ" "\$@"
+EOF
+chmod +x "$RACE/bin/date" "$RACE/bin/jq"
+race() { # <走査の前の時計> <拍動の ts> <書き直すか yes|no> -> "rc <出力>"
+  local out r=0
+  printf '%s' "$1" > "$RACE/clock"; rm -f "$RACE/done"; [ "$3" = yes ] || : > "$RACE/done"
+  "$REALJQ" -cn --argjson t "$2" '{ts:$t, context_pct:10, pane:"%7", server_pid:"900"}' > "$OE_HEARTBEAT_DIR/sid-r.json"
+  # shellcheck disable=SC2016  # $1 は子のシェルで展開させる
+  out="$(env -u OE_HB_NOW_EPOCH PATH="$RACE/bin:$PATH" bash -c '. "$1"; oe_hb_pane_for 900 3600 "" "" sid-r' _ "$PROJECT_DIR/lib/heartbeat-resolve.sh")" || r=$?
+  printf '%s %s' "$r" "$out"
+}
+ck "走査のあいだに書き直された拍動も候補にする" "0 %7${TAB}sid-r" "$(race 1000 990 yes)"
+ck "本当に未来の拍動は外したまま" "1 " "$(race 1000 1005 no)"
+ck "窓の外の拍動は外したまま" "1 " "$(race 10000 990 no)"
+printf '{"ts":"0999","context_pct":10,"pane":"%%8","server_pid":"900"}' > "$OE_HEARTBEAT_DIR/sid-z.json"
+ck "先頭が 0 の時刻の拍動は外す（呼ぶ側の算術が八進数として読むため）" "1" "$(OE_HB_NOW_EPOCH=1000 rc_of oe_hb_pane_for 900 3600 "" "" sid-z)"
+rm -f "${OE_HEARTBEAT_DIR:?}/sid-z.json"
+rm -f "${OE_HEARTBEAT_DIR:?}/sid-r.json"
+
 echo "=== (4) binding の張り替え ==="
 L1="$(oe_lease_create delegation '#577' /ws "")"
 ck "作った記録が検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L1.json")"

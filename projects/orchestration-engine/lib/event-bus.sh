@@ -225,7 +225,8 @@ oe_event_delivery_held() {
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   local fp="${1:-}" fl="${2:-}" tl="${3:-}" why="${4:-unknown}" brief="${5:-}" preview="${6:-}" label="${7:-}" extra
-  case "$why" in no_parent_lease|unresolved|not_self|closed|no_binding|unknown) ;; *) why="unknown" ;; esac
+  # unresolved は #639 の前の値で、いまは書かない。古い呼び方が渡しても記録を壊さないために受ける。
+  case "$why" in no_parent_lease|no_lease_record|no_heartbeat|ambiguous_heartbeat|unresolved|not_self|closed|no_binding|unknown) ;; *) why="unknown" ;; esac
   extra="$(jq -cn --arg w "$why" --arg b "$brief" --arg p "$preview" '
     {held_reason:$w} + (if $b == "" then {} else {brief:$b} end) + {preview: ($p | .[0:100])}' 2>/dev/null)" || return 0
   oe_event_emit "delivery_held" "$fp" "" "$label" "" "" "" "$extra" "$fl" "$tl"
