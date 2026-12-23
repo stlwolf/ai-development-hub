@@ -180,7 +180,7 @@ _ack_one() {
     _old_note "$old"
     return 0
   fi
-  oe_event_report_received "$SELF" "$other" "$total" "$last_ts"
+  oe_event_report_received "$SELF" "$other" "$total" "$last_ts" "$ERA_TS"
   # 開示 affordance: 何を受領印したかを acker が即検証できるように出す。
   # 直前に読んだ内容と最終 preview が食い違えば、ack 直前に新着が割り込んだサイン。
   last_prev="$(oe_sanitize_conversation "$last_prev")"   # #224: read 側の会話到達面無害化

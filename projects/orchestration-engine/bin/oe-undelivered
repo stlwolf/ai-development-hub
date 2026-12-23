@@ -24,7 +24,8 @@
 #     読むのは oe-events.jsonl と tmux ペイン存在（mux query）のみ。ペイン出力は capture しない（決定論）。
 #   - #220 の受領印イベント（report_received）を consume し、frontier の read 規則
 #     （K = min(covers_count, |ts ≤ covers_last_ts|)・複数 ack は max・巻き戻りなし）を
-#     oe-ack / oe-activity と同一に適用する（ack ループ本体は再構築しない）。
+#     oe-ack / oe-activity と同一に適用する（ack ループ本体は再構築しない）。件数でなくどの報告かを出すので、
+#     数え始めた時刻（covers_since_ts・#485）も見る。
 #   - cron から回る＝$TMUX_PANE を持たないため、oe-activity --inbox（self 中心）と違い
 #     全 (child→parent) ペアを横断する。self アンカーが無いぶん、親子の向きは child_spawned /
 #     report_received / role / known-parent の複合で解決する（departed で role 空になる子＝mode3 の
@@ -256,11 +257,14 @@ project() {
     # ISO-8601（event-bus は常に +00:00）を epoch へ。parse 不能は null（後段で skip）。
     def ts_epoch(t): ((t | sub("\\+00:00$"; "Z") | fromdateiso8601?) // null);
     # 受領数の read 時導出（frontier snapshot・#206A/#220 と同一規則）:
-    #   各 ack の K = min(covers_count, |ts ≤ covers_last_ts|)、複数 ack は max（単調・巻き戻りなし）。
+    #   各 ack は、covers_last_ts までの先頭 covers_count 件をカバーする。複数 ack は合わせる（巻き戻りなし）。
+    #   数え始めは ack の covers_since_ts（打ったときのサーバの起動・#485）で、無ければログの先頭。前の時代には、
+    #   いくつものサーバの記録が入りうるので、先頭からの件数だけでは、どの報告を指すかがずれる。
+    # カバーした message の idx（文字列）→ true を返す。$cands は (ts, idx) の順に並べて渡す。
     def received_of($acks; $rcv; $org; $cands):
-      ( [ $acks[] | select(.receiver==$rcv and .origin==$org) | . as $a
-          | ([ $cands[] | select(.ts <= $a.frontier) ] | length) as $k1
-          | (if $a.covers < $k1 then $a.covers else $k1 end) ] | max // 0 );
+      reduce ( $acks[] | select(.receiver==$rcv and .origin==$org) | . as $a
+               | [ $cands[] | select(((.ts // "") >= $a.since) and (.ts <= $a.frontier)) | .idx ]
+               | .[0:$a.covers][] ) as $k ({}; .[$k|tostring] = true);
 
     ( to_entries ) as $all
     | (false, true) as $cur
@@ -279,7 +283,8 @@ project() {
     # 受領印: receiver=from（ack を打った親）/ origin=to（報告した子）
     | ( [ $indexed[] | select(.value.type=="report_received")
         | { receiver:.value.from.pane, origin:.value.to.pane,
-            covers:(.value.covers_count // 0), frontier:(.value.covers_last_ts // "") } ] ) as $acks
+            covers:(.value.covers_count // 0), frontier:(.value.covers_last_ts // ""),
+            since:(.value.covers_since_ts // "") } ] ) as $acks
     # report（child→parent）判定: report なら child=from / parent=to（全 rule で一貫）
     | ( [ $indexed[]
           | select(.value.type=="message_sent")
@@ -313,9 +318,10 @@ project() {
         | ( sort_by(.ts, .idx) ) as $g
         | $g[0].c as $c | $g[0].p as $p
         | received_of($acks; $p; $c; $g) as $recv
-        # ack がカバーする先頭 $recv 件を除いた残りが未ack（frontier は ts 単調）。
-        | ($g[$recv:])[]
+        # ack がカバーした件を除いた残りが未ack。
+        | $g[]
         | . as $m
+        | select(($recv[$m.idx|tostring] // false) | not)
         # 受領印が「宛先ペイン自身から」出ていれば取り込まれているので出さない。
         # 報告（子 $c → 親 $p）なので、印を打つべきは $p である。
         | select(($m.nonce == "") or ((($rcpt_panes[$m.nonce] // []) | index($p)) == null))

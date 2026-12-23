@@ -440,5 +440,28 @@ OUT="$(STUB_TMUX_START="not-a-number" run 1782996000)"
 ck  "起動時刻が数字でないときは、いままでどおり alive" "alive" "$(plive "$OUT" "OLD-UNACKED-2")"
 ncc "起動時刻が数字でないときは、件数の行を出さない" "$OUT" "前の tmux サーバの時代"
 
+echo "[27] #485: 2回起動し直しても、前の前のサーバの報告を、前のサーバで打った受領印の件数に入れない"
+# サーバの起動は 10:00・11:00・12:00 の3回。10時台の報告は受領印なし、11時台の2件は受領済み（11:00 からの2件と控えてある）。
+mkfix f27
+kidmsg() { printf '{"ts":"%s","type":"message_sent","from":{"pane":"%%66","role":"child","label":"kid"},"to":{"pane":"%%59","role":"parent","label":"boss"},"preview":"%s","delivery_signal":"none"}\n' "$1" "$2"; }
+bossack() { jq -cn --arg ts "$1" --argjson n "$2" --arg last "$3" --arg since "${4:-}" '{ts:$ts, type:"report_received", from:{pane:"%59",role:"parent",label:"boss"}, to:{pane:"%66",role:"child",label:"kid"}, covers_count:$n, covers_last_ts:$last} + (if $since == "" then {} else {covers_since_ts:$since} end)'; }
+{
+  kidmsg 2026-07-02T10:01:00+00:00 FIRST-UNACKED
+  kidmsg 2026-07-02T11:01:00+00:00 SECOND-ACKED-1
+  kidmsg 2026-07-02T11:02:00+00:00 SECOND-ACKED-2
+  bossack 2026-07-02T11:03:00+00:00 2 2026-07-02T11:02:00+00:00 2026-07-02T11:00:00+00:00
+  kidmsg 2026-07-02T11:04:00+00:00 SECOND-UNACKED
+} > "$EVFILE"
+eras() { printf '%s\n' "$1" | grep -oE '(FIRST|SECOND)-(UN)?ACKED(-[0-9])?' | tr '\n' ' ' | sed 's/ $//'; }
+ck  "受領していない2件だけを出す" "FIRST-UNACKED SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="$ERA_START" run 1782996000)")"
+ck  "起動時刻が引けないときも同じ" "FIRST-UNACKED SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="" run 1782996000)")"
+{
+  kidmsg 2026-07-02T10:01:00+00:00 FIRST-ACKED
+  kidmsg 2026-07-02T11:01:00+00:00 SECOND-ACKED-1
+  bossack 2026-07-02T11:03:00+00:00 2 2026-07-02T11:01:00+00:00
+  kidmsg 2026-07-02T11:04:00+00:00 SECOND-UNACKED
+} > "$EVFILE"
+ck  "起点を控えていない受領印（前からある記録）は、いままでどおり先頭から数える" "SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="$ERA_START" run 1782996000)")"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

@@ -197,6 +197,7 @@ ERA_BIN="$OE_ACK"
 runera() { local st="$1"; shift; env PATH="$STUB_BIN:$PATH" STUB_TMUX_START="$st" TMUX="oe,${PID},0" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/era" bash "$ERA_BIN" "$@" 2>&1; }
 mkera; OUT="$(runera "$ERA_START" '%66')"
 ck  "covers_count はいまの時代の2件（起動と同じ秒を含む）" "2" "$(tail -n1 "$ERA" | jq -r .covers_count)"
+ck  "数え始めた時刻（いまのサーバの起動）を控える" "2026-07-02T11:00:00+00:00" "$(tail -n1 "$ERA" | jq -r .covers_since_ts)"
 ckc "echo: acked 2 件（累計 2）" "$OUT" "acked 2 件（累計 2"
 OUT="$(runera "$ERA_START" '%66')"
 ckc "もう一度打つと受領済み（累計 2 件）" "$OUT" "累計 2 件すべて受領済み"
@@ -215,6 +216,7 @@ ck  "前の時代しか無いときは1行も足さない" "$before" "$(grep -c 
 for bad in "" "no server running" "0"; do
   mkera; runera "$bad" '%66' >/dev/null
   ck "起動時刻が引けない（[$bad]）ときは、いままでどおり全件（4件）を数える" "4" "$(tail -n1 "$ERA" | jq -r .covers_count)"
+  ck "起動時刻が引けない（[$bad]）ときは、数え始めた時刻を書かない" "false" "$(tail -n1 "$ERA" | jq 'has("covers_since_ts")')"
 done
 # lib が読めない配置でも、いままでどおり動く
 mkdir -p "$_TMP_DIR/nolib"; cp -R "$PROJECT_DIR/bin" "$PROJECT_DIR/lib" "$_TMP_DIR/nolib/"; rm -f "$_TMP_DIR/nolib/lib/tmux-era.sh"
