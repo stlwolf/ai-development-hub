@@ -479,6 +479,42 @@ ck "参照されている sidecar は古くても残す" "1" "$([ -f "$OE_HEARTB
 ck ".hb.* は触らない（別 issue）" "1" "$([ -f "$OE_HEARTBEAT_DIR/.hb.ABCDEF" ] && echo 1 || echo 0)"
 ck "gc: 日数が数でなければ rc 2" "2" "$(rc_of oe_lease_gc abc)"
 
+echo "=== (6c) #495: 引き継いだ申告の節の指紋（inherited_claim_sha256） ==="
+# 指紋は、いまの generation に1度だけ控える。書き方の決まり（本人・ロック・epoch）は退任の申告と同じ。
+SHA_A="$(printf 'a%.0s' $(seq 64))"; SHA_B="$(printf 'b%.0s' $(seq 64))"
+LN="$(oe_lease_create supervisor 'claim' /ws "")"; oe_lease_bind "$LN" 0 201 "$S2" claude
+LNF="$OE_LEASE_DIR/$LN.json"
+claim_of() { jq -r --argjson g "$1" '.generations[] | select(.generation == $g) | .inherited_claim_sha256 // "none"' "$LNF"; }
+EN="$(oe_lease_epoch "$LN")"; cp "$LNF" "$_TMP_DIR/ln.before"
+ck "本人でなければ書けない（rc 5）" "5" "$(rc_of oe_lease_note_inherited_claim "$LN" 302 "$S3" "$SHA_A")"
+ck "指紋が64桁の16進でなければ呼び方の誤り（短い）" "2" "$(rc_of oe_lease_note_inherited_claim "$LN" 201 "$S2" abc)"
+ck "指紋が64桁の16進でなければ呼び方の誤り（16進でない）" "2" "$(rc_of oe_lease_note_inherited_claim "$LN" 201 "$S2" "${SHA_A%?}g")"
+ck "断ったときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ln.before" "$LNF")"
+LND="$(oe_lease_create delegation '#495' /ws "")"; oe_lease_bind "$LND" 0 201 "$S2" claude
+ck "委譲の lease には書けない（rc 2）" "2" "$(rc_of oe_lease_note_inherited_claim "$LND" 201 "$S2" "$SHA_A")"
+oe_lease_close "$LND"
+ck "本人は書ける" "0:$SHA_A" "$(r="$(rc_of oe_lease_note_inherited_claim "$LN" 201 "$S2" "$SHA_A")"; printf '%s:%s' "$r" "$(claim_of 1)")"
+ck "書いても epoch は増えない" "$EN" "$(oe_lease_epoch "$LN")"
+ck "指紋のある記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$LNF")"
+ck "同じ generation でもう一度書いても、初めの指紋のまま（rc 0）" "0:$SHA_A" "$(r="$(rc_of oe_lease_note_inherited_claim "$LN" 201 "$S2" "$SHA_B")"; printf '%s:%s' "$r" "$(claim_of 1)")"
+oe_lease_declare_retire "$LN" 201 "$S2" "$H1"; oe_lease_clear_retire "$LN" 201 "$S2"; oe_lease_declare_retire "$LN" 201 "$S2" "$H1"
+ck "退任の申告を消しても書いても、指紋は残る" "$SHA_A" "$(claim_of 1)"
+LM="$(oe_lease_create supervisor 'mark' /ws-mark "")"; oe_lease_bind "$LM" 0 201 "$S2" claude; LMF="$OE_LEASE_DIR/$LM.json"
+oe_lease_clear_retire "$LM" 201 "$S2"
+ck "退任の申告が無いときに消しても、指紋の項目を足さない" "false" "$(jq '.generations[0] | has("inherited_claim_sha256")' "$LMF")"
+oe_lease_declare_retire "$LM" 201 "$S2" "$H1"; oe_lease_clear_retire "$LM" 201 "$S2"
+ck "指紋の無いまま退任の申告を消したら、空の指紋を残す" '""' "$(jq -c '.generations[0].inherited_claim_sha256' "$LMF")"
+ck "空の指紋のある記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$LMF")"
+ck "空の指紋のあとでは、もう控えない（rc 0）" '0:""' "$(r="$(rc_of oe_lease_note_inherited_claim "$LM" 201 "$S2" "$SHA_A")"; printf '%s:%s' "$r" "$(jq -c '.generations[0].inherited_claim_sha256' "$LMF")")"
+oe_lease_close "$LM"
+oe_lease_advance "$LN" "$(oe_lease_epoch "$LN")" planned 302 "$S3" claude "$H1" >/dev/null
+ck "lease を進めると、前の generation に残り、新しい generation には無い" "$SHA_A:none" "$(claim_of 1):$(claim_of 2)"
+ck "進めたあとの記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$LNF")"
+ck "進めたあとは、前の generation の binding は書けない（rc 5）" "5" "$(rc_of oe_lease_note_inherited_claim "$LN" 201 "$S2" "$SHA_B")"
+ck "ロックが取れなければ 4" "4" "$(mkdir "$LNF.lock"; printf '%s\n' "$$" > "$LNF.lock/pid"; OE_LEASE_LOCK_RETRY=1 rc_of oe_lease_note_inherited_claim "$LN" 302 "$S3" "$SHA_B"; rm -rf "$LNF.lock")"
+oe_lease_close "$LN"
+ck "閉じた lease には書けない（rc 7）" "7" "$(rc_of oe_lease_note_inherited_claim "$LN" 302 "$S3" "$SHA_B")"
+
 echo "=== (9) 検査のスクリプトが壊れた記録を落とす ==="
 G="$OE_LEASE_DIR/$L1.json"
 bad() { jq "$1" "$G" > "$_TMP_DIR/bad.json"; rc_of "$VALIDATE" "$_TMP_DIR/bad.json"; }
@@ -505,6 +541,14 @@ ck "退任の申告: declared_at が UTC の形でない" "1" "$(bad ".generatio
 ck "退任の申告: expires_at が無い" "1" "$(bad ".generations[-1].retire_declaration=($DECL | del(.expires_at))")"
 ck "退任の申告: pid が整数でない" "1" "$(bad ".generations[-1].retire_declaration=($DECL + {pid:1.5})")"
 ck "退任の申告: オブジェクトでない" "1" "$(bad '.generations[-1].retire_declaration="x"')"
+# #495: 引き継いだ申告の節の指紋
+ck "申告の節の指紋: 64桁の16進なら通る" "0" "$(bad ".generations[-1].inherited_claim_sha256=\"$SHA_A\"")"
+ck "申告の節の指紋: 退任した generation に置いても通る" "0" "$(bad ".generations[0].inherited_claim_sha256=\"$SHA_A\"")"
+ck "申告の節の指紋: 空（引き継いだ節か分からない）なら通る" "0" "$(bad '.generations[-1].inherited_claim_sha256=""')"
+ck "申告の節の指紋: 短い" "1" "$(bad '.generations[-1].inherited_claim_sha256="abc"')"
+ck "申告の節の指紋: 大文字" "1" "$(bad ".generations[-1].inherited_claim_sha256=(\"$SHA_A\" | ascii_upcase)")"
+ck "申告の節の指紋: 末尾に改行" "1" "$(bad ".generations[-1].inherited_claim_sha256=(\"$SHA_A\" + \"\\n\")")"
+ck "申告の節の指紋: 文字列でない" "1" "$(bad '.generations[-1].inherited_claim_sha256=1')"
 
 echo "=== (9b) #562: 許す名前の集合（claude・codex）と agent の項目 ==="
 ck "binding のコマンドが codex なら通る" "0" "$(bad '.generations[-1].binding.comm="codex"')"
@@ -652,6 +696,7 @@ ck "付け替えが走っていれば claim は 13" "13" "$(rc_of oe_lease_claim
 ck "付け替えが走っていれば advance（recover）は 13" "13" "$(rc_of oe_lease_advance "$RU" "$ER" recover 602 "$S6" claude)"
 ck "付け替えが走っていれば退任の申告は 13" "13" "$(rc_of oe_lease_declare_retire "$RU" 601 "$S6" "$RHO")"
 ck "付け替えが走っていれば申告を消すのも 13" "13" "$(rc_of oe_lease_clear_retire "$RU" 601 "$S6")"
+ck "付け替えが走っていれば申告の節の指紋を控えるのも 13" "13" "$(rc_of oe_lease_note_inherited_claim "$RU" 601 "$S6" "$SHA_A")"
 ck "付け替えが走っていれば親の書き換えは 13" "13" "$(rc_of oe_lease_set_parent "$RU" "$ER" "")"
 ck "付け替えが走っていれば閉じるのも 13" "13" "$(rc_of oe_lease_close "$RU")"
 ck "13 のときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ru.run" "$RUF")"
