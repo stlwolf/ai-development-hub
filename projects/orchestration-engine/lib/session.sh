@@ -18,7 +18,8 @@ oe_generate_session_id() {
   # set -o pipefail 環境下で assignment が失敗する。固定バイト数を先に読んでから tr で
   # filter する形に変更 (パイプの早期 close を回避)。
   ts="$(date -u +%Y%m%d%H%M%S)" || ts=""
-  raw="$(LC_ALL=C head -c 4096 /dev/urandom | LC_ALL=C tr -dc '0-9A-HJKMNP-TV-Z')" || raw=""
+  # pipefail はこの $( ) の中で立てる。呼ぶ側の設定によらず、head の失敗を tr の 0 で隠さない。
+  raw="$(set -o pipefail; LC_ALL=C head -c 4096 /dev/urandom | LC_ALL=C tr -dc '0-9A-HJKMNP-TV-Z')" || raw=""
   rand="${raw:0:12}"
   case "$ts" in *[!0-9]*) ts="" ;; esac
   if [ "${#ts}" -ne 14 ] || [ "${#rand}" -ne 12 ]; then

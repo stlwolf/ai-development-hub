@@ -884,6 +884,13 @@ for how in date date-empty head; do
   out="$(PATH="$NOID/$how:$PATH" "$OE_LEASE_BIN" create --kind delegation --label '#449' -w "$_TMP_DIR/ws-449" 2>/dev/null)" && r=0 || r=$?
   ck "$how が使えない: oe-lease create も 2 で、ID を出さない" "2 []" "$r [$out]"
 done
+# head が使える文字を出してから落ちても、呼ぶ側が pipefail を立てているかによらず失敗にする
+mkdir -p "$NOID/head-late"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "ABCDEFGHJKMNPQRSTVWXYZ"' 'exit 1' > "$NOID/head-late/head"
+chmod +x "$NOID/head-late/head"
+# shellcheck disable=SC2030,SC2031  # 同上
+gid="$(set +o pipefail; PATH="$NOID/head-late:$PATH"; oe_generate_session_id 2>/dev/null)" && r=0 || r=$?
+ck "head が途中で落ちる・呼ぶ側に pipefail が無い: 1 で、stdout は空" "1 []" "$r [$gid]"
 ck "lease のファイルは増えていない（名前の欠けたものも含めて）" "$n0" "$(find "$OE_LEASE_DIR" -type f | grep -c . || true)"
 
 echo "=== (10) 本物に届く経路が無い ==="
