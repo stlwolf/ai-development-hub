@@ -10,7 +10,8 @@
 #
 # 設計上の不変条件:
 #   - best-effort: emit 失敗（jq 不在・dir 作成不可・encode 失敗）は本体（oe-delegate /
-#     oe_send_line）を一切壊さない。全 public 関数は常に return 0。
+#     oe_send_line）を一切壊さない。全 public 関数は常に return 0。書けたかを知りたい呼び出し側は、
+#     直後に OE_EVENT_LAST_WRITTEN を見る（1 = 書けた・0 = 書いていない。#654）。
 #   - atomic append: 1 イベント = 1 行 JSON を `>>` で追記。preview を ~100 codepoint に切り詰め
 #     行を PIPE_BUF（>=4KB）未満に保つことで、親子同時追記でも write が atomic（O_APPEND）。
 #   - read-time projection: role/label は emit 時の registry/pane-issue 焼込（live registry 非依存）。
@@ -113,7 +114,9 @@ _oe_event_ident() {
 #   from_lease / to_lease（任意・#577 DJ-13）は "<lease_id>:<generation>" で、渡すと endpoint に lease_id と
 #   generation を足す（足すだけで既存の項目は変えない・DJ-206-3）。from_lease が空で、from のペインが自分の
 #   ペイン（$TMUX_PANE）なら、自分の環境変数（OE_LEASE_ID・OE_GENERATION）から入れる。
+#   追記できたときだけ OE_EVENT_LAST_WRITTEN を 1 にする（#654）。
 oe_event_emit() {
+  OE_EVENT_LAST_WRITTEN=0
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   local type="${1:-}" fp="${2:-}" frole="${3:-}" flabel="${4:-}" tp="${5:-}" trole="${6:-}" tlabel="${7:-}" extra="${8:-}"
@@ -153,7 +156,10 @@ oe_event_emit() {
       to:({pane:$tp, role:$trole, label:$tlabel} + lease($tl))} + $extra' 2>/dev/null)" || return 0
   [[ -n "$line" ]] || return 0
   # 1 行 printf（< PIPE_BUF）を O_APPEND で追記 ＝ 同時追記でも atomic。
-  printf '%s\n' "$line" >> "$file" 2>/dev/null || return 0
+  # 書けない置き場では、リダイレクトの失敗の文が stderr に出る。2>/dev/null を先に書いて飲む。
+  printf '%s\n' "$line" 2>/dev/null >> "$file" || return 0
+  # shellcheck disable=SC2034  # 呼び出し側（oe-send）が読む
+  OE_EVENT_LAST_WRITTEN=1
   return 0
 }
 
@@ -221,7 +227,10 @@ oe_event_supervisor_recovery() {
 #   子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く（#355・D15）。
 #   from_lease / to_lease は "<lease_id>:<generation>"（親の lease が無ければ to_lease は空）。
 #   preview は先頭 100 文字に切る。送れなかった送信の履歴であって、未回収の報告の集合ではない。best-effort・常に return 0。
+#   書けたかは OE_EVENT_LAST_WRITTEN で分かる（oe-send が「残しました」と言う前に見る・#654）。
 oe_event_delivery_held() {
+  # shellcheck disable=SC2034  # 呼び出し側（oe-send）が読む
+  OE_EVENT_LAST_WRITTEN=0
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   local fp="${1:-}" fl="${2:-}" tl="${3:-}" why="${4:-unknown}" brief="${5:-}" preview="${6:-}" label="${7:-}" extra

@@ -129,6 +129,29 @@ run_hook "$(mk m-big "$_TMP_DIR/big-exec.jsonl")" >/dev/null
 ck "大きな exec の記録でも書かない" "no" "$([[ -f "$HB/m-big.json" ]] && echo yes || echo no)"
 ck "記録が空（まだ書かれていない）なら書く" "yes" "$([[ -f "$HB/m-empty.json" ]] && echo yes || echo no)"
 
+echo "[10] #654: 古い値で上書きしない・置き換えの失敗を診断に残す"
+# date +%s の1回目（hook の始め）は 1000、2回目（置き換える直前）は 2000 を返す。ほかの呼び方は本物に渡す。
+mkdir -p "$_TMP_DIR/datebin" "$_TMP_DIR/mvbin"
+cat > "$_TMP_DIR/datebin/date" <<EOF
+#!/usr/bin/env bash
+[ "\$*" = "+%s" ] || exec "$(command -v date)" "\$@"
+if [ -e "$_TMP_DIR/date.called" ]; then echo 2000; else : > "$_TMP_DIR/date.called"; echo 1000; fi
+EOF
+printf '#!/usr/bin/env bash\nexit 1\n' > "$_TMP_DIR/mvbin/mv"
+chmod +x "$_TMP_DIR/datebin/date" "$_TMP_DIR/mvbin/mv"
+# after_ts <いまの sidecar の ts>: その sidecar を置いて hook を流し、残った ts を返す。
+after_ts() {
+  printf '{"ts":%s,"context_pct":55,"pane":"%%7"}\n' "$1" > "$HB/sid-o.json"; rm -f "$_TMP_DIR/date.called"
+  run_hook "$(mk sid-o "$_TMP_DIR/cli.jsonl")" PATH="$_TMP_DIR/datebin:$PATH" >/dev/null
+  jq -r '.ts' "$HB/sid-o.json"
+}
+ck "始めの時刻より新しい sidecar は上書きしない" "1500" "$(after_ts 1500)"
+ck "始めの時刻より古い sidecar は上書きする（陽性対照）" "1000" "$(after_ts 900)"
+ck "「いま」より未来の sidecar は上書きする（時計が戻っても書けなくならない）" "1000" "$(after_ts 3000)"
+run_hook "$(mk sid-mv "$_TMP_DIR/cli.jsonl")" PATH="$_TMP_DIR/mvbin:$PATH" >/dev/null
+ck "置き換えに失敗したら診断に残す" "1" "$(jq -rs '[ .[] | select(.reason=="mv-failed") ] | length' "$EV/oe-heartbeat-diag.jsonl")"
+ck "置き換えに失敗しても stderr に出さない" "" "$(cat "$_TMP_DIR/err.txt")"
+
 echo "[8] 一時ファイルを残さない"
 ck ".hb.* が残らない" "0" "$(find "$HB" -name '.hb.*' | wc -l | tr -d ' ')"
 

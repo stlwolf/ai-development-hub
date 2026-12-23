@@ -35,6 +35,11 @@
 # （PostModelRequest は async と timeout 付きで配線する）。
 # 失敗は診断ファイル（oe-receipt-diag.jsonl と同じ置き場の oe-heartbeat-diag.jsonl）に1行残す。
 #
+# 遅れて終わった古い hook が、先に終わった新しい hook の値を上書きしないよう、置き換える直前に、いまの sidecar の
+# ts が自分の ts（hook の始めに取る）より新しければ書かずに終える（#654）。ロックは取らないので、見てから置き換える
+# までのわずかなあいだに書かれた値は上書きしうる。時計が戻って sidecar の ts が「いま」より未来のときは、いつまでも
+# 書けなくなるので上書きする。
+#
 set -uo pipefail
 
 payload="$(cat 2>/dev/null || true)"
@@ -119,7 +124,16 @@ if jq -cn --argjson ts "$ts" --argjson pct "$pct" --arg pane "$pane" --arg spid 
       '{ts:$ts, context_pct:$pct, pane:$pane, server_pid:$spid,
         model:(if $model != "" then {id:$model, display_name:$model} else {} end), agent:$agent}
        + (if $lid != "" then {lease_id:$lid, generation:($gen|tonumber)} else {} end)' > "$tmp" 2>/dev/null; then
-  mv -f "$tmp" "${dir}/${sid}.json" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  cur_ts="$(jq -r '.ts // empty' "${dir}/${sid}.json" 2>/dev/null)" || cur_ts=""
+  now="$(date +%s 2>/dev/null)" || now=""
+  case "$cur_ts" in ''|*[!0-9]*) cur_ts="" ;; esac
+  case "$now" in ''|*[!0-9]*) now="" ;; esac
+  if [ -n "$cur_ts" ] && [ -n "$now" ] && [ "$cur_ts" -gt "$ts" ] 2>/dev/null && [ "$cur_ts" -le "$now" ] 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+  elif ! mv -f "$tmp" "${dir}/${sid}.json" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    _diag "mv-failed" "sidecar を置き換えられない: ${dir}/${sid}.json"
+  fi
 else
   rm -f "$tmp" 2>/dev/null
   _diag "jq-failed" "sidecar を組めない"

@@ -147,7 +147,12 @@ if [[ "$rrc" -ne 0 && "$TO_PARENT" -eq 1 && -n "$OE_TARGET_WHY" && -n "${OE_LEAS
     [[ -n "$held_gen" ]] || held_gen="$(oe_lease_get "$OE_LEASE_ID" 2>/dev/null | jq -r '.current_generation // ""' 2>/dev/null)" || held_gen=""
     held_label="$(oe_lease_get "$OE_LEASE_ID" 2>/dev/null | jq -r '.label // ""' 2>/dev/null)" || held_label=""
     oe_event_delivery_held "${TMUX_PANE:-}" "${OE_LEASE_ID}:${held_gen}" "${held_parent}:${held_pgen}" "$OE_TARGET_WHY" "$BRIEF" "$payload" "$held_label" || true
-    echo "oe-send: 送れなかったことを delivery_held として残しました（理由 ${OE_TARGET_WHY}）。報告のファイルは置いたままにしてください。親が復帰したときに一覧に出ます" >&2
+    # 書けたときだけ「残しました」と言う（#654）。書けなかったのに残ったと読むと、子は報告を送り直さず、親の一覧にも出ない。
+    if [[ "${OE_EVENT_LAST_WRITTEN:-0}" == "1" ]]; then
+      echo "oe-send: 送れなかったことを delivery_held として残しました（理由 ${OE_TARGET_WHY}）。報告のファイルは置いたままにしてください。親が復帰したときに一覧に出ます" >&2
+    else
+      echo "oe-send: 送れなかったことを記録に残せませんでした（理由 ${OE_TARGET_WHY}・活動ログの置き場 ${OE_EVENT_DIR:-決まっていない}）。親が復帰しても一覧に出ません。報告のファイルを置いたままにして、あとで送り直すか、このペインの画面で人に伝えてください" >&2
+    fi
   fi
 fi
 [[ "$rrc" -eq 0 ]] || exit "$rrc"
