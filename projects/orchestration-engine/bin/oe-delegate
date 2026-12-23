@@ -270,7 +270,9 @@ _sha256() {
 }
 
 # _strip_cntrl — 表示用に制御文字を除去（ESC 等での承認表示 spoof を断つ・実装SO R2）。
-_strip_cntrl() { printf '%s' "$1" | tr -d '\000-\037\177'; }
+# tr は LC_ALL=C で走らせる。macOS の tr は UTF-8 のロケールで不正なバイトに当たると失敗し、承認の表示が途中で
+# 終わる（shell_quote の sed と同じ・#446）。消すのは ASCII の制御文字だけなので、バイトで読んでも日本語は崩れない。
+_strip_cntrl() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177'; }
 
 # extract_permission_mode — AGENT_ARGS から子の実効 permission mode を推定（audit / パッケージ用）。
 #   読み方はエージェントごとに lib/agent.sh が持つ（claude: --permission-mode / --dangerously-skip-permissions /

@@ -664,5 +664,30 @@ bad_out="$(env -u LC_ALL PATH="$_TMP_DIR/bsd-sed:$PATH" bash "$PROJECT_DIR/bin/o
 bad_want="$(printf " -- 'it'\\\\''s a\\377b'")"
 ck "不正なバイトと ' を含む task が、そのまま引用されて出る" "yes" "$(LC_ALL=C grep -aqF -- "$bad_want" <<< "$bad_out" && echo yes || echo no)"
 
+echo "[#493] 承認の表示は、引数に UTF-8 として不正なバイトがあっても最後まで出る"
+# macOS の tr も、UTF-8 のロケールで不正なバイトに当たると終了コード 1 で止まる。上の sed と同じ場所に、不正なバイトが
+# 来たときだけ同じ止まり方をする偽の tr を足す。
+real_tr="$(command -v tr)"
+cat > "$_TMP_DIR/bsd-sed/tr" <<EOF
+#!/usr/bin/env bash
+if [[ "\${LC_ALL:-}" == "C" ]]; then exec "$real_tr" "\$@"; fi
+in="\$(mktemp "$_TMP_DIR/tr.XXXXXX")"; cat > "\$in"
+if LC_ALL=C grep -aq "\$(printf '\\377')" "\$in"; then echo "tr: Illegal byte sequence" >&2; exit 1; fi
+"$real_tr" "\$@" < "\$in"
+EOF
+chmod +x "$_TMP_DIR/bsd-sed/tr"
+bad_show() { bad_rc=0; bad_out="$(env -u LC_ALL PATH="$_TMP_DIR/bsd-sed:$PATH" bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "$@" 2>/dev/null)" || bad_rc=$?; }
+bad_has() { LC_ALL=C grep -aqF -- "$1" <<< "$bad_out" && echo yes || echo no; }
+bad_arg="$(printf 'a\377b')"
+bad_show "$(printf 'x\033[31m\377y')"
+ck "不正なバイトのある task: 終わりまで出て 0" "0:yes" "$bad_rc:$(bad_has '実 spawn は owner ゲートのまま')"
+ck "不正なバイトのある task: 表示の行から制御文字だけを取り除く" "yes" "$(bad_has "タスク          : $(printf 'x[31m\377y')")"
+bad_show --agent-arg "$bad_arg" task
+ck "不正なバイトのある一覧外の引数: 終わりまで出て 0" "0:yes" "$bad_rc:$(bad_has '実 spawn は owner ゲートのまま')"
+ck "不正なバイトのある一覧外の引数: 承認が要る引数に出る" "yes" "$(bad_has "承認が要る引数  : ${bad_arg}")"
+ck "不正なバイトのある一覧外の引数: 実行する行にもそのまま出る" "yes" "$(bad_has "--agent-arg '${bad_arg}'")"
+bad_show --agent-arg "--Settings=${bad_arg}" task
+ck "不正なバイトのある --settings も bypassPermissions と読む" "0:yes" "$bad_rc:$(bad_has '要求権限モード  : bypassPermissions')"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

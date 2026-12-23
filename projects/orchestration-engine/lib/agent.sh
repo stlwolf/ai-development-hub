@@ -321,7 +321,8 @@ oe_agent_permission_mode() {
       mode="default"
       local bypass="" lc
       for a in "$@"; do
-        lc="$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')"
+        # LC_ALL=C は、macOS の tr が UTF-8 のロケールで不正なバイトに当たると失敗し、引数を見落とすため（flag の名前は ASCII）
+        lc="$(printf '%s' "$a" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
         case "$lc" in
           --dangerously-skip-permissions|--dangerously-skip-permissions=*) bypass=1 ;;
           --allow-dangerously-skip-permissions|--allow-dangerously-skip-permissions=*) bypass=1 ;;
