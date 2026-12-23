@@ -297,7 +297,12 @@ wez_cmd_discover() {
 
   local pane_count
   if ! pane_count=$(wez_verify_connection "$socket"); then
-    [[ "$stderr_enabled" == true ]] && wez_error "Failed to connect to socket: ${socket}"
+    if [[ "$stderr_enabled" == true ]]; then
+      # Auto-detect can return the variable's own dead socket when it is the only
+      # file left. The warning above is silent then, so name the variable here.
+      _wez_env_socket_differs "$socket" || _wez_warn_stale_env_socket "" "$opt_socket" ""
+      wez_error "Failed to connect to socket: ${socket}"
+    fi
     return "${WEZ_EXIT_CONN_FAIL}"
   fi
 

@@ -325,15 +325,33 @@ else
   fail "only dead sockets: expected exit 2 + WEZTERM_UNIX_SOCKET and '$STALE' in stderr (rc=$RC stderr: $ERR)"
 fi
 
-# 4c) 変数のソケットが応答せず、置き場にあるのもそのファイルだけ → exit 2（接続できない）
+# 4c) 変数のソケットが応答せず、置き場にあるのもそのファイルだけ → exit 2（接続できない）。原因の変数の名前も出る
 reset_world
 DEAD="$SOCK_DIR/gui-sock-100"
 add_dead "$DEAD"
-run_wez "$DEAD" pane list
-if [[ "$RC" -eq 2 ]]; then
-  ok "only the variable's own dead socket: wez pane list exits 2"
+for sub in "${SUBCOMMANDS[@]}" "${PANE_OPS[@]}"; do
+  # shellcheck disable=SC2086
+  run_wez "$DEAD" $sub
+  if [[ "$RC" -eq 2 && "$ERR" == *"WEZTERM_UNIX_SOCKET is stale"*"$DEAD"* ]]; then
+    ok "only the variable's own dead socket: wez $sub exits 2 and names the variable"
+  else
+    fail "only the variable's own dead socket: wez $sub expected exit 2 + WEZTERM_UNIX_SOCKET and '$DEAD' in stderr (rc=$RC stderr: $ERR)"
+  fi
+done
+for opt in --quiet --json; do
+  run_wez "$DEAD" discover "$opt"
+  if [[ "$RC" -eq 2 && -z "$OUT$ERR" ]]; then
+    ok "only the variable's own dead socket: wez discover $opt stays silent"
+  else
+    fail "only the variable's own dead socket: wez discover $opt expected exit 2 without output (rc=$RC out='$OUT' stderr: $ERR)"
+  fi
+done
+# 変数が無ければ、同じ失敗でも変数の名前は出さない
+run_wez UNSET discover
+if [[ "$RC" -eq 2 && "$ERR" == *"Failed to connect to socket"* && "$ERR" != *"WEZTERM_UNIX_SOCKET"* ]]; then
+  ok "dead socket without the variable: wez discover does not blame the variable"
 else
-  fail "only the variable's own dead socket: expected exit 2 (rc=$RC stderr: $ERR)"
+  fail "dead socket without the variable: expected exit 2 and no mention of WEZTERM_UNIX_SOCKET (rc=$RC stderr: $ERR)"
 fi
 
 # ============================================================

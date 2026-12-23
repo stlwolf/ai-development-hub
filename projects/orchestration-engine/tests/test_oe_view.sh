@@ -117,6 +117,8 @@ all_shims_on() { shim_on wez; shim_on ps; shim_on glow; shim_on open; shim_on ba
 export OE_VIEW_STATE_DIR="$_TMP_DIR/oe-view-state"
 export OE_VIEW_ROOTS="$_TMP_DIR/docroot"
 export WEZTERM_PANE="3"            # source pane（activate-back 検証）
+# 呼び出し元（WezTerm や tmux）の値を持ち込まない。接続先と違うと activate-back が飛ばされる。[1b] だけが値を渡す
+unset WEZTERM_UNIX_SOCKET
 export MOCK_PANE_LIST_JSON="[]"
 export MOCK_SPLIT_PANE_ID="9"
 
