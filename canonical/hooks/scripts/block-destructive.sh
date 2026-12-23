@@ -885,7 +885,7 @@ cmd_pick_separator() {
 cmd_analyze() { # $1 = コマンド全文, $2 = 判定の関数名
   local judge="$2" qi=0 text d seg
   if (( ${#1} > CMD_MAX_LEN )); then
-    deny "Command too long for the safety hook to analyze (${#1} > ${CMD_MAX_LEN} bytes); split it into smaller commands. Blocked conservatively." "too-long"
+    deny "Command too long for the safety hook to analyze (${#1} > ${CMD_MAX_LEN}). If it writes a file, use your file-editing tool instead of a shell heredoc; otherwise split it into smaller commands. Blocked conservatively." "too-long"
   fi
   cmd_pick_separator "$1"
   CMD_QUEUE=("$1"); CMD_QDEPTH=(0); CMD_QMODE=('')
