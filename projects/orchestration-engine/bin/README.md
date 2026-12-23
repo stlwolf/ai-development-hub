@@ -176,7 +176,7 @@ oe-send --to-parent [--brief <path>] [--no-enter] [--] [ad-hoc...]
 - `--brief <path>` … `"<path> を読んで進めて。"` を payload 先頭に付ける（旧 `--kickoff` は deprecated alias・#255）
 - `--no-enter` … 投入のみ（ステージ＝人間が読んで Enter）
 - 子→親の戻し: `oe-send --to-parent "申し送り..."`（明示された宛先があればそちらが先・`doc-flow-guardrail` の委譲固定節「報告の宛先」）
-- exit: 0 送った / 1 宛先が無い / 2 呼び方・環境の誤り / 4 未着の可能性（`OE_SEND_SIGNAL_MISS=1` のときだけ）/ 5 lease から引いた宛先の本人を確かめられない（送っていない・`%N` なら送れる）/ 6 `--to-parent` を Codex の子の主の会話でない会話から打った（送っていない）/ 7 宛先の画面が空かなかった（送っていない・下の段落）
+- exit: 0 送った / 1 宛先が無い / 2 呼び方・環境の誤り / 4 未着の可能性（`OE_SEND_SIGNAL_MISS=1` のときだけ）/ 5 lease から引いた宛先の本人を確かめられない（送っていない・`%N` なら送れる）か、相手の画面が空くのを待つあいだに本人が替わった（送っていない・下の段落）/ 6 `--to-parent` を Codex の子の主の会話でない会話から打った（送っていない）/ 7 宛先の画面が空かなかった（送っていない・下の段落）
 - payload は 1 行保証（改行は fail-fast で拒否）。自動 Enter 後に観測ベース finalize（`OE_SEND_FINALIZE=0` で無効）
 
 ### 相手の画面が空くのを待つ（#486・#490）
@@ -190,11 +190,12 @@ oe-send --to-parent [--brief <path>] [--no-enter] [--] [ad-hoc...]
 | 入力欄に書きかけがある | 待つ。送ると、書きかけにつながった1つの発話として送信される |
 | 見分けられない・画面を読めない | いままでどおり送る |
 
-- 送らなかったら、相手の画面が空いてから同じコマンドを打ち直す。`--to-parent` で自分の lease に親の lease があれば、送れなかったことを `delivery_held`（`held_reason` は `screen_dialog` か `screen_draft`）として残す
+- 待ったあと、送る直前に、lease から引いた宛先の本人を確かめ直す。待つあいだに相手の Claude Code が終わってペインがシェルに戻っていた・統括が交代していた・同じペインで binding が別のプロセスに張り替わっていたときは、送らずに exit 5 で返す（lease が閉じていれば 1）。引き直した先へそのまま送ることはしない（待って確かめた画面は、前のペインのものなので）。生のペイン番号・registry・`PARENT_TMUX_PANE` で引いた宛先は、比べる元が無いので確かめ直さない
+- 送らなかったら、相手の画面が空いてから同じコマンドを打ち直す（宛先が替わっていたときは、打ち直すと引き直す）。`--to-parent` で自分の lease に親の lease があれば、送れなかったことを `delivery_held`（`held_reason` は `screen_dialog` か `screen_draft`。待つあいだに宛先が替わったときは `target_changed` か `not_self` など）として残す
 - 待たない場面: `--no-enter`（人が画面を見て送るための投入で、Enter を撃たない）・宛先が Codex（画面を確かめていない）・`OE_SEND_READY=0`
 - 相手が処理の途中でも、入力欄が空なら待たない（Claude Code が、いまの処理のあとの発話として受け取る）
 - `oe-delegate`・`oe-kick` の最初の1行と `oe-report` も同じ送信口を通るので、同じに待つ。子の最初の画面にフォルダの信頼の確認（はじめから「No, exit」が選ばれている）が出ていれば、`oe-delegate` は1行を送らずに 7 で止まり、子のペインは残す
-- 画面を見てから送るまでのあいだに問いが開いたり、人が書き始めたりすることは防げない。画面の形は Claude Code 2.1.356 で確かめた
+- 最後に画面と本人を確かめてから送るまでの短いあいだに、問いが開いたり、人が書き始めたり、相手が終わったりすることは防げない。画面の形は Claude Code 2.1.356 で確かめた
 
 ### 到達の確認（#299）
 
@@ -386,7 +387,7 @@ verb がすること:
 
 - 同じ会話の復帰では generation を進めず、いまの generation の binding を自分に張り替える。張り替える前の binding は lease の記録の `rebinds` に残る。張り替えるのは、前の binding のプロセスが生きていないと確かめられたときだけである。
 - 張り替えのあと、board の現統括の表示（註は「前のペイン `%N` は応答なし・復帰で張り替え」）と registry（自分と、lease の記録で自分を親に持つ子）を、lease の記録といまの観測から作り直す。子の lease の記録は書き換えない（`OE_LEASE_ID` を持つ子は親の lease へ送るので、統括が同じ lease に戻れば届く）。
-- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。行の理由（`held_reason`）は、`no_lease_record`（親の lease の記録が無い）・`no_heartbeat`（いまの generation の拍動の候補が無い）・`ambiguous_heartbeat`（いちばん新しい候補が同じ時刻で別のペインに分かれた）・`not_self`・`no_binding`・`closed`・`screen_dialog`（親の画面で選択の問いか許可の確認が開いたままだった）・`screen_draft`（親の入力欄に書きかけが残ったままだった）・`unknown` のどれかで、#639 の前の行には、はじめの3つをまとめた `unresolved` が残る。
+- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。行の理由（`held_reason`）は、`no_lease_record`（親の lease の記録が無い）・`no_heartbeat`（いまの generation の拍動の候補が無い）・`ambiguous_heartbeat`（いちばん新しい候補が同じ時刻で別のペインに分かれた）・`not_self`・`no_binding`・`closed`・`target_changed`（親の画面が空くのを待つあいだに、親の lease の持ち主が替わった）・`screen_dialog`（親の画面で選択の問いか許可の確認が開いたままだった）・`screen_draft`（親の入力欄に書きかけが残ったままだった）・`unknown` のどれかで、#639 の前の行には、はじめの3つをまとめた `unresolved` が残る。
 - 最後に `supervisor_recovery` の event を1行書く。`complete: false` の行は「復帰の変換が終わっていない」である。
 - 止まったとき（前の claude が生きている・lease が決まらない・退任している など）は、「いまの状況」「書いたもの・書かなかったもの」「次にやること」の3つを出す。前の claude が生きているときは閉じない。どのペインのフォアグラウンドにいるかを確かめられたときだけ `tmux kill-pane -t %N` を案内し、閉じるのは owner である。
 - 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え（同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。`--board` の席の宣言の置き場が付け替えで閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す（そのパスを `--board` に渡して打ち直す）。名前が要るワークスペースの名前の無い統括には、名前を付ける案内を診断として出す（済んでいない工程には入れない）。

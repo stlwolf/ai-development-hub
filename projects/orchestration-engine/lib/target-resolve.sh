@@ -22,12 +22,21 @@
 #     親の lease が同じなら届く。OE_LEASE_ID が無い子（#577 の前に起こした子）と、自分の lease に親が書かれて
 #     いない子は、いままでどおり PARENT_TMUX_PANE に落とす（DJ-11「古い子は古い宛先のまま」）。
 #
+#   oe_target_recheck
+#     上の2つで lease から引いた宛先が、引いたときのままかを確かめ直す（#486）。送る側が相手の画面が空くのを待つ
+#     あいだに、相手のプロセスが終わってペインがシェルに戻ったり、統括が交代したりするためである。もう一度引いて
+#     本人を確かめ、generation・ペイン・binding（pid と開始時刻）のどれかが前と違えば 5 で返す。引き直した先へは
+#     送らない（待って確かめた画面は前のペインのものなので）。lease から引いていない宛先（生のペイン番号・registry・
+#     PARENT_TMUX_PANE）は、比べる元が無いので何もせず 0 を返す。
+#
 #   結果は変数に入れる（$( ) で呼ぶと変数が外に残らないので、呼ぶ側は直接呼ぶ）:
 #     OE_TARGET_PANE   送る・飛ぶペイン（%N）
 #     OE_TARGET_LEASE  lease から引いたときだけ "<lease_id>:<generation>"
+#     OE_TARGET_BINDING  lease から引いたときだけ、確かめた binding の "<pid> <開始時刻>"
 #     OE_TARGET_HOW    raw / lease / label-lease / label-legacy / parent-lease / parent-legacy
 #     OE_TARGET_WHY    lease の宛先を確かめられずに外れたときの理由（#355・delivery_held に入れる）:
-#                      closed / no_lease_record / no_heartbeat / ambiguous_heartbeat / not_self / no_binding / unknown。
+#                      closed / no_lease_record / no_heartbeat / ambiguous_heartbeat / not_self / no_binding /
+#                      target_changed（oe_target_recheck で、別の本人に替わっていた）/ unknown。
 #                      外れなければ空。#639 の前は no_lease_record・no_heartbeat・ambiguous_heartbeat の3つを unresolved に
 #                      まとめていた（古い記録には unresolved が残る）
 #   rc: 0 引けた / 1 宛先が無い（閉じた lease・引けないラベル・曖昧なラベル・親が分からない）
@@ -38,6 +47,7 @@
 
 OE_TARGET_PANE=""
 OE_TARGET_LEASE=""
+OE_TARGET_BINDING=""
 OE_TARGET_HOW=""
 OE_TARGET_WHY=""
 
@@ -63,6 +73,7 @@ _oe_target_from_lease() {
   done
   if [ "$rc" -eq 0 ]; then
     OE_TARGET_PANE="$pane"; OE_TARGET_LEASE="${id}:${gen}"; OE_TARGET_HOW="$how"
+    OE_TARGET_BINDING="$(printf '%s' "$cur" | jq -r --argjson g "$gen" '.generations[] | select(.generation==$g) | .binding | "\(.pid) \(.started)"')"
     return 0
   fi
   case "$rc" in
@@ -108,9 +119,19 @@ EOF
   done
 }
 
+oe_target_recheck() {
+  local lease="$OE_TARGET_LEASE" pane="$OE_TARGET_PANE" binding="$OE_TARGET_BINDING" shown="待つあいだに宛先が替わったかの確認"
+  [ -n "$lease" ] || return 0
+  _oe_target_from_lease "${lease%%:*}" "$OE_TARGET_HOW" "$shown" || return $?
+  if [ "$OE_TARGET_LEASE" = "$lease" ] && [ "$OE_TARGET_PANE" = "$pane" ] && [ "$OE_TARGET_BINDING" = "$binding" ]; then return 0; fi
+  _oe_target_say "${shown}: lease ${lease%%:*} の持ち主が、待つあいだに替わったので、送りません（generation ${lease##*:}・${pane} → generation ${OE_TARGET_LEASE##*:}・${OE_TARGET_PANE}）"
+  OE_TARGET_WHY="target_changed"
+  return 5
+}
+
 oe_target_resolve() {
   local target="${1:-}" cands bound unbound n
-  OE_TARGET_PANE=""; OE_TARGET_LEASE=""; OE_TARGET_HOW=""
+  OE_TARGET_PANE=""; OE_TARGET_LEASE=""; OE_TARGET_BINDING=""; OE_TARGET_HOW=""
   [ -n "$target" ] || { _oe_target_say "宛先がありません"; return 2; }
   if [[ "$target" =~ ^%[0-9]+$ ]]; then
     OE_TARGET_PANE="$target"; OE_TARGET_HOW="raw"; return 0
@@ -142,7 +163,7 @@ oe_target_resolve() {
 
 oe_target_resolve_parent() {
   local cur parent rc
-  OE_TARGET_PANE=""; OE_TARGET_LEASE=""; OE_TARGET_HOW=""; OE_TARGET_WHY=""
+  OE_TARGET_PANE=""; OE_TARGET_LEASE=""; OE_TARGET_BINDING=""; OE_TARGET_HOW=""; OE_TARGET_WHY=""
   if [ -n "${OE_LEASE_ID:-}" ]; then
     # 記録を読めない・読み解けないときは、PARENT_TMUX_PANE に落とさず止まる。交代のあとなら前任を指して
     # いるので、本人を確かめないまま前任へ送ることになる（Copilot の指摘・PR #588）。落とすのは、正しく

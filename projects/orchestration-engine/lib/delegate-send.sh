@@ -322,10 +322,16 @@ oe_send_line() {
   # 答えも発話も確定しないので待たない。Codex の画面は確かめていないので、見分けずにいままでどおり送る。
   # copy-mode の解除より前に置く（capture は copy-mode の中でも元の画面を返すので判定に影響せず、送らないときに
   # 相手のスクロールを動かさない）。
-  # shellcheck disable=SC2034  # 呼ぶ側（bin/oe-send）が、7 のときに delivery_held の理由として読む
+  # shellcheck disable=SC2034  # 呼ぶ側（bin/oe-send）が、送らずに返ったときに delivery_held の理由として読む
   OE_SEND_HELD_WHY=""
   if [[ "$send_enter" != "0" && "${OE_SEND_READY:-1}" != "0" && "${OE_SEND_TARGET_AGENT:-claude}" == "claude" ]]; then
     _oe_send_wait_ready "$pane" || return $?
+    # 待つあいだに相手のプロセスが終わってペインがシェルに戻ると、画面は「見分けられない」になり、待ちを抜ける。
+    # 呼ぶ側が宛先の本人を確かめてから呼んでいるなら（bin/oe-send の oe_send_recheck）、ここで確かめ直し、
+    # 替わっていれば送らずにその終了コードを返す。確かめ方を持たない呼び出し元では何もしない。
+    if declare -F oe_send_recheck >/dev/null 2>&1; then
+      oe_send_recheck || return $?
+    fi
   fi
 
   # 受け手ペインが copy-mode（trackpad スクロール等で意図せず混入）だと、send-keys -l /
