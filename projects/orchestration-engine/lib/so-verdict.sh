@@ -16,6 +16,34 @@
 # 戻り値を返す（lib/envelope.sh と同じ global-return 規約）。呼び出し側は set -euo pipefail
 # 前提（各抽出は grep 不一致を `|| true` で吸収する）。
 
+# _so_verdict_text <file>: 判定を読むための本文を stdout に出す（#446）。
+# 出力に UTF-8 として不正なバイトが混じると、UTF-8 のロケールでは grep がファイル全体をバイナリとみなすか、
+# cut と awk が止まり、書いてある判定を数えられない。不正なバイトだけを U+FFFD に置き換え、あとは妥当な
+# ファイルと同じ規則で読む（LC_ALL=C で読むと、全角の空白や日本語の文字の区切り方が変わり、refuted の行を
+# 見落としたり `survivedではない` を survived と読んだりする）。妥当なファイルは1バイトも変えない。
+# 置き換えたファイルでは、不正なバイトか単語の文字がすぐ後ろに続く survived を数えない（`_` を足して単語を
+# 続ける）。前者は続きが壊れて読めず、後者は C のロケールでは日本語の文字が区切りに見えるからである。
+# 持ちこたえた側へ誤るのを避けるためなので、refuted にはしない。
+# iconv は使わない。macOS の iconv は妥当なファイルを不正と判定することがある（scripts/so-compare.sh の
+# is_valid_utf8_file の説明）。perl が無い環境では、いままでどおりファイルをそのまま読む。
+_so_verdict_text() {
+  if ! command -v perl >/dev/null 2>&1; then cat -- "$1"; return; fi
+  # shellcheck disable=SC2016  # perl の変数で、シェルに展開させない
+  perl -MEncode -e '
+    open my $fh, "<:raw", $ARGV[0] or exit 1;
+    local $/;
+    my $raw = <$fh> // "";
+    my $text = Encode::decode("UTF-8", $raw, Encode::LEAVE_SRC);
+    my $out = Encode::encode("UTF-8", $text);
+    if ($out ne $raw) {
+      $text =~ s/(survived)(?=[\w\x{FFFD}])/$1_/gi;
+      $out = Encode::encode("UTF-8", $text);
+    }
+    binmode STDOUT;
+    print $out;
+  ' "$1"
+}
+
 # #515: 有効なVERDICTが1件の場合だけ、その判定と続く最初のREASONを採る。
 # 認識するtokenは従来のgrepと同じ。awk -vには行番号だけを渡すことで、
 # 理由のバックスラッシュ等をawkに再解釈させない。placeholderは件数に含めず、
@@ -24,9 +52,9 @@ _so_verdict_extract() {
   local f="$1" field="$2" numbers result
   numbers=""
   if [[ -s "$f" ]]; then
-    numbers="$(grep -niE '^[[:space:]]*VERDICT:[[:space:]]*(refuted|survived)\b' "$f" | cut -d: -f1 | tr '\n' ' ' || true)"
+    numbers="$(_so_verdict_text "$f" | grep -a -niE '^[[:space:]]*VERDICT:[[:space:]]*(refuted|survived)\b' | LC_ALL=C cut -d: -f1 | tr '\n' ' ' || true)"
   fi
-  if [[ -s "$f" ]] && result="$(awk -v lines="$numbers" -v field="$field" '
+  if [[ -s "$f" ]] && result="$(_so_verdict_text "$f" | awk -v lines="$numbers" -v field="$field" '
       BEGIN {
         count = lines ~ /^ *$/ ? 0 : split(lines, positions, " ")
         target = positions[1] + 0
@@ -52,7 +80,7 @@ _so_verdict_extract() {
           else printf "VERDICT 行を取得できませんでした（レーン出力なし/形式不正）"
         }
       }
-    ' "$f")"; then
+    ')"; then
     printf '%s' "$result"
   else
     case "$field" in
@@ -119,15 +147,16 @@ so_verdict_collect_lanes() {
     # #448: metaの劣化を本文のVERDICTで上書きしない。新しい観測キーだけを
     # 消費し、キーの無い旧metaの一般的な判定は変えない。
     # #516: 同じ理由で、終了コードとタイムアウト状態も本文より先に見る。
+    # LC_ALL=C で読む（#446）。macOS の sed は不正なバイトの行で止まり、その先のキーを「無い」と読ませる。
     tool_status=""
     timeout_status=""
     exit_code=""
     attempt_state=""
     if [[ -f "$meta_file" ]]; then
-      tool_status="$(sed -n 's/^tool_status=//p' "$meta_file")"
-      timeout_status="$(sed -n 's/^timeout_status=//p' "$meta_file")"
-      exit_code="$(sed -n 's/^exit_code=//p' "$meta_file")"
-      attempt_state="$(sed -n 's/^attempt_state=//p' "$meta_file")"
+      tool_status="$(LC_ALL=C sed -n 's/^tool_status=//p' "$meta_file")"
+      timeout_status="$(LC_ALL=C sed -n 's/^timeout_status=//p' "$meta_file")"
+      exit_code="$(LC_ALL=C sed -n 's/^exit_code=//p' "$meta_file")"
+      attempt_state="$(LC_ALL=C sed -n 's/^attempt_state=//p' "$meta_file")"
     fi
     if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
       abnormal="道具の障害または観測不能のため通常SOには数えません"

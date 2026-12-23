@@ -34,7 +34,7 @@ fi
 
 _sr_err()  { printf 'oe-register rename: %s\n' "$*" >&2; }
 _sr_say()  { printf '%s\n' "$*"; }
-_sr_q()    { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
+_sr_q()    { printf "'%s'" "$(printf '%s' "${1:-}" | LC_ALL=C sed "s/'/'\\\\''/g")"; }
 # 文字列のバイト数を _SR_NB に入れる（ファイル名の長さの上限と比べる）。判断ボードのロックの中でファイルごとに呼ぶので、
 # プロセスを起こさずに測る（関数の中だけ LC_ALL=C にすると ${#…} がバイト数になる・実装SO の2回目の指摘）。
 _sr_bytes() { local LC_ALL=C; _SR_NB=${#1}; }
