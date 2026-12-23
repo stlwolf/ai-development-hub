@@ -49,6 +49,8 @@ usage: oe-kick [-w WORKSPACE] [--claude-arg <arg>] [--] <#N|kickoff-path> [ad-ho
   -w, --workspace DIR 子の作業ディレクトリ（既定: カレント）。task 文にも埋める
   --claude-arg <arg>  子 claude へ渡す追加引数（repeatable）。oe-delegate へ素通し。
                         例: --claude-arg --permission-mode --claude-arg auto
+                        承認が要る引数（oe-delegate --help の一覧に無いもの・#493）を渡すと
+                        oe-delegate が exit 3 で止まる。そのときは oe-delegate を直接使って承認を取る
   -h, --help          このヘルプを表示
 
 注意: 既存ファイルが番号名（例 ./178）だと file 優先で kickoff 扱いになる。
