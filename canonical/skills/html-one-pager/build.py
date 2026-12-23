@@ -619,16 +619,20 @@ def scan_body(body):
 # ほかの太さ（500 など）を書くと、ブラウザは黙って近い太さで描き、書いた人は画面を見ても気づきにくいので止める（#764）。
 _FONT_LOAD_RE = re.compile(r"family=([^:&\"]+):wght@([0-9;]+)")
 _IMPORTANT_RE = re.compile(r"!\s*important\s*$", re.I)
-# フォントを決め直す宣言。all はフォントを含むすべての性質を戻す。外側の規則と同じ要素を選ぶ入れ子の規則の中でこれらを書くと、
-# 外側の規則の宣言の並びのその位置に、_NESTED_FONT の印を置く（宣言の順でフォントを決めるため）
+# フォントを決め直す宣言。all はフォントを含むすべての性質を戻す。外側の規則と同じ要素を選ぶ入れ子の規則があれば、外側の規則の
+# 宣言の並びのその位置に印を置く（宣言の順でフォントと太さを決めるため）。中にこれらを書いていれば _NESTED_FONT、無ければ _NESTED_RULE
 _FONT_RESET_PROPS = ("font-family", "font", "all")
 _NESTED_FONT = "(入れ子の規則でフォントを決め直す)"
+_NESTED_RULE = "(入れ子の規則)"
 _CSS_WIDE = ("inherit", "initial", "unset", "revert", "revert-layer")
 _SYSTEM_FONTS = ("caption", "icon", "menu", "message-box", "small-caption", "status-bar")
 _CSS_NUMBER = r"[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?"
 _CSS_NUMBER_RE = re.compile(_CSS_NUMBER + r"\Z", re.I)
 _CSS_ANGLE_RE = re.compile(r"(?<![\w-])" + _CSS_NUMBER + r"(?:deg|grad|rad|turn)(?![\w-])", re.I)
 _CSS_LENGTH_RE = re.compile(r"(?<![\w-])" + _CSS_NUMBER + r"(?!(?:deg|grad|rad|turn)(?![\w-]))(?:[a-z]+|%)(?![\w-])", re.I)
+# 外側の規則の要素に、条件つきで宣言を足す @ の規則。@font-face や @keyframes などは入らない
+_CONDITION_RE = re.compile(r"@(?:media|supports|container|layer|starting-style)(?![\w-])", re.I)
+_CSS_VAR_NAME_RE = re.compile(r"(?i:var)\(\s*(--[^\s,()]+)\s*[,)]")
 _CSS_VAR_RE = re.compile(r"(?<![\w-])(?:var|env|attr)\(", re.I)
 # font の一括の指定で、フォントの名前より前に書く語
 _FONT_SIZE_WORDS = ("xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger")
@@ -651,8 +655,8 @@ def css_blocks(css_text):
     前置きの並びは、外側のブロックから順に、@media などの前置きと選び方を並べたもの。宣言は (性質の名前を小文字にしたもの, 値) で、
     書いた順に並ぶ。注記を除き、引用符の中の { } ; は区切りにしない。入れ子の規則も、外側の規則の宣言と分けて読む。
     閉じていないものは、ブラウザと同じに、引用符は行の終わりで、ブロックは CSS の終わりで閉じたものとして読む。
-    外側の規則と同じ要素を選ぶ入れ子の規則（_same_element）がフォントを決め直すとき（_FONT_RESET_PROPS）は、
-    外側の規則の宣言の並びのその位置に (_NESTED_FONT, 前置き) を置く。!important で決め直すなら、前置きのあとに !important を付ける。
+    外側の規則と同じ要素を選ぶ入れ子の規則（_same_element）は、外側の規則の宣言の並びのその位置にも、
+    (_NESTED_FONT か _NESTED_RULE, (前置き, 宣言の並び)) の形で置く。
     ブロックの外の文（@import など）は、前置きの並びを (文,) にし、宣言の並びを None にして返す。"""
     blocks, stack, seg, i, n = [], [], [], 0, len(css_text)
     while i < n or stack:
@@ -682,10 +686,9 @@ def css_blocks(css_text):
             if c == "}" and stack:
                 prelude, decls = stack.pop()
                 blocks.append((tuple(p for p, _ in stack) + (prelude,), decls))
-                resets = [v for p, v in decls if p in _FONT_RESET_PROPS + (_NESTED_FONT,)]
-                if stack and resets and _same_element(prelude):
-                    important = any(_IMPORTANT_RE.search(v) for v in resets)
-                    stack[-1][1].append((_NESTED_FONT, prelude + (" !important" if important else "")))
+                if stack and _same_element(prelude):
+                    resets = any(p in _FONT_RESET_PROPS + (_NESTED_FONT,) for p, _ in decls)
+                    stack[-1][1].append((_NESTED_FONT if resets else _NESTED_RULE, (prelude, decls)))
         else:
             seg.append(c)
         i += 1
@@ -712,7 +715,7 @@ def _same_element(prelude):
     """入れ子の規則の前置きが、外側の規則と同じ要素を選ぶか。@media などの条件は同じ要素、& span や &::before は別の要素とみなす。
     別の要素に書いたフォントは、外側の規則の太さが付く要素のフォントを変えない。"""
     if prelude.startswith("@"):
-        return True
+        return bool(_CONDITION_RE.match(prelude))
     for selector in _css_outside(prelude).split(","):
         subject = re.split(r"[\s>+~]+", selector.strip())[-1]
         if "&" in subject and not _PSEUDO_ELEMENT_RE.search(subject):
@@ -774,60 +777,83 @@ def font_shorthand(value):
     return weight, family
 
 
-def _rule_font(decls, body_font, mono_font):
-    """1つの規則の宣言の並びから、その規則の太さが付くフォントの名前を返す。決めるのは最後の font-family・font・all か、
-    フォントを決め直す入れ子の規則で、!important のものがあれば、その中の最後である。
-    どれも無いか受け継ぎに戻すなら本文のフォントとみなす。ほかのフォントの名指しなら None。"""
-    resets = [d for d in decls if d[0] in _FONT_RESET_PROPS + (_NESTED_FONT,)]
-    if not resets:
-        return body_font
-    prop, value = ([d for d in resets if _IMPORTANT_RE.search(d[1])] or resets)[-1]
-    family = None
-    if prop == "font-family":
-        family = _IMPORTANT_RE.sub("", value).strip()
-    elif prop == "font":
-        family = font_shorthand(value)[1]
+def _loaded_font(family, body_font, mono_font):
+    """フォントの並びの最初が、本文か等幅のフォントならその名前を返す。並びが無いか受け継ぎに戻すなら、本文のフォントとみなす。
+    ほかのフォントの名指しなら None。"""
     if not family or family.lower() in _CSS_WIDE:
         return body_font
+    m = _CSS_VAR_NAME_RE.match(family)
+    if m:
+        return {"--font-body": body_font, "--font-mono": mono_font}.get(m.group(1))
     name = first_family(family).lower()
-    for font, var in ((body_font, "var(--font-body"), (mono_font, "var(--font-mono")):
-        if name == font.lower() or name.startswith(var):
-            return font
-    return None
+    return next((f for f in (body_font, mono_font) if name == f.lower()), None)
+
+
+def _font_states(path, decls, states, depth, font_of):
+    """1つの規則の宣言を順に当てて、その要素が描かれうる (フォント, 太さの宣言か None, フォントの強さ, 太さの強さ) の並びを返す。
+    states は当てる前の並び。太さの宣言は (前置きの並び, 性質の名前, 値, 太さの文字)。強さは (!important か, depth) で、
+    弱い宣言は、先に書いた強い宣言に勝てない。depth は &:hover のように条件を足した選び方の入れ子の深さ（優先度が高い）。
+    入れ子の規則は、条件を満たさないとき（前の並び）と満たすとき（中の宣言も当てた並び）の両方を残す。"""
+    for prop, value in decls:
+        if prop in (_NESTED_FONT, _NESTED_RULE):
+            prelude, inner = value
+            raised = prelude != "&" and not prelude.startswith("@")
+            met = _font_states(path + (prelude,), inner, states, depth + raised, font_of)
+            states = met if prelude == "&" else list(dict.fromkeys(states + met))
+            continue
+        if prop not in _FONT_RESET_PROPS + ("font-weight",):
+            continue
+        rank = (bool(_IMPORTANT_RE.search(value)), depth)
+        text = _IMPORTANT_RE.sub("", value).strip()
+        weight, family = font_shorthand(text) if prop == "font" else (None, None)
+        if prop == "font-weight":
+            weight = text
+        elif prop == "font-family":
+            family = text
+        new_font = font_of(family)
+        new_decl = (path, prop, value, weight) if weight and weight.lower() not in _CSS_WIDE else None
+        after = []
+        for font, decl, font_rank, decl_rank in states:
+            if prop != "font-weight" and rank >= font_rank:
+                font, font_rank = new_font, rank
+            if prop != "font-family" and rank >= decl_rank:
+                decl, decl_rank = new_decl, rank
+            after.append((font, decl, font_rank, decl_rank))
+        states = list(dict.fromkeys(after))
+    return states
 
 
 def body_weight_problems(css):
     """本文の CSS（scan_body の css）から、読み込まない太さと、規則から決まらない太さの宣言を、誤りの文の並びで返す。
     許す太さは template.html の読み込みから、フォントの名前は page.css の :root から取る。
-    ほかのフォントを同じ規則で名指した太さは、その読み込みしだいなので見ない。ほかの規則から受け継ぐ太さも見ない（規則ごとに見る）。@font-face の中は、描く太さの指定でないので見ない。"""
+    ほかのフォントを同じ規則で名指した太さは、その読み込みしだいなので見ない。ほかの規則から受け継ぐ太さも見ない
+    （規則ごとに見る）。@font-face の中は、描く太さの指定でないので見ない。"""
     loads = font_loads(read_text(TEMPLATE, "型（template.html）"))
     root = dict(d for path, decls in css_blocks(read_text(CSS, "CSS（page.css）")) if path == (":root",) for d in decls)
     body_font, mono_font = first_family(root["--font-body"]), first_family(root["--font-mono"])
     out = []
+
+    def font_of(family):
+        return _loaded_font(family, body_font, mono_font)
+
     for where, text in css:
         for path, decls in css_blocks(text):
-            if not decls or path[-1].lower().startswith("@font-face"):
+            # 外側の規則と同じ要素を選ぶ入れ子の規則は、外側の規則と一緒に見る
+            if not decls or path[-1].lower().startswith("@font-face") or (len(path) > 1 and _same_element(path[-1])):
                 continue
-            font = _rule_font(decls, body_font, mono_font)
-            if font is None:
-                continue
-            allowed = loads.get(font, set())
-            shown = "・".join(str(w) for w in sorted(allowed))
-            for prop, value in decls:
-                if prop == "font-weight":
-                    weight = _IMPORTANT_RE.sub("", value).strip()
-                elif prop == "font":
-                    weight = font_shorthand(value)[0]
-                else:
+            seen = set()
+            for font, decl, _, _ in _font_states(path, decls, [(body_font, None, (False, 0), (False, 0))], 0, font_of):
+                if font is None or decl is None or decl in seen:
                     continue
-                if weight is None or weight.lower() in _CSS_WIDE:
-                    continue
+                at, prop, value, weight = decl
+                allowed = loads.get(font, set())
                 num = {"normal": 400, "bold": 700}.get(weight.lower())
                 if num is None and _CSS_NUMBER_RE.match(weight):
                     num = float(weight)
                 if num in allowed:
                     continue
-                at = where or "%s の規則" % " ".join(path)
+                seen.add(decl)
+                shown = "・".join(str(w) for w in sorted(allowed))
                 if num is None:
                     why = "描く太さが、この規則から決まらない（bolder・lighter・var() など）。%s のどれかの数で書く" % shown
                 else:
@@ -835,7 +861,7 @@ def body_weight_problems(css):
                 if font == body_font:
                     why += "（等幅の文字なら、font-family: var(--font-mono) を同じ規則に書けば %s が使える）" % "・".join(
                         str(w) for w in sorted(loads.get(mono_font, set())))
-                out.append("本文の CSS の太さの誤り（%sの %s: %s）。%s" % (at, prop, value, why))
+                out.append("本文の CSS の太さの誤り（%sの %s: %s）。%s" % (where or "%s の規則" % " ".join(at), prop, value, why))
     return out
 
 

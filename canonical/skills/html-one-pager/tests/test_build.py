@@ -4054,6 +4054,16 @@ class BodyWeights(unittest.TestCase):
              ".x の規則の font-weight: 500"),
             ("入れ子の幅の条件", "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { font-family: var(--font-body) } }</style>",
              ".x の規則の font-weight: 500"),
+            # 入れ子の条件を満たすときと満たさないときの、どちらかだけで誤りになるもの
+            ("条件の外だけで誤り", "<style>.x { font-family: var(--font-mono); font-weight: 700; @media print { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 700"),
+            ("入れ子の規則の太さが、外側の等幅に付く", "<style>.x { font-family: var(--font-mono); &:hover { font-weight: 700 } }</style>",
+             ".x &:hover の規則の font-weight: 700"),
+            ("優先度の高い入れ子の規則は、あとの宣言に負けない",
+             "<style>.x { @media print { &:hover { font-family: var(--font-body) } } font-family: var(--font-mono); font-weight: 500 }</style>",
+             ".x の規則の font-weight: 500"),
+            ("var() の中の空白", "<style>.x { font-family: var( --font-body ); font-weight: 500 }</style>", ".x の規則の font-weight: 500"),
+            ("var() の中の空白（等幅）", "<style>.x { font: 700 1em var( --font-mono , monospace) }</style>", ".x の規則の font: 700"),
         ]
         for name, body, at in cases:
             with self.subTest(name):
@@ -4100,6 +4110,13 @@ class BodyWeights(unittest.TestCase):
             "<style>.x { font-family: var(--font-mono); font-weight: 500; > b, &:hover + b { font: 700 1em var(--font-body) } }</style>",
             "<style>.x { font-family: var(--font-mono); font-weight: 500; &::before { font: 400 1em var(--font-body) } }</style>",
             "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { b { font: 400 1em var(--font-body) } } }</style>",
+            # 入れ子の条件を満たすときも満たさないときも、読み込んだ太さで描く
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &:hover { font-family: var(--font-mono) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &.y { font: 700 1em var(--font-body) } }</style>",
+            "<style>.x { font-family: var(--font-mono); @media print { font-weight: 500 } &:hover { font-weight: 500 } }</style>",
+            "<style>.x { @media print { font-family: var(--font-mono); font-weight: 500 !important } }</style>",
+            # 名前の先頭が同じだけの、ほかの変数
+            "<style>.x { font-family: var(--font-monochrome); font-weight: 700 } .y { font: 500 1em var(--FONT-BODY) }</style>",
         ]
         for body in cases:
             with self.subTest(body):
