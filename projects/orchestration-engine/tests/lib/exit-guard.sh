@@ -16,7 +16,14 @@
 _OE_TEST_REACHED_END=0
 _OE_TEST_RC=0
 
-oe_test_reached_end() { _OE_TEST_REACHED_END=1; }
+# 印を立てる。その時点で EXIT の trap が外れていたら、ここまでの途中で止まっても見つけられなかったので 1 で終える
+# （検査する側の関数が trap を外すことがある。例: lib/cleanup.sh の oe_cleanup。呼んだらすぐ付け直す）。
+oe_test_reached_end() {
+  case "$(trap -p EXIT)" in
+    *oe_test_exit*) _OE_TEST_REACHED_END=1 ;;
+    *) printf 'NG: EXIT の trap が途中で外れています: %s\n' "$0" >&2; exit 1 ;;
+  esac
+}
 
 # trap の最初に、その時点の `$?` を渡して呼ぶ（後始末のコマンドで `$?` が変わる前に控える）。
 oe_test_save_rc() { _OE_TEST_RC="$1"; }

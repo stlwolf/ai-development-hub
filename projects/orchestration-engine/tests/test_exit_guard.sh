@@ -54,6 +54,11 @@ run early0
 ck "印を通らずに exit 0" "1" "$RC"
 ck "何が起きたかを stderr に出す" "yes" "$(grep -q '最後まで進まずに終わりました' <<< "$ERR" && echo yes || echo no)"
 
+mk dropped 'set -euo pipefail' 'trap - EXIT; oe_test_reached_end; [ 0 -eq 0 ]'
+run dropped
+ck "途中で trap が外れていたら、最後まで進んでも 1" "1" "$RC"
+ck "trap が外れたことを stderr に出す" "yes" "$(grep -q 'trap が途中で外れています' <<< "$ERR" && echo yes || echo no)"
+
 echo "[2] 最後まで進んだら、終了コードを変えない"
 mk ok 'set -euo pipefail' 'oe_test_reached_end; [ 0 -eq 0 ]'
 run ok
@@ -67,15 +72,25 @@ run code3
 ck "0 でない終了コードはそのまま" "3" "$RC"
 
 # --- 2. このディレクトリのテストの形 ---
+# exit_traps <ファイル>: EXIT の trap を置く行を出す。同じ行の手前にほかのコマンドがある形（TD=...; trap ... EXIT）と、
+# 字下げした形も拾う。ヒアドキュメントの中（テストが作るスタブ）・注記・引用符の中の文字は数えない。
+exit_traps() {
+  awk '
+    here != "" { t = $0; sub(/^\t+/, "", t); if (t == here) here = ""; next }
+    /^[[:space:]]*#/ { next }
+    /(^|[;&|({[:space:]])trap[[:space:]]+(\047[^\047]*\047|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*)([[:space:]]+[A-Z0-9]+)*[[:space:]]+EXIT([[:space:];)]|$)/ { print }
+    match($0, /<<-?[[:space:]]*[\047"]?[A-Za-z_][A-Za-z0-9_]*/) && substr($0, RSTART, 3) != "<<<" {
+      here = substr($0, RSTART, RLENGTH); gsub(/[^A-Za-z0-9_]/, "", here)
+    }' "$1"
+}
 # check_file <ファイル>: 形が足りなければ、足りないものを1行に出す。EXIT の trap が無いテストは対象外（bash 3.2
 # でも、trap が無ければ未定義の変数で止まったときに 1 で終わる）。
-# ヒアドキュメントの中のスタブと取り違えないよう、行頭から始まる行だけを見る。
 check_file() {
   local f="$1" traps guarded miss=""
-  traps="$(grep -cE '^trap .*[[:space:]]EXIT([[:space:]]|$)' "$f")"
+  traps="$(exit_traps "$f" | grep -c . || true)"
   [ "$traps" -gt 0 ] || return 0
   # shellcheck disable=SC2016  # テストに書かれた文字そのものを探す
-  guarded="$(grep -cE '^trap '\''oe_test_save_rc "\$\?"; .*; oe_test_exit'\'' EXIT$' "$f")"
+  guarded="$(exit_traps "$f" | grep -cE '^[[:space:]]*trap '\''oe_test_save_rc "\$\?"; .*; oe_test_exit'\'' EXIT$' || true)"
   [ "$traps" = "$guarded" ] || miss="$miss trap"
   # shellcheck disable=SC2016  # 同上
   grep -qxF 'source "$SCRIPT_DIR/lib/exit-guard.sh"' "$f" || miss="$miss source"
@@ -93,13 +108,21 @@ ck "素の trap" "trap source reached_end" "$(check_file "$_TMP_DIR/bad.sh")"
   echo 'trap '\''oe_test_save_rc "$?"; rm -rf x; oe_test_exit'\'' EXIT'
   echo 'oe_test_reached_end'; echo 1; echo 2; echo 3; echo 4; echo '[ 0 -eq 0 ]'; } > "$_TMP_DIR/early.sh"
 ck "印が途中にある" "reached_end" "$(check_file "$_TMP_DIR/early.sh")"
+# shellcheck disable=SC2016  # 同上
+{ echo 'TD="$(mktemp -d)"; trap '\''rm -rf "$TD"'\'' EXIT'; echo '[ 0 -eq 0 ]'; } > "$_TMP_DIR/sameline.sh"
+ck "同じ行の手前にほかのコマンドがある trap" "trap source reached_end" "$(check_file "$_TMP_DIR/sameline.sh")"
+{ echo 'f() {'; echo '  trap cleanup INT EXIT'; echo '}'; } > "$_TMP_DIR/indent.sh"
+ck "字下げした trap" "trap source reached_end" "$(check_file "$_TMP_DIR/indent.sh")"
+# shellcheck disable=SC2016  # 同上
+{ echo "cat > stub <<'EOF'"; echo 'trap cleanup EXIT'; echo 'EOF'; echo '# trap x EXIT'; echo 'grep x <<< "$y"'; } > "$_TMP_DIR/stub.sh"
+ck "ヒアドキュメントの中と注記は数えない" "" "$(check_file "$_TMP_DIR/stub.sh")"
 { echo 'set -u'; echo '[ 0 -eq 0 ]'; } > "$_TMP_DIR/notrap.sh"
 ck "trap が無ければ対象外" "" "$(check_file "$_TMP_DIR/notrap.sh")"
 
 echo "[4] このディレクトリのテストが全部この形になっている"
 n=0
 for f in "$SCRIPT_DIR"/test_*.sh; do
-  grep -qE '^trap .*[[:space:]]EXIT([[:space:]]|$)' "$f" || continue
+  [ -n "$(exit_traps "$f")" ] || continue
   n=$((n + 1))
   miss="$(check_file "$f")"
   [ -z "$miss" ] || ck "${f##*/}: 足りないものが無い" "" "$miss"
