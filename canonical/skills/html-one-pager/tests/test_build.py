@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(TESTS)
@@ -3775,73 +3776,15 @@ class StickyBarCss(unittest.TestCase):
 MONO_STACK = '"IBM Plex Mono", ui-monospace, Menlo, "BIZ UDPGothic", monospace'
 # ゲート1 の反例: 札の規則のフォントだけを本文のフォントへ戻す。規則の中だけを見る検査を抜け、札の 500 が本文のフォントに付く
 FONT_OVERRIDE_CSS = "\n.hp-card-head .hp-tag { font-family: var(--font-body); }\n"
-_FONT_LOAD_RE = re.compile(r"family=([^:&\"]+):wght@([0-9;]+)")
-_IMPORTANT_RE = re.compile(r"!\s*important\s*$", re.I)
-# フォントを決め直す宣言。all はフォントを含むすべての性質を戻す。入れ子の規則の中でこれらを書くと、
-# 外側の規則の宣言の並びのその位置に、_NESTED_FONT の印を置く（宣言の順でフォントを決めるため）
-_FONT_RESET_PROPS = ("font-family", "font", "all")
-_NESTED_FONT = "(入れ子の規則でフォントを決め直す)"
+# CSS の読み方は build.py のものを使う（書き手の本文の CSS の太さを見る E-B2 と同じ読み方・#764）
+font_loads, css_blocks, first_family = build.font_loads, build.css_blocks, build.first_family
+_FONT_RESET_PROPS, _NESTED_FONT, _IMPORTANT_RE = build._FONT_RESET_PROPS, build._NESTED_FONT, build._IMPORTANT_RE
 _FONT_CODE_RE = re.compile(r"font-weight|font-family|fontWeight|fontFamily")
 
 
 def read_file(path):
     with open(path, encoding="utf-8") as fh:
         return fh.read()
-
-
-def font_loads(template_text):
-    """template.html の Google Fonts の読み込みから、フォントごとに読み込む太さを {名前: {太さ}} で返す。"""
-    m = re.search(r'href="https://fonts\.googleapis\.com/css2\?([^"]*)"', template_text)
-    if not m:
-        return {}
-    return {name.replace("+", " "): {int(w) for w in ws.split(";") if w}
-            for name, ws in _FONT_LOAD_RE.findall(html.unescape(m.group(1)))}
-
-
-def css_blocks(css_text):
-    """CSS の文字を、波括弧のブロックごとに (前置きの並び, 宣言の並び) にして返す。
-    前置きの並びは、外側のブロックから順に、@media などの前置きと選び方を並べたもの。宣言は (性質の名前を小文字にしたもの, 値) で、
-    書いた順に並ぶ。注記を除き、引用符の中の { } ; は区切りにしない。入れ子の規則も、外側の規則の宣言と分けて読む。
-    入れ子の規則がフォントを決め直すとき（_FONT_RESET_PROPS）は、外側の規則の宣言の並びのその位置に (_NESTED_FONT, 前置き) を置く。
-    ブロックの外の文（@import など）は、前置きの並びを (文,) にし、宣言の並びを None にして返す。"""
-    blocks, stack, seg, i, n = [], [], [], 0, len(css_text)
-    while i < n:
-        c = css_text[i]
-        if css_text.startswith("/*", i):
-            j = css_text.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-            continue
-        if c in "\"'":
-            j = i + 1
-            while j < n and css_text[j] != c:
-                j += 2 if css_text[j] == "\\" else 1
-            seg.append(css_text[i:j + 1])
-            i = j + 1
-            continue
-        if c == "{":
-            stack.append((" ".join("".join(seg).split()), []))
-            seg = []
-        elif c in ";}":
-            text = " ".join("".join(seg).split())
-            seg = []
-            if text and stack:
-                prop, _, val = text.partition(":")
-                stack[-1][1].append((prop.strip().lower(), val.strip()))
-            elif text:
-                blocks.append(((text,), None))
-            if c == "}" and stack:
-                prelude, decls = stack.pop()
-                blocks.append((tuple(p for p, _ in stack) + (prelude,), decls))
-                if stack and any(p in _FONT_RESET_PROPS + (_NESTED_FONT,) for p, _ in decls):
-                    stack[-1][1].append((_NESTED_FONT, prelude))
-        else:
-            seg.append(c)
-        i += 1
-    return blocks
-
-
-def first_family(value):
-    return value.split(",")[0].strip().strip("\"'")
 
 
 def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_stack=MONO_STACK):
@@ -3951,7 +3894,10 @@ class FontWeightCss(unittest.TestCase):
         cls.page = read_file(build.CSS)
         cls.status = read_file(build.STATUS_CSS)
         cls.template = read_file(build.TEMPLATE)
-        cls.code = tuple((os.path.basename(p), read_file(p)) for p in (BUILD, build.JS, build.TABS_JS))
+        # build.py のうち、本文の CSS の太さを見る区間（E-B2）は、性質の名前を読むために持つので除く。ページには何も描かない
+        code, n = re.subn(r"# -+ 本文の CSS の太さ（E-B2）\n.*?(?=\n# -{10,} )", "", read_file(BUILD), flags=re.S)
+        assert n == 1, "build.py の E-B2 の区間が1つでない"
+        cls.code = (("build.py", code),) + tuple((os.path.basename(p), read_file(p)) for p in (build.JS, build.TABS_JS))
 
     def errors(self, page=None, status=None, template=None, code=None):
         return font_rule_errors(self.page if page is None else page, self.status if status is None else status,
@@ -4063,6 +4009,162 @@ class FontWeightCss(unittest.TestCase):
         errs = self.errors(template=self.template.replace("BIZ+UDPGothic:wght@400;700", "BIZ+UDPGothic:wght@400"))
         self.assertGreater(len(errs), 10)
         self.assertEqual({(e[2], e[3]) for e in errs}, {("font-weight", "700")}, font_errors_text(errs))
+
+
+class BodyWeights(unittest.TestCase):
+    """E-B2: --body の CSS に、読み込まない太さ（500 など）があれば止める（#764）。"""
+
+    def got(self, body):
+        d = copy.deepcopy(example("grasp"))
+        errors = build.validate(d, body=body)
+        self.assertEqual({(c, p) for c, p, _ in errors} - {("E-B2", "--body")}, set(), errors)
+        return [m for _, _, m in errors]
+
+    def test_stops_weights_that_are_not_loaded(self):
+        cases = [
+            ("本文のフォントの 500", "<style>.x { font-weight: 500; }</style>", ".x の規則の font-weight: 500"),
+            ("一括の指定の 600", '<style>.x { font: 600 16px/1.5 var(--font-body); }</style>', ".x の規則の font: 600"),
+            ("名前で書いた本文のフォント", '<style>.x { font: 500 16px "BIZ UDPGothic", sans-serif; }</style>', ".x の規則の font: 500"),
+            ("一括の指定で、大きさは変数", "<style>.x { font: 600 var(--fs)/1.5 var(--font-body); }</style>", ".x の規則の font: 600"),
+            ("幅の条件の中", "<style>@media (max-width: 600px) { .x b { font-weight: 300; } }</style>",
+             "@media (max-width: 600px) .x b の規則の font-weight: 300"),
+            ("入れ子の規則", "<style>.x { color: red; & b { font-weight: 800; } }</style>", ".x & b の規則の font-weight: 800"),
+            ("!important と大文字", "<style>.x { FONT-WEIGHT: 500 !IMPORTANT }</style>", ".x の規則の font-weight: 500 !IMPORTANT"),
+            ("style 属性", '<div>\n<b style="color: red; font-weight: 600">x</b></div>', "2 行目の <b> の style 属性の font-weight: 600"),
+            ("等幅の 700", "<style>.x { font-family: var(--font-mono); font-weight: 700; }</style>", ".x の規則の font-weight: 700"),
+            ("等幅のあとで受け継ぎに戻す", "<style>.x { font-family: var(--font-mono); font: inherit; font-weight: 500; }</style>",
+             ".x の規則の font-weight: 500"),
+            ("SVG の中の style", "<svg><style>text { font-weight: 500 }</style></svg>", "text の規則の font-weight: 500"),
+            # Copilot のレビューの反例と、同じ種類のもの
+            ("符号の付いた数", "<style>.x { font: +500 16px var(--font-body); }</style>", ".x の規則の font: +500"),
+            ("指数で書いた数", "<style>.x { font: 5e2 16px var(--font-body); }</style>", ".x の規則の font: 5e2"),
+            ("閉じていない規則", "<style>.x { font-weight: 500</style>", ".x の規則の font-weight: 500"),
+            ("幅の条件の中の閉じていない規則", "<style>@media print { .x { color: red; font-weight: 500;</style>",
+             "@media print .x の規則の font-weight: 500"),
+            ("閉じていない引用符は、行の終わりで閉じる", '<style>.x::before { content: "a;\n} .y { font-weight: 500 }</style>',
+             ".y の規則の font-weight: 500"),
+            ("太さのあとに var() が続く", "<style>.x { font: 500 var(--a) var(--b) var(--font-body); }</style>", ".x の規則の font: 500"),
+            ("!important のフォントは、あとの宣言に負けない",
+             "<style>.x { font-family: var(--font-body) !important; font-family: var(--font-mono); font-weight: 500; }</style>",
+             ".x の規則の font-weight: 500"),
+            ("同じ要素を選ぶ入れ子の規則の !important",
+             "<style>.x { &.y { font-family: var(--font-body) !important } font-family: var(--font-mono); font-weight: 500 }</style>",
+             ".x の規則の font-weight: 500"),
+            ("同じ要素を選ぶ入れ子の規則", "<style>.x { font-family: var(--font-mono); font-weight: 500; .dark & { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 500"),
+            ("入れ子の幅の条件", "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 500"),
+            # 入れ子の条件を満たすときと満たさないときの、どちらかだけで誤りになるもの
+            ("条件の外だけで誤り", "<style>.x { font-family: var(--font-mono); font-weight: 700; @media print { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 700"),
+            ("入れ子の規則の太さが、外側の等幅に付く", "<style>.x { font-family: var(--font-mono); &:hover { font-weight: 700 } }</style>",
+             ".x &:hover の規則の font-weight: 700"),
+            ("優先度の高い入れ子の規則は、あとの宣言に負けない",
+             "<style>.x { @media print { &:hover { font-family: var(--font-body) } } font-family: var(--font-mono); font-weight: 500 }</style>",
+             ".x の規則の font-weight: 500"),
+            # ブラウザが捨てる宣言は、前の太さを消さない
+            ("大きさとフォントの無い font", "<style>.x { font-weight: 500; font: italic; }</style>", ".x の規則の font-weight: 500"),
+            ("大きさのあとの数", "<style>.x { font-weight: 500; font: 16px 700 var2; }</style>", ".x の規則の font-weight: 500"),
+            ("all の知らない値", "<style>.x { font-weight: 500; all: nonsense; }</style>", ".x の規則の font-weight: 500"),
+            # 優先される強さが読み切れない入れ子の規則は、どちらが勝つ場合も見る
+            ("入れ子の @layer",
+             "<style>.x { font-family: var(--font-body); @layer fonts { font-family: var(--font-mono); font-weight: 500 } }</style>",
+             ".x @layer fonts の規則の font-weight: 500"),
+            ("入れ子の :where()",
+             "<style>.x { &:where(.y) { font-family: var(--font-mono); font-weight: 500 } font-family: var(--font-body) }</style>",
+             ".x &:where(.y) の規則の font-weight: 500"),
+            ("クラスの多い選び方は、あとの少ない選び方に負けない",
+             "<style>.x { &.y.z { font-family: var(--font-body) } &.y { font-family: var(--font-mono); font-weight: 500 } }</style>",
+             ".x &.y の規則の font-weight: 500"),
+            ("var() の中の空白", "<style>.x { font-family: var( --font-body ); font-weight: 500 }</style>", ".x の規則の font-weight: 500"),
+            ("var() の中の空白（等幅）", "<style>.x { font: 700 1em var( --font-mono , monospace) }</style>", ".x の規則の font: 700"),
+        ]
+        for name, body, at in cases:
+            with self.subTest(name):
+                got = self.got(body)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("（" + at, got[0])
+                self.assertIn("読み込まない太さ", got[0])
+
+    def test_stops_weights_that_the_rule_does_not_decide(self):
+        for value in ("font-weight: var(--w)", "font-weight: bolder", "font-weight: lighter", "font-weight: calc(300 + 200)",
+                      "font: var(--w) 16px var(--font-body)", "font: var(--f)",
+                      # 太さと大きさのどちらの var() か決まらないもの、単位の無い calc()（Copilot のレビューの反例と、同じ種類のもの）
+                      "font: var(--w) var(--fs) var(--font-body)", "font: var(--w) var(--fs)/1.5 var(--font-body), sans-serif",
+                      'font: var(--w) var(--fs) "BIZ UDPGothic"', "font: calc(500) 16px var(--font-body)",
+                      "font: calc(500) var(--fs) var(--font-body)", "font: italic var(--rest)"):
+            with self.subTest(value):
+                got = self.got("<style>.x { %s; }</style>" % value)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("この規則から決まらない", got[0])
+
+    def test_passes_loaded_weights_and_other_fonts(self):
+        cases = [
+            "<style>.x { font-weight: 400 } .y { font-weight: 700 } .z { font-weight: bold } .w { font-weight: normal }</style>",
+            "<style>.x { font-weight: inherit } .y { font: inherit } .z { font: italic 16px var(--font-body) }</style>",
+            "<style>.x { font: oblique 10deg 700 clamp(14px, 2vw, 18px) / 1.5 var(--font-body) } .y { font: caption }</style>",
+            "<style>.x { font: 700 var(--fs) var(--font-body) }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500 } .y { font: 500 13px var(--font-mono) }</style>",
+            '<style>.x { font-family: "IBM Plex Mono", monospace; font-weight: 500 }</style>',
+            # ほかのフォントは、本文が Google Fonts から自分で読み込めるので、太さを見ない
+            '<style>.x { font-family: "Zen Old Mincho", serif; font-weight: 500 } .y { font: 600 20px "Noto Serif JP" }</style>',
+            "<style>.x { font-family: var(--my-font); font-weight: 900 }</style>",
+            '<style>@font-face { font-family: "X"; font-weight: 500; src: url(data:font/woff2;base64,AA) }</style>',
+            '<style>/* font-weight: 500 */ .x::after { content: "font-weight: 500;" }</style>',
+            '<p>font-weight: 500</p><template><style>.x { font-weight: 500 }</style></template><script>var s = "font-weight: 500";</script>',
+            '<svg><text font-weight="500">x</text></svg>',
+            # Copilot のレビューの反例と、同じ種類のもの
+            "<style>.x { font-weight: +700 } .y { font: +700 16px var(--font-body) } .z { font-weight: 7e2 }</style>",
+            "<style>.x { font: var(--fs) var(--font-body) } .y { font: 700 var(--v) var(--fs) var(--font-body) }</style>",
+            "<style>.x { font: 700 var(--rest) } .y { font: oblique calc(5deg * 2) 700 calc(var(--u) * 2px) var(--font-body) }</style>",
+            "<style>.x { font: 700 min(10vw, max(calc(var(--u) * 1px), 16px)) var(--font-body) } .y { font: 0/0 var(--font-body) }</style>",
+            "<style>.x { font-family: var(--font-mono) !important; font-family: var(--font-body); font-weight: 500 }</style>",
+            # 別の要素を選ぶ入れ子の規則のフォントは、外側の規則の等幅を変えない
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; & span { font-family: var(--font-body); font-weight: 700 } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; > b, &:hover + b { font: 700 1em var(--font-body) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &::before { font: 400 1em var(--font-body) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { b { font: 400 1em var(--font-body) } } }</style>",
+            # 入れ子の条件を満たすときも満たさないときも、読み込んだ太さで描く
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &:hover { font-family: var(--font-mono) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &.y { font: 700 1em var(--font-body) } }</style>",
+            "<style>.x { &:not(.y), &:nth-child(2n + 1), &[hidden], .dark &, & b { font: 500 1em var(--font-mono) } font-weight: 700 }</style>",
+            "<style>.x { font-family: var(--font-mono); @media print { font-weight: 500 } &:hover { font-weight: 500 } }</style>",
+            "<style>.x { @media print { font-family: var(--font-mono); font-weight: 500 !important } }</style>",
+            # 名前の先頭が同じだけの、ほかの変数
+            "<style>.x { font-family: var(--font-monochrome); font-weight: 700 } .y { font: 500 1em var(--FONT-BODY) }</style>",
+        ]
+        for body in cases:
+            with self.subTest(body):
+                self.assertEqual(self.got(body), [])
+
+    def test_all_weights_are_listed_and_the_way_out_is_written(self):
+        got = self.got("<style>.a { font-weight: 500 } .b { font-weight: 700 } .c { font-weight: 600 }</style>")
+        self.assertEqual([re.search(r"（(\.\w)", m).group(1) for m in got], [".a", ".c"])
+        self.assertIn("BIZ UDPGothic では読み込まない太さ", got[0])
+        self.assertIn("400・700 のどれかで書く", got[0])
+        self.assertIn("font-family: var(--font-mono) を同じ規則に書けば 400・500 が使える", got[0])
+
+    def test_allowed_weights_come_from_the_template(self):
+        # 許す太さを二重に書いていない: 型の読み込みから 700 を外すと、700 も止まる
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "template.html")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(read_file(build.TEMPLATE).replace("BIZ+UDPGothic:wght@400;700", "BIZ+UDPGothic:wght@400"))
+            with unittest.mock.patch.object(build, "TEMPLATE", path):
+                self.assertEqual(len(self.got("<style>.x { font-weight: 700 }</style>")), 1)
+
+    def test_cli_stops_check_and_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body, out = os.path.join(tmp, "body.html"), os.path.join(tmp, "out.html")
+            with open(body, "w", encoding="utf-8") as f:
+                f.write("<style>.x { font-weight: 500 }</style><p class=\"x\">x</p>")
+            data = os.path.join(EXAMPLES, "grasp.json")
+            for args in (("check", data, "--body", body), ("build", data, "--body", body, "-o", out, "--tmux", "off")):
+                with self.subTest(args[0]):
+                    code, _, err = run_cli(*args)
+                    self.assertEqual(code, 1, err)
+                    self.assertIn("E-B2 --body: 本文の CSS の太さの誤り", err)
+            self.assertFalse(os.path.exists(out))
 
 
 _CHROME_GLOBS = ("~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
