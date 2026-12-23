@@ -193,6 +193,10 @@ CMD_MAX_NEST=32         # $( ) などの文脈の入れ子の深さの上限（�
 # から遠ざけるために上限を置く。既知の名前を含まない行は走査しないので、この上限に
 # かからない。
 CMD_MAX_LEN=65536
+# 1つの単純コマンドに現れる git と shell の名前の数の上限。この2つは、後ろに続くオプションの
+# 読み方が名前の位置で変わるので、名前ごとに後ろの引数を読み直す。上限が無いと、名前を何千回も
+# 並べた1行が長さの2乗で遅くなる（#436）。ほかの名前は1回の読み取りで済むので数えない。
+CMD_MAX_RESCANS=256
 
 # 早い経路の正規表現。既知の名前の文字の間に、引用符・\・改行・$ が挟まっていても当てる
 # （r\m・"r"m・r$'m'・r\<改行>m をすり抜けさせない）。sh は bash/zsh/dash/ksh も含む。
@@ -819,10 +823,11 @@ _cmd_eval() { # $1 = eval の位置, $2 = 深さ
 # 関数に渡す。名前は先頭の \ を解いた後の値の basename で比べる。shell は、-c の
 # 文字列を取れた最初の1つだけを列に積む（env -u bash sh -c '…' の bash のように文字列の
 # 無いものは飛ばす）。eval は segment の最初の1つだけ。
+# git と shell の名前が CMD_MAX_RESCANS 個を超えたら、解析できないとして止める。
 # token の列は IFS の単語分割で一度に配列にする（C で動く）。末尾の空 token が落ちない
 # ように番兵 x を足して後で外す。glob 展開は止める。
 cmd_segment() { # $1 = segment（CMD_US でつないだ文字列）, $2 = 深さ, $3 = 判定の関数名
-  local d="$2" judge="$3" i=0 name shell_done=0 last tok
+  local d="$2" judge="$3" i=0 name shell_done=0 last tok rescans=0
   local IFS="$CMD_US" flags="$-"
   set -f
   # shellcheck disable=SC2206  # IFS=CMD_US で意図して単語分割する
@@ -836,6 +841,14 @@ cmd_segment() { # $1 = segment（CMD_US でつないだ文字列）, $2 = 深さ
   for tok in "${CMD_TOKS[@]}"; do
     name="$tok"
     if [[ "$name" == */* ]]; then name="${name##*/}"; fi
+    case "$name" in
+      git|bash|sh|zsh|dash|ksh)
+        rescans=$((rescans + 1))
+        if (( rescans > CMD_MAX_RESCANS )); then
+          deny "Too many git or shell names in one simple command for the safety hook to analyze (over ${CMD_MAX_RESCANS}); split it into smaller commands. Blocked conservatively." "too-many-names"
+        fi
+        ;;
+    esac
     case "$name" in
       bash|sh|zsh|dash|ksh)
         if (( shell_done == 0 )) && _cmd_shell_c "$i" "$d"; then shell_done=1; fi

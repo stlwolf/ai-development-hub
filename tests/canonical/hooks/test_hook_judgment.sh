@@ -511,6 +511,31 @@ t F deny bd too-long "rm -rf node_modules # $pad"
 t F deny fp too-long "git push origin x # $pad"
 t E allow bd - "echo $pad"
 t E allow bd - "git status # $(head -c 60000 /dev/zero | tr '\0' 'x')"
+# 1つの単純コマンドに git や shell の名前が並ぶ形（#436）。名前ごとに後ろの引数を読み直すので、数に
+# 上限（256）を置く。数えるのは1つの単純コマンドの中だけで、; などで区切った行は区切るたびに数え直す
+rep 'git x ' 256;      t E allow bd - "$REP"
+rep 'git x ' 257;      t F deny  bd too-many-names "$REP"
+rep 'git x ' 257;      t F deny  fp too-many-names "$REP"
+rep 'sh -o ' 257;      t F deny  bd too-many-names "$REP"
+rep 'git status; ' 300; t E allow bd - "$REP"
+# 引数を長さの2乗回読まないこと（#436）。どれも変更前は時間切れになる
+rep 'rm -- ' 8000;     t F allow bd - "$REP"
+rep 'rm -- ' 8000;     t F deny  bd rm-destructive "${REP}rm -rf /"
+rep 'rm -r -- ' 6000;  t F allow bd - "${REP}/"
+rep '/' 64000;         t F allow bd - "rm -rf a$REP"
+rep './' 32000;        t F allow bd - "rm -rf ${REP}a"
+rep 'f' 64000;         t F allow bd - "git clean -$REP"
+# rm の対象の読み方（64 文字ずつ落とすところ）と、-- をまたぐ rm の組み合わせは変えない
+rep '/' 200;           t A deny  bd rm-destructive "rm -rf $REP"
+rep '/' 64;            t A deny  bd rm-destructive "rm -rf .$REP"
+rep './' 100;          t A deny  bd rm-destructive "rm -rf $REP."
+rep './' 100;          t A allow bd - "rm -rf ${REP}/node_modules///"
+t A deny bd rm-destructive 'env -u rm -- rm -r -f -- /'
+t A deny bd rm-destructive 'rm -- rm -- rm -rf /'
+t A deny bd rm-destructive 'rm / rm -rf node_modules'
+t A allow bd - 'rm -r -- rm -f -- /'
+t A allow bd - 'rm / -- rm -rf node_modules'
+t A deny bd mkfs 'x mkfs.a mkfs.b /dev/sda'
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 i=0
