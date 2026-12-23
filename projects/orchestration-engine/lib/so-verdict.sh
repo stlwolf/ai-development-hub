@@ -16,37 +16,45 @@
 # 戻り値を返す（lib/envelope.sh と同じ global-return 規約）。呼び出し側は set -euo pipefail
 # 前提（各抽出は grep 不一致を `|| true` で吸収する）。
 
-# ファイルが UTF-8 として妥当なら 0 を返す。scripts/so-compare.sh の is_valid_utf8_file と同じ判定で、
-# macOS の iconv は妥当なファイルを不正と判定することがあるので使わない（理由は同じ関数の説明にある）。
-# perl が無い環境では、いままでどおり呼び出し元のロケールで読む（妥当とみなす）。
-_so_verdict_is_utf8() {
-  command -v perl >/dev/null 2>&1 || return 0
+# _so_verdict_text <file>: 判定を読むための本文を stdout に出す（#446）。
+# 出力に UTF-8 として不正なバイトが混じると、UTF-8 のロケールでは grep がファイル全体をバイナリとみなすか、
+# cut と awk が止まり、書いてある判定を数えられない。不正なバイトだけを U+FFFD に置き換え、あとは妥当な
+# ファイルと同じ規則で読む（LC_ALL=C で読むと、全角の空白や日本語の文字の区切り方が変わり、refuted の行を
+# 見落としたり `survivedではない` を survived と読んだりする）。妥当なファイルは1バイトも変えない。
+# 置き換えたファイルでは、不正なバイトか単語の文字がすぐ後ろに続く survived を数えない（`_` を足して単語を
+# 続ける）。前者は続きが壊れて読めず、後者は C のロケールでは日本語の文字が区切りに見えるからである。
+# 持ちこたえた側へ誤るのを避けるためなので、refuted にはしない。
+# iconv は使わない。macOS の iconv は妥当なファイルを不正と判定することがある（scripts/so-compare.sh の
+# is_valid_utf8_file の説明）。perl が無い環境では、いままでどおりファイルをそのまま読む。
+_so_verdict_text() {
+  if ! command -v perl >/dev/null 2>&1; then cat -- "$1"; return; fi
   # shellcheck disable=SC2016  # perl の変数で、シェルに展開させない
-  perl -e 'open my $fh, "<:raw", $ARGV[0] or exit 0; local $/; my $d = <$fh> // ""; exit(utf8::decode($d) ? 0 : 1)' "$1"
+  perl -MEncode -e '
+    open my $fh, "<:raw", $ARGV[0] or exit 1;
+    local $/;
+    my $raw = <$fh> // "";
+    my $text = Encode::decode("UTF-8", $raw, Encode::LEAVE_SRC);
+    my $out = Encode::encode("UTF-8", $text);
+    if ($out ne $raw) {
+      $text =~ s/(survived)(?=[\w\x{FFFD}])/$1_/gi;
+      $out = Encode::encode("UTF-8", $text);
+    }
+    binmode STDOUT;
+    print $out;
+  ' "$1"
 }
 
 # #515: 有効なVERDICTが1件の場合だけ、その判定と続く最初のREASONを採る。
 # 認識するtokenは従来のgrepと同じ。awk -vには行番号だけを渡すことで、
 # 理由のバックスラッシュ等をawkに再解釈させない。placeholderは件数に含めず、
 # 次のVERDICTラベル（未記入の例も含む）が出たら理由を読む範囲を閉じる。
-#
-# #446: 出力に UTF-8 として不正なバイトが混じると、UTF-8 のロケールでは grep がファイル全体をバイナリと
-# みなすか、cut と awk が止まり、書いてある判定を数えられない。そのファイルだけ LC_ALL=C で読み直す。
-# C ではバイト列をそのまま扱うので、日本語の文字も単語の区切りと数えてしまい、`survivedではない` を survived と
-# 読む。持ちこたえた側へ誤るのを避けるため、このときの survived は、直後が行末・空白・ASCII の記号のときだけ数える。
 _so_verdict_extract() {
   local f="$1" field="$2" numbers result
-  local token='(refuted|survived)\b'
-  local -a c_locale=()
   numbers=""
   if [[ -s "$f" ]]; then
-    if ! _so_verdict_is_utf8 "$f"; then
-      c_locale=(env LC_ALL=C)
-      token='(refuted\b|survived([[:space:]]|[[:punct:]]|$))'
-    fi
-    numbers="$(${c_locale[@]+"${c_locale[@]}"} grep -a -niE "^[[:space:]]*VERDICT:[[:space:]]*${token}" "$f" | LC_ALL=C cut -d: -f1 | tr '\n' ' ' || true)"
+    numbers="$(_so_verdict_text "$f" | grep -a -niE '^[[:space:]]*VERDICT:[[:space:]]*(refuted|survived)\b' | LC_ALL=C cut -d: -f1 | tr '\n' ' ' || true)"
   fi
-  if [[ -s "$f" ]] && result="$(${c_locale[@]+"${c_locale[@]}"} awk -v lines="$numbers" -v field="$field" '
+  if [[ -s "$f" ]] && result="$(_so_verdict_text "$f" | awk -v lines="$numbers" -v field="$field" '
       BEGIN {
         count = lines ~ /^ *$/ ? 0 : split(lines, positions, " ")
         target = positions[1] + 0
@@ -72,7 +80,7 @@ _so_verdict_extract() {
           else printf "VERDICT 行を取得できませんでした（レーン出力なし/形式不正）"
         }
       }
-    ' "$f")"; then
+    ')"; then
     printf '%s' "$result"
   else
     case "$field" in

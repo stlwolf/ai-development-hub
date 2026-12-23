@@ -90,6 +90,13 @@ if [[ -n "$UTF8_LOCALE" ]]; then
   check_bytes 'invalid byte right after survived' 'VERDICT: survived\377\nREASON: fine\n' unknown
   check_bytes 'negated survived with an invalid byte' 'log \377\nVERDICT: survivedではない\nREASON: x\n' unknown
   check_bytes 'survived with a trailing note and an invalid byte' 'log \377\nVERDICT: survived (partial)\nREASON: x\n' survived
+  # Copilot の指摘（#836）: 不正なバイトが足されただけで、判定が survived の側へ変わらない。
+  check_bytes 'survived_not with an invalid byte' 'VERDICT: survived_not\nREASON: \377\n' unknown
+  printf 'VERDICT:\343\200\200refuted\nVERDICT: survived\nREASON: \377\n' > "$FILE"
+  ck '#446 refuted after a full-width space is still counted' unknown "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_verdict "$FILE")"
+  # 壊れたバイトは理由の文でも置き換わる（呼び出し元が JSON に入れられる）。
+  printf 'VERDICT: refuted\nREASON: de\377fect\n' > "$FILE"
+  ck '#446 invalid byte in the reason is replaced' $'de\357\277\275fect' "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_reason "$FILE")"
   # 妥当な UTF-8 のファイルの読み方は変えない。
   printf 'VERDICT: refuted。\nREASON: 理由の文\n' > "$FILE"
   ck '#446 valid UTF-8 verdict' refuted "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_verdict "$FILE")"
