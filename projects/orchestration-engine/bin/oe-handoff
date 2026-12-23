@@ -448,12 +448,16 @@ cmd_prepare() {
     exit 1
   fi
   # 自己申告の節の指紋を控えるのは、この generation が初めて打つ prepare だけである（#495）。退任の申告があるのに指紋が
-  # 無ければ（前の prepare で控えられなかったか、この仕組みの無い版で打った）、いまの節は前任がもう書いたあとかもしれない
-  # ので控えない。退任の申告はすぐ下で消すので、その前に見る。消すときに空の指紋が残るので、この打ち直しが途中で止まっても、
-  # 次の prepare が初めてのものと読まない。
+  # 無ければ（この仕組みの無い版で prepare を打ってあった）、いまの節は前任がもう書いたあとかもしれないので控えない。
+  # 退任の申告はすぐ下で消すので、その前に見る。消すときに空の指紋が残るので、この打ち直しが途中で止まっても、次の prepare が
+  # 初めてのものと読まない。記録を読めなければ、どちらか分からないまま指紋なしで進まないように、ここで止まる。
   local claim_first claim_now claim_noted nrc
   claim_first="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.current_generation as $g | .generations[] | select(.generation == $g)
-    | if has("retire_declaration") or has("inherited_claim_sha256") then 0 else 1 end' 2>/dev/null)" || claim_first=0
+    | if has("retire_declaration") or has("inherited_claim_sha256") then 0 else 1 end' 2>/dev/null)" || claim_first=""
+  case "$claim_first" in 0|1) ;; *)
+    err "lease ${me_lid} の記録を読めないので、自己申告の節の指紋を控えるかを決められません。何も書いていません。prepare を打ち直してください"
+    exit 1 ;;
+  esac
   # 文書を書く前に、いまの generation の退任の申告を消す（DJ-6）。打ち直しが途中で止まっても、前の退任の申告が
   # 新しい文書を指したまま残らない。新しい退任の申告は、文書を置き終えてから、最後のステップで書く。
   drc=0; oe_lease_clear_retire "$me_lid" "$me_pid" "$me_st" || drc=$?
@@ -708,12 +712,23 @@ cmd_prepare() {
   fi
   # 引き継いだ自己申告の節の指紋を、いまの generation に控える（#495）。後継の retire は、いまの節がこれと同じなら、前任が
   # 申告を書いていないと読んで閉じない。ひな形から作ったときも控える（控えないと、前任が書いてから打ち直した節を、引き継いだ
-  # ものとして控えてしまう）。控えられなくても止めない。申告を書き忘れたときに気づけなくなるだけで、交代はできるためである。
+  # ものとして控えてしまう）。控えられなければ、退任の申告を書かずに止まる。指紋の無いまま渡すと、前の世代の申告が残って
+  # いても後継の retire が通してしまい、しかも警告を見るのは前任だけだからである。指紋も退任の申告も無いので、次の prepare が
+  # もう一度、初めてのものとして控える。
   claim_now="$(_claim_sha256 "$OUT")" || claim_now=""
   if [ "$claim_first" = "1" ]; then
-    nrc=2
-    [ -z "$claim_now" ] || { nrc=0; oe_lease_note_inherited_claim "$me_lid" "$me_pid" "$me_st" "$claim_now" || nrc=$?; }
-    [ "$nrc" -eq 0 ] || err "自己申告の節の指紋を控えられませんでした（rc ${nrc}）。前の世代の申告が残っていても後継の retire は気づけないので、自己申告の節を書き直したかを自分で確かめてください"
+    if [ -z "$claim_now" ]; then
+      err "引き継ぎ文書は書きましたが、自己申告の節の指紋を計算できません（shasum か sha256sum が要ります）。退任の申告は書いていません"
+      err "使えるようにしてから、prepare を打ち直してください。自己申告の節は、打ち直したあとで書いてください"
+      exit 1
+    fi
+    nrc=0; oe_lease_note_inherited_claim "$me_lid" "$me_pid" "$me_st" "$claim_now" || nrc=$?
+    if [ "$nrc" -ne 0 ]; then
+      err "引き継ぎ文書は書きましたが、自己申告の節の指紋を lease ${me_lid} に控えられませんでした（rc ${nrc}）。退任の申告は書いていません"
+      err "prepare を打ち直してください。自己申告の節は、打ち直したあとで書いてください"
+      _prepare_decl_rc_hint "$nrc"
+      exit 1
+    fi
   fi
   drc=0; oe_lease_declare_retire "$me_lid" "$me_pid" "$me_st" "$HANDOFF_ABS" "$OUT" || drc=$?
   if [ "$drc" -ne 0 ]; then
@@ -1736,7 +1751,7 @@ cmd_retire() {
     fi
     # **処分が付いていても、前任が書いた申告とは限らない**（#495）。引き継ぎ文書は世代をまたいで使い回すので、前任が1文字も
     # 書かなければ、前の世代の申告がそのまま上の検査を通る。前任が初めて prepare を打ったときに控えた指紋と比べて止める。
-    # 指紋の無い generation では比べない。項目が無いときは、上の理由だけで足りるので重ねない。
+    # 指紋の無い generation（この仕組みの無い版の prepare で渡した）では比べない。項目が無いときは、上の理由だけで足りるので重ねない。
     claim_noted="$(printf '%s' "$prev" | jq -r '.inherited_claim_sha256 // ""' 2>/dev/null)" || claim_noted=""
     if [ -n "$claim_noted" ] && [ "${row_count:-0}" -gt 0 ]; then
       claim_now="$(_claim_sha256 "$handoff")" || claim_now=""

@@ -848,10 +848,26 @@ echo "  -- 指紋を控えられないとき --"
 NOSHA="$_TMP_DIR/nosha"; mkdir -p "$NOSHA"
 for _t in shasum sha256sum; do printf '#!/usr/bin/env bash\nexit 127\n' > "$NOSHA/$_t"; chmod +x "$NOSHA/$_t"; done
 lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+sha3="$(claim_sha "$OUT54")"
 PATH="$NOSHA:$PATH" prep54 921 %21
-ck  "指紋を計算できなくても prepare は止めない" "0:none" "$RC54:$(noted 1)"
-ckc "控えられなかったと言う" "$O54" "自己申告の節の指紋を控えられませんでした"
-ck  "退任の申告は書いてある" "$(cd -P "$WS54/.oe" && pwd)/handoff.md" "$(decl_of "$F54")"
+ck  "指紋を計算できなければ 1 で止まり、指紋も退任の申告も書かない" "1:none:none" "$RC54:$(noted 1):$(decl_of "$F54")"
+ckc "退任の申告を書いていないと言う" "$O54" "退任の申告は書いていません"
+ckc "要るものを言う" "$O54" "shasum か sha256sum"
+nck "次にやること（後継を起こす行）を出さない" "$O54" "oe handoff start"
+ADV54=0; adv54 922 "$S922" || ADV54=$?
+ck  "退任の申告が無いので、後継は席を取れない（12）" "12:1" "$ADV54:$(jq -r '.current_generation' "$F54")"
+# 計算はできても控えられないとき（ここでは、指紋の形でない値が返ってきて lib が断る）も同じに止まる
+BADSHA="$_TMP_DIR/badsha"; mkdir -p "$BADSHA"
+printf '#!/usr/bin/env bash\ncat >/dev/null; printf "%%064d  -\\n" 0 | tr 0 Z\n' > "$BADSHA/shasum"; chmod +x "$BADSHA/shasum"
+PATH="$BADSHA:$PATH" prep54 921 %21
+ck  "指紋を控えられなければ 1 で止まり、退任の申告を書かない" "1:none:none" "$RC54:$(noted 1):$(decl_of "$F54")"
+prep54 921 %21
+ck  "使えるようにして打ち直せば、初めの prepare として控えて 0 で終わる" "0:${sha3}" "$RC54:$(noted 1)"
+ckc "打ち直しで、前の世代の申告が残っていると知らせる" "$O54" "$LEFT54"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "止まったあとの打ち直しでも、別の lease の申告のままなら閉じない" "1" "$RC54"
+ckc "その理由を言う" "$O54" "$STOP54"
 lib oe_lease_close "$L54"
 
 echo

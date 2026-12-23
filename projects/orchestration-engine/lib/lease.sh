@@ -28,7 +28,8 @@
 #   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
 #   inherited_claim_sha256（任意・#495）は、その generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の
 #   sha256（小文字の16進64桁）である。後継の retire が、いまの節と同じなら前任が申告を書いていないと読む。空の文字列は、
-#   指紋を控えないまま prepare を打ち直した印で、いまの節が引き継いだものか分からない。控え直さず、比べもしない。
+#   この仕組みの無い版で prepare を打ってあった generation で打ち直した印で、いまの節が引き継いだものか分からない。
+#   控え直さず、比べもしない。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
