@@ -857,7 +857,7 @@ commit_meta() {
 # **同じ日に2回変えたら英字を足す。** バージョンは日付だけだと同日の2回目が前と同じ値になり、
 # 観測をバージョンで層別できなくなる（#303 がまさにこれを必要としている）。a は付けず、2回目を
 # b、3回目を c とする。
-SO_COMPARE_VERSION="2026-12-15"
+SO_COMPARE_VERSION="2026-12-23"
 
 # --- CLI のバージョンの取得（#298） ---
 #
@@ -1061,11 +1061,15 @@ extract_claude_models() {
     # meta は 1 行 key=value で読まれる（grep '^key=' | cut -d= -f2）。値に = や
     # 改行や空白が混ざると行が壊れるので、書く前に形を確かめる。モデル ID は
     # 外部から来る文字列であり、こちらで保証できるものではない。
-    # パイプで grep へ渡すと早期終了 consumer になるため、bash の正規表現で完結させる。
-    if [[ ! "$primary" =~ ^[A-Za-z0-9._:+-]+$ ]]; then
+    # 使ってよい文字を数え上げると、実在の ID の形が変わるたびに黙って落とす。`claude-opus-5[1m]` の
+    # 角括弧で実際に落ちた（#298）。cli_version_for() と同じく、行を壊すバイトだけを拒否する。
+    # 空白と = も断る。ID に入る理由が無く、入っていれば想定した形ではない。
+    if has_line_breaking_bytes "$primary" || [[ "$primary" == *[[:space:]=]* ]]; then
         primary="unavailable:schema-unexpected"
     fi
-    if [[ "$all" != unavailable:* && ! "$all" =~ ^[A-Za-z0-9._:+,-]+$ ]]; then
+    # 値が unavailable: で始まっていても確かめる。外から来たキーがこの接頭辞を持つこともあり、上で入れた代替値は
+    # この検査を通る。
+    if has_line_breaking_bytes "$all" || [[ "$all" == *[[:space:]=]* ]]; then
         all="unavailable:schema-unexpected"
     fi
 
