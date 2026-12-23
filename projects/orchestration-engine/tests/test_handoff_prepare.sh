@@ -732,6 +732,118 @@ ckc "workspace が違うと言う" "$o51" "この prepare の workspace（${WS}/
 ck  "文書を作らない" "absent" "$([ -e "$_TMP_DIR/ws51.md" ] && echo present || echo absent)"
 ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before51" "$ME_FILE"; echo $?)"
 
+echo "[54] #495: 前の世代の申告が残ったままなら、prepare が知らせ、retire が閉じない"
+# 同じ引き継ぎ文書を世代をまたいで使い回す。前任が申告を書かないと、前の世代の申告が残ったまま retire を通っていた。
+WS54="$_TMP_DIR/ws54"; mkdir -p "$WS54/.oe"
+git -C "$WS54" init -q; git -C "$WS54" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+S921='Sat Nov  7 14:00:00 2026'; S922='Sat Nov  7 15:00:00 2026'; S923='Sat Nov  7 16:00:00 2026'
+fake_proc_add 921 "$S921" claude ttys021 921; fake_proc_add 922 "$S922" claude ttys022 922; fake_proc_add 923 "$S923" claude ttys023 923
+fake_pane_add %21 /dev/ttys021; fake_pane_add %22 /dev/ttys022; fake_pane_add %23 /dev/ttys023
+OUT54="$WS54/.oe/handoff.md"; TPL54="$PROJECT_DIR/templates/handoff.md.template"
+LEFT54="前の世代が書いた申告が残っています"
+claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
+new_lease54() { # <pid> <started> — 統括の lease を1つ作って L54・F54 に置く
+  L54="$(lib oe_lease_create supervisor cockpit "$WS54" "" 1)"; F54="$OE_LEASE_DIR/$L54.json"
+  lib oe_lease_bind "$L54" 0 "$1" "$2" claude
+}
+noted() { jq -r --argjson g "$1" '.generations[] | select(.generation == $g) | .inherited_claim_sha256 // "none"' "$F54"; }
+prep54() { # <pid> <pane> [<文書>] — prepare の出力を O54、終了コードを RC54 に置く
+  RC54=0; O54="$(CLAUDE_PID="$1" "$OE_HANDOFF" prepare -w "$WS54" --out "${3:-$OUT54}" --predecessor "$2" 2>&1)" || RC54=$?
+}
+adv54() { # <次の pid> <開始時刻> [<文書>] — 後継が席を取る（take が lease を進めるのと同じ関数）
+  local h; h="$(cd -P "$(dirname "${3:-$OUT54}")" && pwd)/$(basename "${3:-$OUT54}")"
+  lib oe_lease_advance "$L54" "$(lib oe_lease_epoch "$L54")" planned "$1" "$2" claude "$h" >/dev/null
+}
+retire54() { # <後継の pid> <後継のペイン> <前任のペイン> [<文書>] — retire の下見の出力を O54、終了コードを RC54 に置く
+  # shellcheck disable=SC2016  # backtick は board の Markdown 記法で、展開させない
+  printf '# START HERE\n\n鮮度: 2026-12-23 / 現統括: pane `%s`（統括。前任 `%s` は退任申告済み・停止待ち）/ succession: **完了**\n' "$2" "$3" > "$WS54/.oe/board.md"
+  RC54=0; O54="$(CLAUDE_PID="$1" TMUX_PANE="$2" "$OE_HANDOFF" retire -w "$WS54" --board "$WS54/.oe/board.md" --handoff "${4:-$OUT54}" 2>&1)" || RC54=$?
+}
+# 申告の表の行を書く（まだ空の行を埋めるか、在る行を書き換える）
+claim54() { # <文書> <元の行> <新しい行>
+  awk -v a="$2" -v b="$3" '$0 == a && !d { print b; d = 1; next } { print }' "$1" > "$1.n" && mv "$1.n" "$1"
+}
+STOP54="自己申告の節が、前任が初めて prepare を打ったときから1文字も変わっていない"
+
+echo "  -- 第1世代: 文書を新しく作る --"
+new_lease54 921 "$S921"
+prep54 921 %21
+ck  "0 で終わる" "0" "$RC54"
+ck  "初めの prepare で、テンプレートの申告の節の指紋を控える" "$(claim_sha "$TPL54")" "$(noted 1)"
+nck "新しく作った文書では知らせない" "$O54" "$LEFT54"
+prep54 921 %21
+nck "表が空のまま打ち直しても知らせない" "$O54" "$LEFT54"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "テンプレートのままなら閉じない" "1" "$RC54"
+ckc "テンプレートのままの理由は、いままでどおり" "$O54" "自己申告の表に項目が1つも書かれていない"
+nck "テンプレートのままのときは、残っている申告の理由を重ねない" "$O54" "$STOP54"
+
+echo "  -- 第1世代: 作った文書に申告を書いてから打ち直す --"
+rm -f "$OUT54"; lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+prep54 921 %21
+claim54 "$OUT54" "|  |  |  |" "| #501 の修正 | 済んだ | 第1世代の申告 |"
+prep54 921 %21
+ck  "書いてから打ち直しても 0" "0" "$RC54"
+ck  "打ち直しでは控え直さない" "$(claim_sha "$TPL54")" "$(noted 1)"
+nck "前任が書いた申告を、残っている申告と言わない" "$O54" "$LEFT54"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "第1世代が書いた申告なら閉じてよい" "0" "$RC54"
+ckc "閉じてよいと言う" "$O54" "判定: 閉じてよい"
+
+echo "  -- 第2世代: 申告を書かずに渡す --"
+sha1="$(claim_sha "$OUT54")"
+prep54 922 %22
+ck  "知らせるだけで、prepare は 0 で終わる" "0" "$RC54"
+ck  "引き継いだ申告の節の指紋を控える" "$sha1" "$(noted 2)"
+ck  "第1世代の指紋はそのまま" "$(claim_sha "$TPL54")" "$(noted 1)"
+ckc "前の世代の申告が残っていると知らせる" "$O54" "$LEFT54"
+ck  "人が書く節は書き換えない" "$sha1" "$(claim_sha "$OUT54")"
+prep54 922 %22
+ckc "書かないまま打ち直しても知らせる" "$O54" "$LEFT54"
+ck  "指紋のある記録が検査を通る" "0" "$(bash "$PROJECT_DIR/scripts/validate-lease.sh" "$F54" >/dev/null 2>&1; echo $?)"
+adv54 923 "$S923"
+retire54 923 %23 %22
+ck  "第1世代の申告のままなら閉じない" "1" "$RC54"
+ckc "理由を言う" "$O54" "$STOP54"
+nck "閉じてよいと言わない" "$O54" "判定: 閉じてよい"
+# 前任が書けないときは、後継が確かめて書き直せば進める
+claim54 "$OUT54" "| #501 の修正 | 済んだ | 第1世代の申告 |" "| #502 の調査 | 引き継ぐ | 後継が確かめて書いた |"
+retire54 923 %23 %22
+ck  "申告の節を書き直せば閉じてよい" "0" "$RC54"
+nck "書き直したら、残っている申告の理由を出さない" "$O54" "$STOP54"
+
+echo "  -- 直しの前の版で prepare を打ってあった generation・ほかの統括の古い文書 --"
+lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+prep54 921 %21
+jq '.generations |= map(del(.inherited_claim_sha256))' "$F54" > "$F54.n" && mv "$F54.n" "$F54"
+prep54 921 %21
+ck  "退任の申告だけがあり指紋が無い generation では、打ち直しで控えない" "0:none" "$RC54:$(noted 1)"
+nck "いつ書かれたか分からない申告を、残っている申告と言わない" "$O54" "$LEFT54"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "指紋の無い lease では、いままでどおり閉じてよい" "0" "$RC54"
+lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+prep54 921 %21
+ckc "別の lease の統括が書いた申告が残っていても知らせる" "$O54" "$LEFT54"
+claim54 "$OUT54" "| #502 の調査 | 引き継ぐ | 後継が確かめて書いた |" "| #503 の確認 | 済んだ | 自分で書いた |"
+prep54 921 %21
+nck "書き直したあとの打ち直しでは知らせない" "$O54" "$LEFT54"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "別の lease の古い文書でも、書き直せば閉じてよい" "0" "$RC54"
+
+echo "  -- 指紋を控えられないとき --"
+NOSHA="$_TMP_DIR/nosha"; mkdir -p "$NOSHA"
+for _t in shasum sha256sum; do printf '#!/usr/bin/env bash\nexit 127\n' > "$NOSHA/$_t"; chmod +x "$NOSHA/$_t"; done
+lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+PATH="$NOSHA:$PATH" prep54 921 %21
+ck  "指紋を計算できなくても prepare は止めない" "0:none" "$RC54:$(noted 1)"
+ckc "控えられなかったと言う" "$O54" "自己申告の節の指紋を控えられませんでした"
+ck  "退任の申告は書いてある" "$(cd -P "$WS54/.oe" && pwd)/handoff.md" "$(decl_of "$F54")"
+lib oe_lease_close "$L54"
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

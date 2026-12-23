@@ -63,6 +63,11 @@
               "handoff": { "type": "string", "pattern": "^/", "description": "prepare が引き継ぎ文書を置いた場所を正規化した絶対パス" }
             }
           },
+          "inherited_claim_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "#495: この generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の sha256。1つの generation で1度だけ書く。後継の retire が、いまの節と同じなら前任が申告を書いていないと読んで閉じない。控えていない generation は項目ごと無い"
+          },
           "binding": {
             "oneOf": [
               { "type": "null" },
