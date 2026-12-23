@@ -414,6 +414,27 @@ printf '正確に @@OE_EXIT:0 とだけ出力してください\n' > "${_SCAN_TM
 _oe_scan_log_file "${_SCAN_TMPDIR}/echo.log"
 assert_eq "エコー行は EXIT 非検出" "" "$OE_SCAN_EXIT_CODE"
 
+# --- #449: セッション ID を作れないとき、oe-capture と oe-run は記録を書かずに止まる ---
+echo ""
+echo "=== ID を作れないとき（oe-capture・oe-run） ==="
+T449="$(mktemp -d)"
+mkdir -p "$T449/bin" "$T449/state" "$T449/audit"
+printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in "-c 4096 /dev/urandom") exit 1 ;; esac' "exec $(command -v head) \"\$@\"" > "$T449/bin/head"
+# wez は呼ばれたことだけを残す（ID を作れなければ、ペインを読みも作りもしないはず）
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$T449/wez.calls'" 'echo "@@OE_EXIT:0"' > "$T449/bin/wez"
+chmod +x "$T449/bin/head" "$T449/bin/wez"
+rc=0
+out="$(PATH="$T449/bin:$PATH" OE_DATA_DIR="$T449" "$PROJECT_DIR/bin/oe-capture" 1 2>"$T449/err")" || rc=$?
+assert_eq "oe-capture: exit 2 で何も出さない" "2 []" "$rc [$out]"
+assert_eq "oe-capture: 理由を stderr に出す" "yes" "$(grep -qF 'ID を作れませんでした' "$T449/err" && echo yes || echo no)"
+rc=0
+out="$(PATH="$T449/bin:$PATH" OE_DATA_DIR="$T449" "$PROJECT_DIR/bin/oe-run" "t449" 2>"$T449/err")" || rc=$?
+assert_eq "oe-run: exit 1" "1" "$rc"
+assert_eq "oe-run: 理由を stderr に出す" "yes" "$(grep -qF 'ID を作れませんでした' "$T449/err" && echo yes || echo no)"
+assert_eq "どちらも記録を書いていない" "0" "$(find "$T449/state" "$T449/audit" -type f | grep -c . || true)"
+assert_eq "どちらも wez を呼んでいない" "no" "$([[ -e "$T449/wez.calls" ]] && echo yes || echo no)"
+rm -rf "$T449"
+
 # --- サマリ ---
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
