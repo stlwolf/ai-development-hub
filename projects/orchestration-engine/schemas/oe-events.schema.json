@@ -35,7 +35,7 @@
     },
     "elevated": {
       "type": "boolean",
-      "description": "child_spawned のみ・任意（#262）: この spawn が elevated（--elevated 宣言 or bypassPermissions）として owner 承認ハンドシェイクを通ったか。permission_mode が auto でも本フィールドで elevated 宣言の有無を事後区別できる。省略時（従来イベント）は不明。"
+      "description": "child_spawned のみ・任意（#262）: この spawn が elevated（--elevated 宣言 or bypassPermissions or 安全と分かっている引数の一覧に無い引数・#493）として owner 承認ハンドシェイクを通ったか。permission_mode が auto でも本フィールドで elevated 宣言の有無を事後区別できる。省略時（従来イベント）は不明。"
     },
     "delivery_signal": {
       "type": "string",

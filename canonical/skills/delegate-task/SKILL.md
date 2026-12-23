@@ -113,13 +113,13 @@ oe delegate -w "$REPO" --label "#N" "Issue #N を実装して。リポジトリ:
 
 ### elevated 子 spawn の owner 承認ハンドシェイク（#262）
 
-**いつ発火するか（限定）**: 子が **elevated**（`bypassPermissions`、または本番 / 機微アクセスを持つタスク）のときだけ。通常のローカル auto 委譲は対象外で従来どおり（ハンドシェイクを掛けない）。
+**いつ発火するか（限定）**: 子が **elevated** のときだけ。elevated になるのは、本番 / 機微アクセスを持つタスクと、`--agent-arg` に承認なしで渡せる引数の一覧に無いもの（`--permission-mode bypassPermissions`・`--allowedTools`・`--mcp-config`・`--plugin-dir`・`--settings`・`--add-dir` など・#493）を渡すときである。一覧にあるのは、claude では `--model`・`--effort`・`--name`・`--append-system-prompt` と `bypassPermissions` 以外の `--permission-mode` で、codex の分を含む全体は `oe delegate -h` で見られる。通常のローカル auto 委譲は対象外で従来どおり（ハンドシェイクを掛けない）。
 
 **なぜ要るか**: 親が elevated 子を spawn しようとすると、ハーネスの auto-mode classifier が**親の spawn tool-call を評価して block** する（解除は owner の直接アクションのみ・安全機構として正しい）。分類器は繰り返し block された後にしか in-TUI プロンプトを出さないので、親が叩き直すと #262 の「混乱した往復」になる。これを、owner が 1 アクションで判断できる**整形済み承認パッケージを spawn 前に先出し**することで断つ。**分類器は尊重する（変えない・迂回しない）**。
 
 **手順（3 ステップ）**:
 
-本番 / 機微アクセスの auto 子は `--elevated` を**必ず宣言する**（engine は本番アクセスを自動検知できないため。`--elevated` を付けると実 spawn は承認済みダイジェストを必須にする。`bypassPermissions` 子は宣言せずとも elevated 扱い）。
+本番 / 機微アクセスの auto 子は `--elevated` を**必ず宣言する**（engine は本番アクセスを自動検知できないため。`--elevated` を付けると実 spawn は承認済みダイジェストを必須にする。一覧に無い引数を渡した子は宣言せずとも elevated 扱いで、理由の引数は承認パッケージの「承認が要る引数」に出る）。
 
 ```bash
 # 1. spawn せず承認パッケージ + ダイジェストを印字（print は子を作らないので classifier に block されない）

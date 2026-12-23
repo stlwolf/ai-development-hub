@@ -136,16 +136,17 @@ expected_cmd="PARENT_TMUX_PANE='%1' claude '--permission-mode' 'auto' --add-dir 
 ck "brief add-dir follows claude args" "$expected_cmd" "$(split_cmd)"
 ck "brief path sent" "yes" "$(grep -qF -- "$brief を読んで進めて。 brief task" "$_TMP_DIR/logs/send-keys.log" && echo yes || echo no)"
 
+# [4] と [5] は引用だけを見る。裸の語（claude の位置引数）は安全な引数の一覧に無く承認が要るので（#493）、--append-system-prompt の値で渡す。
 echo "[4] --claude-arg shell-quotes single quotes"
 reset_logs
-run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg "foo'bar" "quote task"
-ck "single quote escaped in child command" "PARENT_TMUX_PANE='%1' claude 'foo'\\''bar'" "$(split_cmd)"
+run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg --append-system-prompt --claude-arg "foo'bar" "quote task"
+ck "single quote escaped in child command" "PARENT_TMUX_PANE='%1' claude '--append-system-prompt' 'foo'\\''bar'" "$(split_cmd)"
 
 echo "[5] --claude-arg preserves spaces and shell metacharacters"
 reset_logs
 meta_arg="a b;"'$'"(x)"
-run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg "$meta_arg" "meta task"
-ck "spaces/metacharacters quoted in child command" "PARENT_TMUX_PANE='%1' claude 'a b;\$(x)'" "$(split_cmd)"
+run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg --append-system-prompt --claude-arg "$meta_arg" "meta task"
+ck "spaces/metacharacters quoted in child command" "PARENT_TMUX_PANE='%1' claude '--append-system-prompt' 'a b;\$(x)'" "$(split_cmd)"
 
 echo "[6] --claude-arg requires a value"
 reset_logs
@@ -300,6 +301,40 @@ reset_logs
 run_delegate -w "$_TMP_DIR/ws" --claude-arg --model --claude-arg opus --claude-arg --permission-mode --claude-arg auto "m493"
 ck "--model と --permission-mode auto は承認なしで起こす" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' '--permission-mode' 'auto'" "$(split_cmd)"
 
+echo "[23c] #493: 安全と分かっている引数の一覧に無い引数は、承認なしに起こさない"
+for spec in "--allowedTools|Bash" "--plugin-dir|./p" "--mcp-config|./m.json" "--setting-sources|project" "--safe-mode" "--add-dir|/tmp/x" \
+  "--no-such-flag-yet" "--model" "mcp"; do
+  IFS='|' read -r -a _parts <<<"$spec"
+  _cargs=(); for _p in "${_parts[@]}"; do _cargs+=(--agent-arg "$_p"); done
+  reset_logs
+  rc=0
+  bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" "${_cargs[@]}" "t" >/dev/null 2>"${_TMP_DIR}/stderr.log" || rc=$?
+  ck "[$spec] no-digest rc=3" "3" "$rc"
+  ck "[$spec] no-digest no spawn" "no" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+  ck "[$spec] の案内に理由の引数が出る" "yes" "$(grep -qF -- "    ${spec/|/ }" "${_TMP_DIR}/stderr.log" && echo yes || echo no)"
+done
+# 空の引数も「一覧に無い引数」として数える（空文字の出力を「何も無い」と取り違えない）
+reset_logs
+rc=0; bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent-arg "" "t" >/dev/null 2>&1 || rc=$?
+ck "空の引数は rc=3" "3" "$rc"
+pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent-arg --model --agent-arg opus --agent-arg --allowedTools --agent-arg Bash --agent-arg --safe-mode --print-approval "u493" 2>/dev/null)"
+ck "承認パッケージの elevated は yes（一覧に無い引数）" "yes" "$(grep -q 'elevated 宣言   : yes' <<<"$pkg" && echo yes || echo no)"
+ck "承認パッケージに理由の引数が1行1つで出る" $'  承認が要る引数  : --allowedTools Bash\n                    --safe-mode' "$(grep -A1 '承認が要る引数' <<<"$pkg")"
+udig="$(printf '%s\n' "$pkg" | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
+reset_logs
+OE_EVENT_LOG=1 OE_EVENT_DIR="$_TMP_DIR/ev493" run_delegate -w "$_TMP_DIR/ws" --agent-arg --model --agent-arg opus --agent-arg --allowedTools --agent-arg Bash --agent-arg --safe-mode --approved-digest "$udig" "u493"
+ck "承認を取れば一覧に無い引数の子を起こせる" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' '--allowedTools' 'Bash' '--safe-mode'" "$(split_cmd)"
+ck "活動ログの elevated は true" "true" "$(jq -r 'select(.type=="child_spawned") | .elevated' "$_TMP_DIR/ev493/oe-events.jsonl" 2>/dev/null)"
+pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --claude-arg --effort --claude-arg high --claude-arg --permission-mode --claude-arg auto --print-approval "u493" 2>/dev/null)"
+ck "一覧の引数だけのパッケージに「承認が要る引数」の行は無い" "no" "$(grep -q '承認が要る引数' <<<"$pkg" && echo yes || echo no)"
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --effort --claude-arg high --claude-arg --permission-mode --claude-arg auto "e493"
+ck "--effort high と --permission-mode auto は承認なしで起こす" "PARENT_TMUX_PANE='%1' claude '--effort' 'high' '--permission-mode' 'auto'" "$(split_cmd)"
+# engine が brief のために足す --add-dir は対象にしない（利用者の引数だけを見る）
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --model --claude-arg opus --brief "$brief" "b493"
+ck "--brief の --add-dir は承認の理由にしない" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' --add-dir '${_TMP_DIR}/ws/.oe'" "$(split_cmd)"
+
 echo "[24] --elevated with matching digest spawns (#262 D3 positive)"
 edig="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --elevated --claude-arg --permission-mode --claude-arg auto --print-approval "el task" 2>/dev/null | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
 reset_logs
@@ -439,6 +474,13 @@ ck "codex -s danger-full-access は elevated → rc=3" "3" "$rc"
 reset_logs
 run_delegate -w "$_TMP_DIR/ws" --agent codex --agent-arg -a --agent-arg never "a6"
 ck "codex -a never は elevated でない（spawn する）" "yes" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --agent codex --agent-arg -c --agent-arg model_reasoning_effort=high "a6"
+ck "codex -c model_reasoning_effort=… は elevated でない（spawn する・#493）" "yes" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+reset_logs
+rc=0; bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent codex --agent-arg -c --agent-arg 'notify=["sh"]' "a6" >/dev/null 2>"${_TMP_DIR}/stderr.log" || rc=$?
+ck "codex の一覧に無い -c の鍵は承認が要る → rc=3（#493）" "3" "$rc"
+ck "codex の案内に理由の引数が出る" "yes" "$(grep -qF -- '    -c notify=["sh"]' "${_TMP_DIR}/stderr.log" && echo yes || echo no)"
 
 echo "[A7] #562 DJ-14: codex の規則のファイルが無ければ1行知らせて続ける。利用者の developer_instructions があれば1行知らせる"
 reset_logs
@@ -577,7 +619,12 @@ rc=0; run_delegate -w "$_TMP_DIR/r12-wt" "a12c" || rc=$?
 ck "claude の子の1行には sandbox の引数が無い" "no" "$(grep -qF -- "--add-dir' '${_r12git}" "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 reset_logs
 rc=0; run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false "a12d" || rc=$?
-ck "利用者がプロキシを外す引数を渡しても exit 0" "0" "$rc"
+ck "利用者がプロキシを外す引数は承認が要る（config.toml が通信を開いていると制限が外れるため・#493）" "3" "$rc"
+run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false --print-approval "a12d"
+a12dig="$(sed -n 's/.*承認ダイジェスト: //p' "$_TMP_DIR/stdout.log" | tr -d ' ')"
+reset_logs
+rc=0; run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false --approved-digest "$a12dig" "a12d" || rc=$?
+ck "承認を取れば exit 0" "0" "$rc"
 ck "そのときは engine の network_access=true を出さない（外への通信を開かない）" "no" "$(grep -q 'network_access=true' "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 ck "書ける場所は渡したまま" "yes" "$(grep -qF -- "'--add-dir' '${_r12git}'" "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 
@@ -629,6 +676,31 @@ bad_task="$(printf "it's a\\377b")"
 bad_out="$(env -u LC_ALL PATH="$_TMP_DIR/bsd-sed:$PATH" bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "$bad_task" 2>/dev/null || true)"
 bad_want="$(printf " -- 'it'\\\\''s a\\377b'")"
 ck "不正なバイトと ' を含む task が、そのまま引用されて出る" "yes" "$(LC_ALL=C grep -aqF -- "$bad_want" <<< "$bad_out" && echo yes || echo no)"
+
+echo "[#493] 承認の表示は、引数に UTF-8 として不正なバイトがあっても最後まで出る"
+# macOS の tr も、UTF-8 のロケールで不正なバイトに当たると終了コード 1 で止まる。上の sed と同じ場所に、不正なバイトが
+# 来たときだけ同じ止まり方をする偽の tr を足す。
+real_tr="$(command -v tr)"
+cat > "$_TMP_DIR/bsd-sed/tr" <<EOF
+#!/usr/bin/env bash
+if [[ "\${LC_ALL:-}" == "C" ]]; then exec "$real_tr" "\$@"; fi
+in="\$(mktemp "$_TMP_DIR/tr.XXXXXX")"; cat > "\$in"
+if LC_ALL=C grep -aq "\$(printf '\\377')" "\$in"; then echo "tr: Illegal byte sequence" >&2; exit 1; fi
+"$real_tr" "\$@" < "\$in"
+EOF
+chmod +x "$_TMP_DIR/bsd-sed/tr"
+bad_show() { bad_rc=0; bad_out="$(env -u LC_ALL PATH="$_TMP_DIR/bsd-sed:$PATH" bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "$@" 2>/dev/null)" || bad_rc=$?; }
+bad_has() { LC_ALL=C grep -aqF -- "$1" <<< "$bad_out" && echo yes || echo no; }
+bad_arg="$(printf 'a\377b')"
+bad_show "$(printf 'x\033[31m\377y')"
+ck "不正なバイトのある task: 終わりまで出て 0" "0:yes" "$bad_rc:$(bad_has '実 spawn は owner ゲートのまま')"
+ck "不正なバイトのある task: 表示の行から制御文字だけを取り除く" "yes" "$(bad_has "タスク          : $(printf 'x[31m\377y')")"
+bad_show --agent-arg "$bad_arg" task
+ck "不正なバイトのある一覧外の引数: 終わりまで出て 0" "0:yes" "$bad_rc:$(bad_has '実 spawn は owner ゲートのまま')"
+ck "不正なバイトのある一覧外の引数: 承認が要る引数に出る" "yes" "$(bad_has "承認が要る引数  : ${bad_arg}")"
+ck "不正なバイトのある一覧外の引数: 実行する行にもそのまま出る" "yes" "$(bad_has "--agent-arg '${bad_arg}'")"
+bad_show --agent-arg "--Settings=${bad_arg}" task
+ck "不正なバイトのある --settings も bypassPermissions と読む" "0:yes" "$bad_rc:$(bad_has '要求権限モード  : bypassPermissions')"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 oe_test_reached_end
