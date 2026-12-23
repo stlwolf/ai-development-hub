@@ -3,7 +3,7 @@ id: "01MAC05RF4P5A7NWH34CSDP774"
 title: "#821 終えた子の lease を閉じ、残っている lease を掃除できるようにする — 作業の記録"
 date: 2026-12-21
 type: episode
-status: draft
+status: stable
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/821"
@@ -14,6 +14,19 @@ related:
   - type: reference
     ref: "projects/orchestration-engine/docs/plans/2026-12-21-plan-821-close-finished-child-lease.md"
     reason: "この記録に対応する plan"
+  - type: reference
+    ref: "projects/orchestration-engine/docs/decisions/2026-12-24-decision-821-machine-checked-finish.md"
+    reason: "この作業から昇格した決定"
+promotion:
+  - subject: "終えた子は親が明示して閉じ、閉じてよいかはスクリプトが検証する。検証を飛ばす指定は作らない"
+    verdict: required
+    ref: "本文: P4: owner の答えで範囲を絞った（2026-12-23）"
+  - subject: "検証のコードは、読めない・空・欠けた材料を「無い」と読みやすい"
+    verdict: required
+    ref: "本文: P6: PR のレビュー（Copilot・2026-12-23）"
+  - subject: "ペインは拍動でなくプロセスの端末から引く"
+    verdict: not-required
+    ref: "本文: P5: 実装（2026-12-23）"
 tags: [orchestration, supervisor, delegation, lease, recovery, episode]
 ---
 
@@ -188,10 +201,41 @@ owner が第5版の plan を承認し、狭めた範囲の確定版を issue に
 | 空や読めない記録を「lease が無い」と報告する | ファイルが無いときだけ「無い」とする |
 | 検証できない子を `oe lease close` で閉じるよう案内している | 閉じずに理由を owner に伝える、と直した |
 
-最後の1件は、実装SO の「worktree を先に消すと検証できない」を直したときに、自分で足した逃げ道だった。owner が決めた「検証を飛ばす道を作らない」を、コードでは守り、手順の文で破っていた。
+最後の1件は、実装SO の「worktree を先に消すと検証できない」を直したときに、自分で足した逃げ道だった。plan の DJ-4（検証しない `oe lease close` を手順から案内しない）を、手順の文で破っていた。
 
 実装SO で「読めないものを無いと読む」穴を直したあとにも、同じ種類の穴が残っていた（件数の相殺・プロセス名・空の記録）。
 
 - `test_lease_finish` は bash 3.2 と 5.2 で217件ずつ通った。本物の `claude` と `codex` も、もう一度1つずつ閉じた。
 - 本物の記録への `--check` は、#764 の PR がマージされて通るようになったほかは、前回と同じ結果で、記録は変わらなかった。
 - 全テスト63本を流し直し、62本が通った。残りの `test_oe_register.sh` は、master と同じ5件の失敗である。
+
+## 振り返り（closure・2026-12-24）
+
+達成度: 達成（owner が 2026-12-23 に絞った範囲に対して）。tier は heavy（方針の転回・外部レビュー・棄却した案がある）。
+
+**次の消費者**: マージのあとに残っている子の lease を閉じる担当と、`finish` に条件を足す担当。
+
+### 事実・失敗
+
+- 機械で確かめるべき「作業が終わったか」が文書の決まりに残っていた。設計SO を3周しても挙がらず、owner の答えで分かった。`本文: P4: owner の答えで範囲を絞った（2026-12-23）`
+- 自分で足した手順の文が、plan で案内しないと決めた `oe lease close` を案内していた。`本文: P6: PR のレビュー（Copilot・2026-12-23）`
+- #765 を、作業が残っている例として誤って使い続けた。`本文: P4: owner の答えで範囲を絞った（2026-12-23）`
+- 設計の初版は「プロセスが動いていない」を「作業を終えた」の手がかりにしていて、自動で閉じる案ごと撤回した。プロンプトの渡し方の誤りで出し直した回と、Codex の最後の「止めるべき」を採らなかった理由も、同じ節にある。`本文: P3: 設計SO（2026-12-21）`
+- 代替案の探索は、Cursor のログイン切れで1レーンだけの結果である。`本文: P2: ゼロベースの代替探索（2026-12-21）`
+- 実装のレビューで、読めないものを「無い」と読む穴が見つかった。採らなかった3件の理由も表にある。`本文: P5: 実装（2026-12-23）`
+
+### 昇格の判定
+
+- 終えた子は親が明示して閉じ、閉じてよいかはスクリプトが検証する。検証を飛ばす指定は作らない: `required`。自動で閉じる案・文書に任せる案と比べて決めたもので、覆すには同じ議論が要る。同じ PR の `2026-12-24-decision-821-machine-checked-finish.md` に入れた。`本文: P4: owner の答えで範囲を絞った（2026-12-23）`
+- 検証のコードは、読めない・空・欠けた材料を「無い」と読みやすい: `required`。2回のレビューで続けて見つかった型なので、knowledge item `01MAHQ4NM07B2YS1Y6B9B2G77C` に収穫した。`本文: P6: PR のレビュー（Copilot・2026-12-23）`
+- ペインは拍動でなくプロセスの端末から引く: `not-required`。理由はコードのコメントと plan にあり、実物を見れば決まる。`本文: P5: 実装（2026-12-23）`
+
+### 残課題の行き先
+
+- 閉じ忘れの知らせ・一覧と一括の掃除・`oe recover` の終了コード・起動に失敗した子の lease・親の lease のロック: 後に回すことを [#821 の確定版（2026-12-23）](https://github.com/stlwolf/ai-development-hub/issues/821#issuecomment-7990137650) に書いた。#821 を閉じるときに、別の issue にするかを owner が決める。
+- 残っている子の lease を閉じること: マージのあと、owner の承認を受けて行う。#821 で扱う。
+- 残っている子のうち `finish` で閉じられないもの（ラベルに番号が無い子・開いた統括から親子をたどれない子）: 一覧と一括の掃除と同じ扱いで、#821 を閉じるときに owner が決める。それまでは開いたまま残る。
+- `oe recover` が終えた子のペインを1件ずつ引いて遅いこと: `oe recover` の終了コードと同じ行き先にする。
+- decision #577 の D4 が決めた gc を `oe-handoff` が呼んでいないこと: #821 の範囲の外なので、着地のコメントに起票の案として書く。
+- 振り返りの確認（Codex gpt-6.2-sol・50秒・道具の障害は not_observed）の指摘4点は、この節・plan・decision に反映した。
+- `test_oe_register.sh` の5件の失敗: 前から master にある。原因は調べていない。着地のコメントに起票の案として書く。
