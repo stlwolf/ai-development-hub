@@ -4062,6 +4062,20 @@ class BodyWeights(unittest.TestCase):
             ("優先度の高い入れ子の規則は、あとの宣言に負けない",
              "<style>.x { @media print { &:hover { font-family: var(--font-body) } } font-family: var(--font-mono); font-weight: 500 }</style>",
              ".x の規則の font-weight: 500"),
+            # ブラウザが捨てる宣言は、前の太さを消さない
+            ("大きさとフォントの無い font", "<style>.x { font-weight: 500; font: italic; }</style>", ".x の規則の font-weight: 500"),
+            ("大きさのあとの数", "<style>.x { font-weight: 500; font: 16px 700 var2; }</style>", ".x の規則の font-weight: 500"),
+            ("all の知らない値", "<style>.x { font-weight: 500; all: nonsense; }</style>", ".x の規則の font-weight: 500"),
+            # 優先される強さが読み切れない入れ子の規則は、どちらが勝つ場合も見る
+            ("入れ子の @layer",
+             "<style>.x { font-family: var(--font-body); @layer fonts { font-family: var(--font-mono); font-weight: 500 } }</style>",
+             ".x @layer fonts の規則の font-weight: 500"),
+            ("入れ子の :where()",
+             "<style>.x { &:where(.y) { font-family: var(--font-mono); font-weight: 500 } font-family: var(--font-body) }</style>",
+             ".x &:where(.y) の規則の font-weight: 500"),
+            ("クラスの多い選び方は、あとの少ない選び方に負けない",
+             "<style>.x { &.y.z { font-family: var(--font-body) } &.y { font-family: var(--font-mono); font-weight: 500 } }</style>",
+             ".x &.y の規則の font-weight: 500"),
             ("var() の中の空白", "<style>.x { font-family: var( --font-body ); font-weight: 500 }</style>", ".x の規則の font-weight: 500"),
             ("var() の中の空白（等幅）", "<style>.x { font: 700 1em var( --font-mono , monospace) }</style>", ".x の規則の font: 700"),
         ]
@@ -4113,6 +4127,7 @@ class BodyWeights(unittest.TestCase):
             # 入れ子の条件を満たすときも満たさないときも、読み込んだ太さで描く
             "<style>.x { font-family: var(--font-mono); font-weight: 500; &:hover { font-family: var(--font-mono) } }</style>",
             "<style>.x { font-family: var(--font-mono); font-weight: 500; &.y { font: 700 1em var(--font-body) } }</style>",
+            "<style>.x { &:not(.y), &:nth-child(2n + 1), &[hidden], .dark &, & b { font: 500 1em var(--font-mono) } font-weight: 700 }</style>",
             "<style>.x { font-family: var(--font-mono); @media print { font-weight: 500 } &:hover { font-weight: 500 } }</style>",
             "<style>.x { @media print { font-family: var(--font-mono); font-weight: 500 !important } }</style>",
             # 名前の先頭が同じだけの、ほかの変数

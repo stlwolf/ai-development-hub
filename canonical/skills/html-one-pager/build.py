@@ -711,16 +711,35 @@ def _css_outside(text):
     return "".join(out)
 
 
-def _same_element(prelude):
-    """入れ子の規則の前置きが、外側の規則と同じ要素を選ぶか。@media などの条件は同じ要素、& span や &::before は別の要素とみなす。
+def _own_selectors(prelude):
+    """入れ子の規則の選び方のうち、外側の規則と同じ要素を選ぶものを並べて返す。& span や &::before は別の要素とみなす。
     別の要素に書いたフォントは、外側の規則の太さが付く要素のフォントを変えない。"""
-    if prelude.startswith("@"):
-        return bool(_CONDITION_RE.match(prelude))
-    for selector in _css_outside(prelude).split(","):
-        subject = re.split(r"[\s>+~]+", selector.strip())[-1]
+    own, at = [], 0
+    for masked in _css_outside(prelude).split(","):
+        subject = re.split(r"[\s>+~]+", masked.strip())[-1]
         if "&" in subject and not _PSEUDO_ELEMENT_RE.search(subject):
-            return True
-    return False
+            own.append(prelude[at:at + len(masked)].strip())
+        at += len(masked) + 1
+    return own
+
+
+def _same_element(prelude):
+    """入れ子の規則が、外側の規則と同じ要素に宣言を足すか。@media などの条件は同じ要素である。"""
+    return bool(_CONDITION_RE.match(prelude) if prelude.startswith("@") else _own_selectors(prelude))
+
+
+def _raised(prelude):
+    """同じ要素を選ぶ入れ子の規則が、外側の規則より優先される強さを返す。同じなら 0、&:hover や .dark & のように足したクラス・
+    疑似クラス・属性があればその数。@layer や :where() や id など、この読み方で決めないものは None。"""
+    if prelude.startswith("@"):
+        return None if prelude.lower().startswith("@layer") else 0
+    counts = set()
+    for selector in _own_selectors(prelude):
+        selector = re.sub(r"\[[^\[\]]*\]|:(?:nth-[\w-]+|lang|dir)\([\w\s+-]*\)", ".x", selector)
+        selector = re.sub(r":(?:not|is|has)\(\s*((?:[.:][\w-]+)+)\s*\)", r"\1", selector)
+        simple = re.fullmatch(r"(?:(?:[.:][\w-]+)+[\s>+~]+)*(?:[.:][\w-]+)*&(?:[.:][\w-]+)*", selector)
+        counts.add(len(re.findall(r"[.:]", selector)) if simple else None)
+    return counts.pop() if len(counts) == 1 else None
 
 
 def _font_word(word):
@@ -747,13 +766,14 @@ def _font_word(word):
 
 def font_shorthand(value):
     """font の一括の指定から (太さの文字か None, フォントの並びか None) を返す。どちらも、書いていなければ None。
+    大きさかフォントが無いなど、ブラウザが宣言ごと捨てる値なら None を返す。
     var() や calc() のために太さが決まらないときは、その語（全体が決まらなければ値の全体）を太さの文字として返す。"""
     value = re.sub(r"\s*/\s*", "/", _IMPORTANT_RE.sub("", value).strip())
     if value.lower() in _CSS_WIDE + _SYSTEM_FONTS:
         return None, None
     words = [value[m.start():m.end()] for m in re.finditer(r"\S+", _css_outside(value))]
     if not words:
-        return None, None
+        return None
     # フォントの名前の前までを読む。大きさが決まればその次の語から、決まらなければ、名前の語・コンマのある語・最後の語のうち
     # 最初に来るものからが、フォントの並びである
     before, sized = [], False
@@ -766,6 +786,9 @@ def font_shorthand(value):
             sized = True
             break
     family = " ".join(words[len(before):])
+    if not _CSS_VAR_RE.search(value) and (not sized or re.match(r"[+-]?[\d.]", family)
+                                          or len([k for k, _ in before if k == "weight"]) > 1):
+        return None
     unknown = [w for k, w in before if k == "unknown"]
     # 太さは1つしか書けないので、数か名前で書いてあれば、ほかの var() は太さでない
     weight = next((w for k, w in before if k == "weight"), None)
@@ -792,24 +815,35 @@ def _loaded_font(family, body_font, mono_font):
 def _font_states(path, decls, states, depth, font_of):
     """1つの規則の宣言を順に当てて、その要素が描かれうる (フォント, 太さの宣言か None, フォントの強さ, 太さの強さ) の並びを返す。
     states は当てる前の並び。太さの宣言は (前置きの並び, 性質の名前, 値, 太さの文字)。強さは (!important か, depth) で、
-    弱い宣言は、先に書いた強い宣言に勝てない。depth は &:hover のように条件を足した選び方の入れ子の深さ（優先度が高い）。
-    入れ子の規則は、条件を満たさないとき（前の並び）と満たすとき（中の宣言も当てた並び）の両方を残す。"""
+    弱い宣言は、先に書いた強い宣言に勝てない。depth は、入れ子の選び方に足した条件の数（_raised）の合計である。
+    入れ子の規則は、条件を満たさないとき（前の並び）と満たすとき（中の宣言も当てた並び）の両方を残す。優先される強さが
+    決まらない入れ子の規則は、フォントと太さのそれぞれで、どちらが勝つ場合も残す（見逃さない側に倒す）。"""
     for prop, value in decls:
         if prop in (_NESTED_FONT, _NESTED_RULE):
             prelude, inner = value
-            raised = prelude != "&" and not prelude.startswith("@")
-            met = _font_states(path + (prelude,), inner, states, depth + raised, font_of)
-            states = met if prelude == "&" else list(dict.fromkeys(states + met))
+            raised, inside = _raised(prelude), path + (prelude,)
+            if raised is None:
+                either = states + [s for d in (depth, depth + 1000) for s in _font_states(inside, inner, states, d, font_of)]
+                fonts = dict.fromkeys((font, rank) for font, _, rank, _ in either)
+                weights = dict.fromkeys((decl, rank) for _, decl, _, rank in either)
+                states = [(font, decl, fr, dr) for font, fr in fonts for decl, dr in weights]
+            else:
+                met = _font_states(inside, inner, states, depth + raised, font_of)
+                states = met if prelude == "&" else list(dict.fromkeys(states + met))
             continue
         if prop not in _FONT_RESET_PROPS + ("font-weight",):
             continue
         rank = (bool(_IMPORTANT_RE.search(value)), depth)
         text = _IMPORTANT_RE.sub("", value).strip()
-        weight, family = font_shorthand(text) if prop == "font" else (None, None)
-        if prop == "font-weight":
-            weight = text
-        elif prop == "font-family":
-            family = text
+        weight = text if prop == "font-weight" else None
+        family = text if prop == "font-family" else None
+        if prop == "font":
+            parsed = font_shorthand(text)
+            if parsed is None:  # ブラウザが捨てる宣言は、前のフォントと太さを変えない
+                continue
+            weight, family = parsed
+        elif prop == "all" and text.lower() not in _CSS_WIDE and not _CSS_VAR_RE.search(text):
+            continue
         new_font = font_of(family)
         new_decl = (path, prop, value, weight) if weight and weight.lower() not in _CSS_WIDE else None
         after = []
