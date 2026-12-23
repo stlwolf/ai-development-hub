@@ -617,7 +617,12 @@ rc=0; run_delegate -w "$_TMP_DIR/r12-wt" "a12c" || rc=$?
 ck "claude の子の1行には sandbox の引数が無い" "no" "$(grep -qF -- "--add-dir' '${_r12git}" "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 reset_logs
 rc=0; run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false "a12d" || rc=$?
-ck "利用者がプロキシを外す引数を渡しても exit 0" "0" "$rc"
+ck "利用者がプロキシを外す引数は承認が要る（config.toml が通信を開いていると制限が外れるため・#493）" "3" "$rc"
+run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false --print-approval "a12d"
+a12dig="$(sed -n 's/.*承認ダイジェスト: //p' "$_TMP_DIR/stdout.log" | tr -d ' ')"
+reset_logs
+rc=0; run_delegate -w "$_TMP_DIR/r12-wt" --agent codex --agent-arg -c --agent-arg features.network_proxy.enabled=false --approved-digest "$a12dig" "a12d" || rc=$?
+ck "承認を取れば exit 0" "0" "$rc"
 ck "そのときは engine の network_access=true を出さない（外への通信を開かない）" "no" "$(grep -q 'network_access=true' "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 ck "書ける場所は渡したまま" "yes" "$(grep -qF -- "'--add-dir' '${_r12git}'" "$_TMP_DIR/logs/split-command.log" && echo yes || echo no)"
 

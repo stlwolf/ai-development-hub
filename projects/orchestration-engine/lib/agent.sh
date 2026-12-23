@@ -377,7 +377,8 @@ _oe_agent_claude_safe_len() {
 
 # _oe_agent_codex_safe_len <残りの個数> <引数> <次の引数> — 上と同じことを codex の引数で見る。引数は _oe_agent_codex_norm を通したもの。
 #   -c / --config は鍵と値の組で見る。鍵の中には notify・mcp_servers・hooks のように、コマンドを走らせるものがある。
-#   features.network_proxy.enabled は false だけを通す（engine がネットワークの指定を出さなくなり、sandbox は外へ通信しないまま）。
+#   ネットワークの鍵（features.network_proxy.*・sandbox_workspace_write.*）は、値が false でも入れない。利用者の引数にあると
+#   engine がネットワークの指定を出さなくなり、利用者の config.toml が通信を開いていれば、プロキシの制限なしで外へ通信できる。
 _oe_agent_codex_safe_len() {
   local val
   _OE_AGENT_SAFE_LEN=0
@@ -397,7 +398,6 @@ _oe_agent_codex_safe_len() {
         model|model_reasoning_effort) _OE_AGENT_SAFE_LEN=2 ;;
         approval_policy) case "$val" in on-request|never) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
         sandbox_mode) case "$val" in read-only|workspace-write) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
-        features.network_proxy.enabled) [ "$val" != "false" ] || _OE_AGENT_SAFE_LEN=2 ;;
       esac ;;
   esac
 }

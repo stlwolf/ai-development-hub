@@ -311,7 +311,7 @@ ck "一覧の引数だけなら何も出さない" "" "$(oe_agent_unlisted_args 
 echo "[#493] codex: 安全と分かっている引数の一覧に無い引数は elevated にする"
 for a in "--yolo" "--dangerously-bypass-approvals-and-sandbox" "--dangerously-bypass-hook-trust" "-s danger-full-access" "-sdanger-full-access" \
   "-c sandbox_mode=danger-full-access" "-c mcp_servers.x.command=sh" "-c notify=[x]" "-c hooks.x=1" "-cnotify=[x]" "--config=notify=[x]" \
-  "-c sandbox_workspace_write.network_access=true" "-c features.network_proxy.enabled=true" "-c developer_instructions=x" "-c model" "-c" "-m" \
+  "-c sandbox_workspace_write.network_access=true" "-c features.network_proxy.enabled=true" "-c features.network_proxy.enabled=false" "-c sandbox_workspace_write.network_access=false" "-c developer_instructions=x" "-c model" "-c" "-m" \
   "-c approval_policy=other" "-a other" "--profile x" "-p x" "--enable x" "--add-dir /tmp/x" "--remote ws://127.0.0.1:1" "--no-such-flag-yet" "exec"; do
   # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
   ck "codex [$a] は elevated" yes "$(codex_elev $a)"
@@ -319,7 +319,7 @@ done
 for a in "" "-m gpt-5" "-mgpt-5" "-m=gpt-5" "--model gpt-5" "--model=gpt-5" "-c model=gpt-5" "-cmodel=gpt-5" "--config=model=gpt-5" \
   "-c model_reasoning_effort=high" "--config model_reasoning_effort=high" \
   "-a never" "-anever" "-a on-request" "--ask-for-approval=on-request" "-s read-only" "-sworkspace-write" "--sandbox=workspace-write" \
-  "--approve-for-me" "-c approval_policy=never" "-c features.network_proxy.enabled=false"; do
+  "--approve-for-me" "-c approval_policy=never"; do
   # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
   ck "codex [$a] は elevated でない" no "$(codex_elev $a)"
 done

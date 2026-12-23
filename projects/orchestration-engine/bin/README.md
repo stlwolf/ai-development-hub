@@ -119,7 +119,7 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
   | エージェント | 承認なしで渡せる引数 |
   |---|---|
   | claude | `--model`・`--effort`・`--name`（`-n`）・`--append-system-prompt`、値が `default`・`manual`・`plan`・`acceptEdits`・`auto`・`dontAsk` の `--permission-mode` |
-  | codex | `-m`・`--approve-for-me`、値が `on-request`・`never` の `-a`、値が `read-only`・`workspace-write` の `-s`、`-c` の `model`・`model_reasoning_effort`・`approval_policy`（値は `-a` と同じ）・`sandbox_mode`（値は `-s` と同じ）・`features.network_proxy.enabled=false` |
+  | codex | `-m`・`--approve-for-me`、値が `on-request`・`never` の `-a`、値が `read-only`・`workspace-write` の `-s`、`-c` の `model`・`model_reasoning_effort`・`approval_policy`（値は `-a` と同じ）・`sandbox_mode`（値は `-s` と同じ）。ネットワークの鍵（`features.network_proxy.*`・`sandbox_workspace_write.*`）は、値が `false` でも承認が要る |
 
 - 承認が要る引数の例（claude）: `--allowedTools`・`--mcp-config`・`--plugin-dir`・`--settings`・`--setting-sources`・`--safe-mode`・`--dangerously-skip-permissions`・`--add-dir`（足したディレクトリの `.claude/` から skill・subagent・有効な plugin を読むため）・裸の語（サブコマンドにもなるため）。値を取る引数に値が無いか、値が `-` で始まるときも承認を求める
 - 承認ダイジェストは `agent` と `agent_args` を含む（claude の承認で codex を起こす差し替えは不一致で止まる）

@@ -60,8 +60,7 @@ usage: oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent 
                       安全と分かっている引数の一覧に無いものを1つでも渡すと elevated 扱い（#493）。一覧は
                       claude が --model・--effort・--name（-n）・--append-system-prompt・--permission-mode（bypassPermissions 以外）、
                       codex が -m・-a（on-request / never）・-s（read-only / workspace-write）・--approve-for-me と、
-                      -c の model・model_reasoning_effort・approval_policy・sandbox_mode（値は -a・-s と同じ）・
-                      features.network_proxy.enabled=false
+                      -c の model・model_reasoning_effort・approval_policy・sandbox_mode（値は -a・-s と同じ）
   --reason <text>     承認パッケージに載せる理由（1行・#262 elevated 承認ハンドシェイク用）。
   --elevated          この子を elevated（本番 / 機微アクセス等）と宣言する。宣言すると実 spawn は
                       owner 承認済みダイジェスト（--approved-digest）を必須にする（無ければ exit 3）。
