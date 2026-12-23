@@ -82,7 +82,9 @@ echo "x" > "$tmp_keep"
 cleanup_files() {
   rm -f "$tmp_target_1" "$tmp_target_2" "$tmp_keep"
 }
-trap cleanup_files EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup_files; oe_test_exit' EXIT
 
 oe_cleanup
 
@@ -132,6 +134,7 @@ assert_eq "reviewer rsid_b inputs removed"   "false" "$( [[ -e "/tmp/oe-${rsid_b
 assert_eq "reviewer rsid_b log removed"      "false" "$( [[ -e "/tmp/oe-${rsid_b}-reviewer.log" ]] && echo true || echo false )"
 
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

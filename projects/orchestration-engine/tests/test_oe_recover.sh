@@ -31,7 +31,9 @@ VALIDATE="$PROJECT_DIR/scripts/validate-lease.sh"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
 # #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb を入口 bin/oe 越しの呼び出しに差し替える（既定では何も変えない）。
 # shellcheck source=fixtures/via-entry.sh
@@ -670,4 +672,5 @@ fi
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

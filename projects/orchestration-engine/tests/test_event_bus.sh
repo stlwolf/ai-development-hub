@@ -18,7 +18,9 @@ _TMP_DIR="$(mktemp -d)"
 # （外さないと oe-register root などが本物の置き場に lease を作る）。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"
 export OE_DELEGATE_STATE_DIR="$_TMP_DIR/oe-delegate"
 export OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
@@ -343,4 +345,5 @@ ck "read 側で畳めば受領は 1 件" "1" \
   "$(jq -rs '[.[] | select(.type=="prompt_received") | .nonce] | unique | length' "$EVENTS")"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

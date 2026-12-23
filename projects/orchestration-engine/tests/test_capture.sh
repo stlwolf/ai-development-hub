@@ -384,7 +384,9 @@ assert_eq "別 pane は別パス（同一 session でも衝突しない）" \
 echo ""
 echo "=== #114/#98: _oe_scan_log_file ==="
 _SCAN_TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$_SCAN_TMPDIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_SCAN_TMPDIR"; oe_test_exit' EXIT
 
 echo "-- ファイル不在 → OE_SCAN_* 空・return 0（cleanup と race しても無害） --"
 _rc=0
@@ -417,6 +419,7 @@ assert_eq "エコー行は EXIT 非検出" "" "$OE_SCAN_EXIT_CODE"
 # --- サマリ ---
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

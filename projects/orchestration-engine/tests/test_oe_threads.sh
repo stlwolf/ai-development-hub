@@ -21,7 +21,9 @@ VERB="$SCRIPT_DIR/../bin/oe-threads"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$_TMP"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP"; oe_test_exit' EXIT
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
@@ -431,4 +433,5 @@ ncc "  --all: turbo が混ざらない"        "$OUT" "turbo"
 # ============================================================================
 echo ""
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]] || exit 1

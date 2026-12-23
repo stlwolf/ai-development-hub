@@ -20,7 +20,9 @@ OE_VITALS="$PROJECT_DIR/bin/oe-vitals"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 # #577 PR-4: oe-vitals は統括の lease の記録を先に読む。本物の置き場を読まないよう一時ディレクトリへ向ける
 # （[25] まではこの中に lease が無いので、board のペインで判定する。lease の場面は tests/test_lease_handoff.sh が見る。
 # 統括が複数いるときに board から統括の lease を選ぶ場面は [26] が見る・#671）。
@@ -724,4 +726,5 @@ ckc "陽性対照: tmux のサーバが分かれば同じ足場で context を�
 ncc "陽性対照: tmux のサーバが分かれば言わない" "$OUT" "context% は判定していない"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

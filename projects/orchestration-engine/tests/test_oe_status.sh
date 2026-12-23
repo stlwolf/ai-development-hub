@@ -12,7 +12,9 @@ OE_STATUS="${SCRIPT_DIR}/../bin/oe-status"
 # --- 隔離した data dir（engine fixtures） ---
 FX="$(mktemp -d)"
 mkdir -p "${FX}/audit" "${FX}/state"
-trap 'rm -rf "$FX" "${PATHBIN:-/nonexistent-xyz}"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$FX" "${PATHBIN:-/nonexistent-xyz}"; oe_test_exit' EXIT
 export OE_DATA_DIR="$FX"
 # #717: 引数なしの oe-status の DELEGATE 区画は、PATH の tmux の全ペインと HOME の下の登記を読む
 # （bin/oe-status の _oe_status_delegate_section・lib/delegate-registry.sh）。本物の tmux と登記を読まないよう、
@@ -133,4 +135,5 @@ ck "DELEGATE は degrade 注記" "yes" "$(printf '%s\n' "$degrade_out" | grep -q
 
 echo ""
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
+oe_test_reached_end
 [[ "$fail" -eq 0 ]]

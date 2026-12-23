@@ -9,7 +9,9 @@ export PROJECT_DIR
 
 _TMP_DIR="${SCRIPT_DIR}/.tmp_test_audit_$$"
 mkdir -p "$_TMP_DIR/audit"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 OE_DATA_DIR="$_TMP_DIR"
 export OE_DATA_DIR
@@ -67,6 +69,7 @@ fi
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

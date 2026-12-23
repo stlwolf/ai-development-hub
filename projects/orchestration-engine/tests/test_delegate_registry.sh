@@ -14,7 +14,9 @@ LIB="${SCRIPT_DIR}/../lib/delegate-registry.sh"
 # 消しにいく唯一のテストになる。したがってここで fail-fast する（#270）。
 _TMP_ROOT="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 [[ -n "$_TMP_ROOT" && -d "$_TMP_ROOT" ]] || { echo "FATAL: temp root is not a directory" >&2; exit 1; }
-trap 'rm -rf "$_TMP_ROOT"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_ROOT"; oe_test_exit' EXIT
 export OE_DELEGATE_STATE_DIR="${_TMP_ROOT}/oe-delegate"
 export OE_PANE_ISSUE_DIR="${_TMP_ROOT}/pane-issue"
 mkdir -p "$OE_DELEGATE_STATE_DIR" "$OE_PANE_ISSUE_DIR" || { echo "FATAL: cannot create isolated dirs" >&2; exit 1; }
@@ -273,4 +275,5 @@ oe_reg_set_label "%21" "" "/ws" 2>/dev/null; r=$?
 ck "label が空なら rc 2" "2" "$r"
 
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
+oe_test_reached_end
 [[ "$fail" -eq 0 ]]

@@ -21,7 +21,9 @@ _TMP_DIR="$(mktemp -d)"
 # 指す）を読まないよう、一時ディレクトリへ向け、セッションの lease の環境も外す。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset OE_LEASE_ID OE_GENERATION CLAUDE_PID CLAUDE_CODE_SESSION_ID 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/lib" "$_TMP_DIR/pathbin" "$_TMP_DIR/logs"
 
 # oe-select をテスト用 bin/ にコピー。lib/ は実体を symlink（delegate-registry.sh を共有）。
@@ -367,4 +369,5 @@ ck "fzf rc0+空 → exit 130" "130" "$rc"
 ck "送信されない（oe-send log なし）" "no" "$( [[ -e "$_TMP_DIR/logs/oe-send-args.log" ]] && echo yes || echo no )"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

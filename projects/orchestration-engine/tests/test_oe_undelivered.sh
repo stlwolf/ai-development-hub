@@ -19,7 +19,9 @@ OE_UNDELIVERED="$PROJECT_DIR/bin/oe-undelivered"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 # --- stub tmux (%59 %66 alive・他は gone) + wez (呼出記録) ---
 STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
@@ -406,4 +408,5 @@ ck  "seen は通知した 1 件だけ（判定不可の行を焼かない）" "1
 ckc "seen に焼かれたのは 12:06 の行" "$(cat "$EVDIR/oe-undelivered/seen")" "2026-07-02T12:06:00+00:00"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

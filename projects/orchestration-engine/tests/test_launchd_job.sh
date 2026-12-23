@@ -33,7 +33,9 @@ t() { local n="$1"; shift; if "$@"; then ok "$n"; else ng "$n"; fi; }
 eqv() { if [ "$2" = "$3" ]; then ok "$1"; else ng "$1" "want [$3] got [$2]"; fi; }
 
 _TMP="$(mktemp -d)"
-trap 'rm -rf "$_TMP"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP"; oe_test_exit' EXIT
 REAL_UID="$(id -u)"
 # shellcheck disable=SC2016  # 子の bash が展開する
 REAL_HOME="$(bash -c '. "$1"; _oe_lj_real_home' _ "$LIB")"
@@ -625,4 +627,5 @@ eqv "本物の plist の要約値" "$(real_sum)" "$REAL_SUM_BEFORE"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

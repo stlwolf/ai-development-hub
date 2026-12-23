@@ -17,7 +17,9 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 unset OE_SANITIZE_MAX_CP
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"; mkdir -p "$OE_EVENT_DIR"
 EVENTS="$OE_EVENT_DIR/oe-events.jsonl"
 
@@ -439,4 +441,5 @@ ck "overview 壊れた記録: exit 0" "0" "$rc"
 ck "overview 壊れた記録: 直近の送信は 判定不可" "判定不可" "$(row_of "$RB_OV" "BAD-NONCE-NUM" | awk '{print $3}')"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

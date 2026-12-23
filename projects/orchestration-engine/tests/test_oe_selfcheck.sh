@@ -15,7 +15,9 @@ OE_SELFCHECK="$PROJECT_DIR/bin/oe-selfcheck"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
@@ -144,4 +146,5 @@ ck  "0 件は indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
 ckc "0 件と言う" "$(pb "$NOW" | jq -r .detail)" "sidecar が 0 件"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

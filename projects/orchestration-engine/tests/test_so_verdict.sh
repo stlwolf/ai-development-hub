@@ -5,7 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../lib/so-verdict.sh
 source "$SCRIPT_DIR/../lib/so-verdict.sh"
 TMP_ROOT="$(mktemp -d)"
-trap 'rm -rf "$TMP_ROOT"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$TMP_ROOT"; oe_test_exit' EXIT
 if [[ -n "${SO_TEST_AWK:-}" ]]; then
   [[ "$SO_TEST_AWK" == /* && -f "$SO_TEST_AWK" && -x "$SO_TEST_AWK" ]] || { echo 'FATAL: SO_TEST_AWK must be an absolute executable file'; exit 1; }
   mkdir -p "$TMP_ROOT/awk-bin"
@@ -74,4 +76,5 @@ check_meta_lane before-aggregate $'tool=codex\nexit_code=124\ntimeout_status=tim
 so_verdict_aggregate refuted survived
 ck '#516 abnormal lane cannot survive' refuted "$SO_VERDICT_VERDICT"
 echo "=== so_verdict: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

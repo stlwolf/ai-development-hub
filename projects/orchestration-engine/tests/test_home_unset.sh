@@ -28,7 +28,9 @@ ck() { # <desc> <expected> <actual>
 # それで実 ~/.claude を触らないことは [5b] の / 差分検査と合わせて機械的に確かめる。
 _TMP_ROOT="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 [[ -n "$_TMP_ROOT" && -d "$_TMP_ROOT" ]] || { echo "FATAL: temp root is not a directory" >&2; exit 1; }
-trap 'rm -rf "$_TMP_ROOT"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_ROOT"; oe_test_exit' EXIT
 # #717: oe-selfcheck・oe-threads・oe-tree は PATH の tmux で全ペインを読む。本物の tmux の server に届かないよう、
 # それらを回す [2] と [5b] では、失敗するだけの偽の tmux を PATH の先頭に置く。
 _NOTMUX="${_TMP_ROOT}/notmux"; mkdir -p "$_NOTMUX"
@@ -174,4 +176,5 @@ _got="$(HOME="$_TMP_ROOT" OE_DELEGATE_STATE_DIR="${_TMP_ROOT}/explicit" bash -c 
 ck "明示的な値は HOME より優先される" "${_TMP_ROOT}/explicit" "$_got"
 
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
+oe_test_reached_end
 [[ "$fail" -eq 0 ]]

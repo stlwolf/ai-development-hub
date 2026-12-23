@@ -32,7 +32,9 @@ source "${PROJECT_DIR}/lib/monitor.sh"
 
 _MOCK_TMPDIR="${SCRIPT_DIR}/.tmp_test_monitor_$$"
 mkdir -p "$_MOCK_TMPDIR"
-trap 'rm -rf "$_MOCK_TMPDIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_MOCK_TMPDIR"; oe_test_exit' EXIT
 
 # bash 3.2 互換: declare -A（連想配列）は bash 4.0+ のため使用不可（ADR-005）。
 # pane_id→scan出力 の対応を平行配列 + ヘルパー関数で保持する
@@ -348,6 +350,7 @@ assert_eq "TERM trap cleared" "" "$(trap -p TERM)"
 # --- サマリ ---
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

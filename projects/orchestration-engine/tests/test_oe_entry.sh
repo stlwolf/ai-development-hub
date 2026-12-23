@@ -19,7 +19,9 @@ REAL_BIN="$PROJECT_DIR/bin"
 ENTRY_SRC="$REAL_BIN/oe"
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 _TMP_DIR="$(cd -P "$_TMP_DIR" && pwd -P)"   # macOS の /var → /private/var をそろえる
 export OE_DATA_DIR="$_TMP_DIR/data"         # [T-4] で本体が state/audit を作る先を隔離する
 
@@ -262,4 +264,5 @@ ck "CODEX_SANDBOX が空なら今までどおり" "0" "$rc"
 
 echo ""
 echo "RESULT: pass=$PASS fail=$FAIL"
+oe_test_reached_end
 [ "$FAIL" -eq 0 ]

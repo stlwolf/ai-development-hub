@@ -22,7 +22,9 @@ export OE_EVENT_LOG=0          # 活動ログ（#206）emit を無効化（本�
 CAP_IDXFILE="$(mktemp)";   echo 0 > "$CAP_IDXFILE"
 CAP_CALLSFILE="$(mktemp)"; echo 0 > "$CAP_CALLSFILE"
 ERRFILE="$(mktemp)"
-trap 'rm -f "$CAP_IDXFILE" "$CAP_CALLSFILE" "$ERRFILE"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -f "$CAP_IDXFILE" "$CAP_CALLSFILE" "$ERRFILE"; oe_test_exit' EXIT
 
 # --- モック tmux: list-panes は MOCK_LIVE_PANES、send-keys は MOCK_SENDKEYS_LOG に記録 ---
 # capture-pane は MOCK_CAP_SEQ（配列・各要素が1画面分）を順に返し、尽きたら最後を反復。
@@ -403,4 +405,5 @@ ck "claude の宛先では › の画面を見ないので打ち直さない（E
 export OE_SEND_FINALIZE=0
 
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
+oe_test_reached_end
 [[ "$fail" -eq 0 ]]

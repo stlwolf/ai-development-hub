@@ -21,7 +21,9 @@ OE_SELFCHECK="$PROJECT_DIR/bin/oe-selfcheck"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 # --- stub tmux（%53 %61 alive・他は gone）+ stub wez（呼出記録）---
 STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
@@ -524,4 +526,5 @@ ckc "届いたので seen に書く（lease の無い子）" "$(cat "$EVDIR/oe-c
 
 echo ""
 echo "=== test_oe_confirm: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

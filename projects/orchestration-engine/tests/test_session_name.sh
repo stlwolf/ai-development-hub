@@ -30,7 +30,9 @@ command -v git >/dev/null 2>&1 || { echo "SKIP: git required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
 cleanup() { rm -rf "$_TMP_DIR"; }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 H="$_TMP_DIR/home"
 mkdir -p "$H"
 
@@ -273,4 +275,5 @@ while (( i < 2 )); do
   echo "  group ${GN[i]}: pass=${GP[i]} fail=${GF[i]}"
   i=$((i + 1))
 done
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

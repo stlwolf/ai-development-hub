@@ -41,7 +41,9 @@ cleanup() {
   fi
   rm -rf "$_TMP_DIR"
 }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 
 # --- mock so-compare（PATH 先頭スタブ） ---
 # 実 so-compare の I/F のうち本テストが使う部分だけ再現する: --with / -w / -f / -o。
@@ -503,4 +505,5 @@ ck "error_partial: note に終了コードが出る" "yes" \
 unset SO_FAKE_CODEX_VERDICT SO_FAKE_CURSOR_VERDICT SO_FAKE_CODEX_META SO_FAKE_RC
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

@@ -35,7 +35,9 @@ cleanup() {
   rm -f /tmp/oe-TEST_SESSION_01-envelope.json
   rm -f /tmp/oe-TEST_SESSION_02-envelope.json
 }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 
 # --- oe_envelope_create テスト ---
 echo "=== oe_envelope_create ==="
@@ -86,6 +88,7 @@ assert_eq "validate passes" "OK: $JSON2" "$VALIDATE_RESULT"
 # --- サマリ ---
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

@@ -33,7 +33,9 @@ export OE_LEASE_DIR="${_TMP_DIR}/lease"
 # #576: セッション名の要求も本物の置き場へ書かない
 export OE_SESSION_TITLE_DIR="${_TMP_DIR}/session-title"
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 # #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb を入口 bin/oe 越しの呼び出しに差し替える（既定では何も変えない）。
 # shellcheck source=fixtures/via-entry.sh
 . "$SCRIPT_DIR/fixtures/via-entry.sh"
@@ -683,4 +685,5 @@ fi
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

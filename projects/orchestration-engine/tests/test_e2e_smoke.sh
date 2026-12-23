@@ -9,7 +9,9 @@ export PROJECT_DIR
 
 _TMP_DIR="${SCRIPT_DIR}/.tmp_test_e2e_smoke_$$"
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/logs" "$_TMP_DIR/data"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 PASS=0
 FAIL=0
@@ -317,6 +319,7 @@ assert_eq "cursor-agent の子は3か所とも partial のまま" "cursor-agent 
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

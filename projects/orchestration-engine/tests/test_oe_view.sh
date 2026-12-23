@@ -32,7 +32,9 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 _TMP_DIR="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 [[ -n "$_TMP_DIR" && -d "$_TMP_DIR" ]] || { echo "FATAL: mktemp -d returned an invalid path: '${_TMP_DIR}'" >&2; exit 1; }
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/lib" "$_TMP_DIR/pathbin" "$_TMP_DIR/shimsrc" "$_TMP_DIR/logs" "$_TMP_DIR/docroot/sub" "$_TMP_DIR/outside"
 
 cp "$PROJECT_DIR/bin/oe-view" "$_TMP_DIR/bin/oe-view"
@@ -619,4 +621,5 @@ rc=0; env -u OE_VIEW_ROOTS -u HOME OE_VIEW_STATE_DIR="$_TMP_DIR/vstate" "$VIEW" 
 ck "HOME 不在でも --help は 0" "0" "$rc"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]
