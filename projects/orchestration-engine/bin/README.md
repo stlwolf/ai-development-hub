@@ -836,9 +836,9 @@ oe-selfcheck --json   # 機械可読
 | 検査 | 見るもの | 陽性対照 |
 |---|---|---|
 | `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか。見るのは、前面のプロセスが claude で `❯` の行を持つペインだけ（#527。シェルと Codex のペイン、前面のプロセスを確かめられないペインは見ない） | 前面のプロセスが claude で入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
-| `hook-contract` | 受領印 hook が配線され、実際に印を出しているか | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
+| `hook-contract` | 受領印 hook が配線され、実際に印を出しているか。直近（既定 20 件・`OE_SELFCHECK_RECENT_SENDS`）の nonce 付き送信のうち、猶予（既定 60 秒・`OE_SELFCHECK_RECEIPT_GRACE_SEC`）を過ぎたものがすべて無印か、新しい側から続けて 5 件（`OE_SELFCHECK_RECEIPT_MISS_STREAK`）が無印なら `broken`（#526）。宛先の lease の記録で codex だと確かめられた送信は数えない | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
 | `transcript-format` | 受け手の記録から `promptSource=typed` を取り出せるか | 最新 transcript から1件以上 |
-| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
+| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない。数えた sidecar の pane がすべて空か、新しい側から続けて 5 件（`OE_SELFCHECK_BEAT_EMPTY_STREAK`）の pane が空なら `broken`（#526） | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
 | `retention-horizon` | 受け手側の記録をどこまで遡れるか | 値の報告のみ（良し悪しを判定しない） |
 | `vitals-freshness` | 見張り `oe-vitals` の job の最終走査（`${OE_EVENT_DIR}/oe-vitals/latest.json`）が上限（既定 2700 秒・15分の走査の3回分・`OE_SELFCHECK_VITALS_MAX_AGE_SEC`）より新しいか（#726）。ok でも、拍動が見つからない統括と、直近2時間で半分以上の回に見つからなかった統括の数を添える | 記録が無い・時刻を読めないときは `indeterminate`。job が止まったことを job 自身は言えないので、別の主体のこの検査が古さを読む |
 
@@ -986,6 +986,10 @@ oe-vitals -h | --help
 | `OE_BOARD_FILE` | oe-vitals: 1人を見る走査で統括スコープ化に使う board（`現統括` pane を含む）の path。未設定なら scope 不能で no-op（`--all` は使わない） | （なし） |
 | `OE_SELFCHECK_VITALS_MAX_AGE_SEC` | oe-selfcheck: `vitals-freshness` が ok とする最終走査の古さの上限（秒） | `2700` |
 | `OE_SELFCHECK_BEAT_WINDOW_SEC` | oe-selfcheck: `pane-session-bridge` が数える sidecar の古さの上限（秒） | `86400` |
+| `OE_SELFCHECK_BEAT_EMPTY_STREAK` | oe-selfcheck: `pane-session-bridge` が `broken` とする、新しい側から続けて pane が空の sidecar の件数。`0` や数でない値は既定に戻す | `5` |
+| `OE_SELFCHECK_RECENT_SENDS` | oe-selfcheck: `hook-contract` が見る直近の nonce 付き送信の件数（宛先が codex の送信を除いて数える） | `20` |
+| `OE_SELFCHECK_RECEIPT_GRACE_SEC` | oe-selfcheck: `hook-contract` が、受領印がまだ来ていないだけと見て数えない、送った直後の秒数 | `60` |
+| `OE_SELFCHECK_RECEIPT_MISS_STREAK` | oe-selfcheck: `hook-contract` が `broken` とする、新しい側から続けて無印の送信の件数。`0` や数でない値は既定に戻す | `5` |
 | `OE_LAUNCHCTL` | 見張りの job の再登録（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ job を登録し直さない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも job を登録し直さない | `/bin/launchctl` |
 | `OE_HEARTBEAT_DIR` | oe-vitals が読む sidecar dir（**producer PR-A と共有**の env ノブ） | `~/.claude/state/oe-heartbeat` |
 
