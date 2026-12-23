@@ -31,7 +31,10 @@ cat > "$FAKE/ps" <<'X'
 mode=""; pid=""; tty=""
 while [ $# -gt 0 ]; do case "$1" in -o) mode="$2"; shift 2 ;; -p) pid="$2"; shift 2 ;; -t) tty="$2"; shift 2 ;; *) shift ;; esac; done
 [ -z "$tty" ] || { awk -F'|' -v t="$tty" '$4==t {print $1" "$5}' "$PS_TABLE"; exit 0; }
+# 打った人をたどる口。どのプロセスの親も、既定では統括（101）と答える
+[ "$mode" != "ppid=" ] || { echo "${FAKE_CALLER:-101}"; exit 0; }
 row="$(awk -F'|' -v p="$pid" '$1==p' "$PS_TABLE")"; [ -n "$row" ] || exit 1
+case "$mode" in comm=) [ -z "${FAKE_COMM_FAIL:-}" ] || exit 1 ;; esac
 case "$mode" in lstart=) f=2 ;; comm=) f=3 ;; tty=) f=4 ;; *) f=1 ;; esac
 printf '%s\n' "$row" | cut -d'|' -f"$f"
 X
@@ -42,6 +45,7 @@ case "$1" in
   list-panes) [ -z "${FAKE_LIST_FAIL_AFTER_KILL:-}" ] || ! grep -q kill-pane "$CALLS" || exit 1
               case "$*" in *pane_tty*) cat "$PANES" ;; *) cut -d' ' -f1 "$PANES" ;; esac ;;
   kill-pane)  [ -z "${FAKE_KILL_FAIL:-}" ] || exit 1
+              [ -z "${FAKE_TOUCH_ON_KILL:-}" ] || echo late > "$FAKE_TOUCH_ON_KILL"
               tty="$(awk -v p="$3" '$1==p {print $2}' "$PANES")"
               grep -v "^$3 " "$PANES" > "$PANES.n"; mv "$PANES.n" "$PANES"
               [ -n "${FAKE_SURVIVE:-}" ] || { grep -v "|${tty#/dev/}|" "$PS_TABLE" > "$PS_TABLE.n"; mv "$PS_TABLE.n" "$PS_TABLE"; } ;;
@@ -88,7 +92,7 @@ reset() {
   C="$(oe_lease_create delegation "${1:-#82}" "${2:-$REPO}" "$P" 1)"; oe_lease_bind "$C" 0 201 "$S" claude
   export OE_LEASE_ID="$P" OE_GENERATION=1
   echo '{"state":"CLOSED","url":"https://github.com/o/r/issues/82"}' > "$GH_DIR/issue"
-  echo '[{"number":900,"headRefName":"fix/#821_x","closingIssuesReferences":[{"number":821}]}]' > "$GH_DIR/pr"
+  echo '[{"number":900,"headRefName":"fix/#821_x","closingIssuesReferences":[{"number":821,"url":"https://github.com/o/r/issues/821"}]}]' > "$GH_DIR/pr"
 }
 run() { RC=0; OUT="$("$BIN" finish "$@" 2>&1)" || RC=$?; }
 dead() { grep -v ttys002 "$PS_TABLE" > "$PS_TABLE.n"; mv "$PS_TABLE.n" "$PS_TABLE"; }
@@ -115,10 +119,16 @@ reset; G="$(oe_lease_create delegation "#82" "$REPO" "$C" 1)"; oe_lease_bind "$G
 ck "祖先も閉じられる（孫）" 0 "$RC"
 
 echo "== (2) 条件"
-reset; O="$(oe_lease_create supervisor other "$REPO" "" 1)"; OE_LEASE_ID="$O"; refuse "ほかの統括" "外れた${TAB}caller"
-reset; OE_LEASE_ID="$C"; refuse "子が自分で打つ" "外れた${TAB}caller"
+reset; O="$(oe_lease_create supervisor other "$REPO" "" 1)"; oe_lease_bind "$O" 0 301 "$S" claude; echo "301|$S|claude|ttys003|301" >> "$PS_TABLE"
+export FAKE_CALLER=301; OE_LEASE_ID="$O"; refuse "ほかの統括" "外れた${TAB}caller"
+reset; export FAKE_CALLER=201; OE_LEASE_ID="$C"; refuse "子が自分で打つ" "外れた${TAB}caller"; unset FAKE_CALLER
 reset; unset OE_LEASE_ID OE_GENERATION; refuse "打った人が分からない" "検証できない${TAB}caller"
 reset; f="$OE_LEASE_DIR/$P.json"; jq '.generations[0].state="retired"' "$f" > "$f.x"; mv "$f.x" "$f"; refuse "退任した統括" "外れた${TAB}caller"
+export FAKE_CALLER=555; reset; refuse "親の環境だけが残ったシェル" "検証できない${TAB}caller"; unset FAKE_CALLER
+reset; sed 's/^101|[^|]*/101|Sat Nov  7 00:00:00 2026/' "$PS_TABLE" > "$PS_TABLE.n"; mv "$PS_TABLE.n" "$PS_TABLE"; refuse "親の pid が使い回された" "検証できない${TAB}caller"
+reset; X="$(oe_lease_create delegation "#83" "$REPO" "$C" 1)"; jq -c . "$OE_LEASE_DIR/$X.json" > "$T/two"; oe_lease_close "$X"; cat "$T/two" >> "$OE_LEASE_DIR/$X.json"; : > "$OE_LEASE_DIR/zz.json"
+refuse "2件入った記録と空の記録で件数が合う" "検証できない${TAB}grandchildren"
+reset; X="$(oe_lease_create delegation "#83" "$REPO" "$C" 1)"; jq '.lease_id="-"' "$OE_LEASE_DIR/$X.json" > "$OE_LEASE_DIR/-.json"; rm "$OE_LEASE_DIR/$X.json"; refuse "ID が形に合わない孫" "検証できない${TAB}grandchildren"
 reset; oe_lease_create delegation "#83" "$REPO" "$C" 1 >/dev/null; refuse "孫がいる" "外れた${TAB}grandchildren"
 reset; echo '{broken' > "$OE_LEASE_DIR/zz.json"; refuse "読めない記録がある" "検証できない${TAB}grandchildren"
 for v in '' '{}'; do reset; printf '%s' "$v" > "$OE_LEASE_DIR/zz.json"; refuse "空か欠けた記録がある「${v}」" "検証できない${TAB}grandchildren"; done
@@ -127,15 +137,21 @@ reset; echo '{"state":"CLOSED","url":"https://github.com/o/r/pull/82"}' > "$GH_D
 reset; rm "$GH_DIR/issue"; refuse "issue を読めない" "検証できない${TAB}issue"
 reset; : > "$GH_DIR/issue.sleep"; export OE_LEASE_FINISH_GH_TIMEOUT=1; refuse "gh の時間切れ" "検証できない${TAB}issue"; export OE_LEASE_FINISH_GH_TIMEOUT=5
 reset; echo '[{"number":5,"headRefName":"fix/#82_x","closingIssuesReferences":[]}]' > "$GH_DIR/pr"; refuse "ブランチ名の PR" "外れた${TAB}open_pr"
-reset; echo '[{"number":5,"headRefName":"x","closingIssuesReferences":[{"number":82}]}]' > "$GH_DIR/pr"; refuse "issue を閉じる PR" "外れた${TAB}open_pr"
+reset; echo '[{"number":5,"headRefName":"x","closingIssuesReferences":[{"number":82,"url":"https://github.com/O/r/issues/82"}]}]' > "$GH_DIR/pr"; refuse "issue を閉じる PR" "外れた${TAB}open_pr"
+reset; echo '[{"number":5,"headRefName":"x","closingIssuesReferences":[{"number":82,"url":"https://github.com/o/other/issues/82"}]}]' > "$GH_DIR/pr"; run "$C"; ck "別のリポジトリの同じ番号を閉じる PR では止めない" 0 "$RC"
+reset; echo '[{"number":5,"headRefName":"x","closingIssuesReferences":[{"number":82}]}]' > "$GH_DIR/pr"; refuse "閉じる先の URL を読めない" "検証できない${TAB}open_pr"
 reset; echo 'oops' > "$GH_DIR/pr"; refuse "PR の一覧が壊れている" "検証できない${TAB}open_pr"
 reset; echo '[{"number":5,"headRefName":"x"}]' > "$GH_DIR/pr"; refuse "PR の issue の参照を読めない" "検証できない${TAB}open_pr"
 reset; jq -n '[range(500)|{number:.,headRefName:"x",closingIssuesReferences:[]}]' > "$GH_DIR/pr"; refuse "PR が上限の件数" "検証できない${TAB}open_pr"
 reset; echo "%9 /dev/ttys009" > "$PANES"; refuse "ペインが無い" "検証できない${TAB}process"
-reset; printf '%s\n' "201|$S|claude|ttys002|777" "777|$S|vim|ttys002|777" > "$PS_TABLE"; refuse "前面が別のプロセス" "検証できない${TAB}process"
+reset; printf '%s\n' "101|$S|claude|ttys001|101" "201|$S|claude|ttys002|777" "777|$S|vim|ttys002|777" > "$PS_TABLE"; refuse "前面が別のプロセス" "検証できない${TAB}process"
 reset; C="$(oe_lease_create delegation "#82" "$REPO" "$P" 1)"; refuse "binding が無い" "検証できない${TAB}process"
-reset; printf '%s\n' "201|$S|claude|ttys002|201" | sed 's/02:44/11:44/' > "$PS_TABLE"; refuse "TZ が違う（同じ名前のプロセスがいる）" "検証できない${TAB}process"
-reset; echo '{}' > "$OE_LEASE_DIR/$C.json"; run "$C"; ck "対象の記録が壊れていれば 7 でなく 10" 10 "$RC"
+reset; TZROWS="$(printf '%s\n' "101|$S|claude|ttys001|101" "201|Fri Nov  6 11:44:37 2026|claude|ttys002|201")"
+reset; printf '%s\n' "$TZROWS" > "$PS_TABLE"; refuse "TZ が違う（同じ名前のプロセスがいる）" "検証できない${TAB}process"
+reset; printf '%s\n' "$TZROWS" > "$PS_TABLE"; export FAKE_COMM_FAIL=1; refuse "開始時刻が違い、名前を読めない" "検証できない${TAB}process"; unset FAKE_COMM_FAIL
+reset; printf '%s\n' "$TZROWS" | sed 's/|claude|ttys002/|vim|ttys002/' > "$PS_TABLE"; run "$C"; ck "pid を別のプロセスが使っていれば、終わっている" "0/closed/0" "$RC/$(state)/$(kills)"
+for v in '' '{}'; do reset; printf '%s' "$v" > "$OE_LEASE_DIR/$C.json"; run "$C"; ck "対象の記録が空か壊れていれば 10「${v}」" 10 "$RC"; ckc "理由を出す「${v}」" "$OUT" "検証できない${TAB}record"; done
+reset; chmod 000 "$OE_LEASE_DIR/$C.json"; run "$C"; chmod 600 "$OE_LEASE_DIR/$C.json"; ck "対象の記録を読む権限が無ければ 10" 10 "$RC"
 for l in night-a '#82-83' '#82 #83' '#82・83' '#82と83' '#82 83' 'x #82'; do reset "$l"; run "$C"; ck "ラベル「${l}」は検証できない" "10/open" "$RC/$(state)"; done
 ck "ラベル「#82 retry2」は 82" 82 "$(_oe_lf_issue_number '#82 retry2')"
 # shellcheck disable=SC2329  # 名前を組み立てて呼ばれる
@@ -153,6 +169,39 @@ reset; echo '[{"merged_at":null}]' > "$GH_DIR/commit"; refuse "マージされ�
 reset; echo '[{"merged_at":"2026-12-01T00:00:00Z"}]' > "$GH_DIR/commit"; run "$C"; ck "squash でマージしてブランチを消したあとは通る" 0 "$RC"
 git -C "$WT" checkout -q --detach; reset; refuse "detached HEAD の commit" "外れた${TAB}worktree"
 git -C "$WT" push -q origin 'HEAD:refs/heads/fix/#82_x'; reset; run "$C"; ck "push 済みなら通る" 0 "$RC"
+git -C "$T/remote.git" update-ref -d 'refs/heads/fix/#82_x'; reset; refuse "リモートで消えたブランチ（手元の追跡 ref は残る）" "外れた${TAB}worktree"
+mv "$T/remote.git" "$T/remote.off"; reset; refuse "リモートに聞けない" "外れた${TAB}worktree"; mv "$T/remote.off" "$T/remote.git"
+git -C "$WT" checkout -q 'fix/#82_x'; git -C "$WT" checkout -q --detach origin/master; reset; run "$C"; ck "master と同じ HEAD は通る" 0 "$RC"
+# 当てる前に止まった rebase: ファイルに差分が無く、HEAD は master にある
+git -C "$WT" checkout -q 'fix/#82_x'
+# shellcheck disable=SC2016  # git が起こす sh で展開される
+GIT_SEQUENCE_EDITOR='f(){ { echo break; cat "$1"; } > "$1.n"; mv "$1.n" "$1"; }; f' git -C "$WT" rebase -q -i --force-rebase origin/master >/dev/null 2>&1 || true
+ck "前置き: rebase が途中で、差分は無い" "yes/" "$([ -d "$(git -C "$WT" rev-parse --absolute-git-dir)/rebase-merge" ] && echo yes)/$(git -C "$WT" status --porcelain)"
+reset; refuse "途中の rebase" "外れた${TAB}worktree"; ckc "途中の rebase: 理由" "$OUT" "rebase が途中"
+git -C "$WT" rebase --abort; git -C "$WT" checkout -q --detach origin/master
+# submodule の変更を無視する設定
+git init -q "$T/sub"; ( cd "$T/sub"; echo s > s; git add s; git commit -qm s )
+git -C "$WT" -c protocol.file.allow=always submodule --quiet add "$T/sub" sub; git -C "$WT" config -f .gitmodules submodule.sub.ignore all
+git -C "$WT" add -A; git -C "$WT" commit -qm sub; git -C "$WT" push -q origin 'HEAD:refs/heads/fix/#82_x'; echo dirty >> "$WT/sub/s"
+ck "前置き: 普通の git status には出ない" "" "$(git -C "$WT" status --porcelain)"
+reset; refuse "無視する設定の submodule の変更" "外れた${TAB}worktree"; git -C "$WT/sub" checkout -q -- s
+reset; run "$C"; ck "submodule の変更が無ければ通る" 0 "$RC"
+# 検証のあいだと、終わる間際の変化
+for d in no yes; do reset; [ "$d" = no ] || dead; 
+  cat > "$FAKE/git" <<X
+#!/usr/bin/env bash
+case "\$*" in *"rev-list --count"*) echo late > '$WT/late' ;; esac
+exec $(command -v git) "\$@"
+X
+  chmod +x "$FAKE/git"; RC=0; OUT="$(PATH="$FAKE:$PATH" "$BIN" finish "$C" 2>&1)" || RC=$?; rm "$FAKE/git" "$WT/late"
+  ck "見たあとに変更が増えると何も閉じない（終わっている子=${d}）" "10/open/0" "$RC/$(state)/$(kills)"; done
+reset; export FAKE_TOUCH_ON_KILL="$WT/late"; run "$C"; unset FAKE_TOUCH_ON_KILL; ck "終わる間際に変更が増えると lease は開いたまま" "1/open/1" "$RC/$(state)/$(kills)"
+rm "$WT/late"; run "$C"; ck "片付けて打ち直すと閉じる" "0/closed" "$RC/$(state)"
+# 登録された worktree のパスが、ただのディレクトリか別のリポジトリに作り直された
+rm -rf "$WT"; git init -q "$WT"; reset; refuse "パスが別のリポジトリ" "検証できない${TAB}worktree"
+IN="$REPO/in-#82"; echo 'in-*' > "$REPO/.git/info/exclude"; git -C "$REPO" worktree add -q --detach "$IN"; rm -rf "$WT" "$IN"; git -C "$REPO" worktree list --porcelain | grep -q "$IN"; mkdir "$IN"
+reset; refuse "パスが本体の中のただのディレクトリ" "検証できない${TAB}worktree"; ckc "ただのディレクトリ: 理由" "$OUT" "登録された worktree ではない"
+rm -rf "$IN"; git -C "$REPO" worktree prune; git -C "$REPO" worktree add -q -f "$WT" 'fix/#82_x'
 rm -rf "$WT"; reset; refuse "worktree のディレクトリが無い" "検証できない${TAB}worktree"
 git -C "$REPO" worktree prune
 git -C "$REPO" worktree add -q --detach "$T/scratch"; echo d > "$T/scratch/d"

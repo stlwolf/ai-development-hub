@@ -714,17 +714,19 @@ oe_lease_set_parent() {
 # --- 閉じる ---
 # oe_lease_open_children <lease_id> — その lease を親に持つ、開いた lease の ID を1行ずつ出す（無ければ何も出さない）。
 #   読めない・空・項目の欠けた記録が1つでもあれば 2（「子が無い」に畳まない）。jq は空のファイルに成功を返すので、
-#   記録ごとに1行出させて、ファイルの数と合うかを見る。
+#   どのファイルにも記録がちょうど1件あり、lease_id がファイルの名前と同じで、親の ID も所定の形かを見る。
 oe_lease_open_children() {
-  local out files
+  local files
   _oe_lease_valid_id "${1:-}" || return 2
   [ -n "$OE_LEASE_DIR" ] || return 2
   files=("$OE_LEASE_DIR"/*.json)
-  out="$(jq -r --arg p "$1" '
-    if (.lease_id|type) != "string" or (.parent_lease_id|type) != "string" or (.state != "open" and .state != "closed") then error("bad")
-    elif .parent_lease_id == $p and .state == "open" then .lease_id else "-" end' "${files[@]}" 2>/dev/null)" || return 2
-  [ "$(printf '%s\n' "$out" | grep -c .)" -eq "${#files[@]}" ] || return 2
-  printf '%s\n' "$out" | grep -vx -- - || true
+  jq -rn --arg p "$1" --argjson n "${#files[@]}" '
+    def id: type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$");
+    [inputs | {f: (input_filename | split("/") | last), r: .}] as $a
+    | if ($a|length) != $n or ($a|map(.f)|unique|length) != $n
+         or any($a[]; (.r.lease_id|id|not) or .f != .r.lease_id + ".json" or (.r.parent_lease_id != "" and (.r.parent_lease_id|id|not))
+                      or (.r.state != "open" and .r.state != "closed")) then error("bad")
+      else $a[].r | select(.parent_lease_id == $p and .state == "open") | .lease_id end' "${files[@]}" 2>/dev/null || return 2
 }
 
 # oe_lease_close <lease_id> [stopped-rename | finished <epoch>]

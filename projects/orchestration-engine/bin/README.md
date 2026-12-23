@@ -342,11 +342,11 @@ oe-lease adopt [--dry-run]
 - `resolve` … いまの generation の binding と照らしたペインを出す（照らせなければ出さない）
 - `close` … lease を閉じる。統括の lease に付け替えの記録があれば（#727）、付け替えが走っているか途中で止まっているあいだは閉じずに exit 13 で止まる。段が `closed` なら、閉じたあとで記録を消す
 - `finish`（#821）… 作業を終えた子を、親が閉じる。次の条件をすべて機械で検証し、通ったときだけ子のペインと lease を閉じる。1つでも外れるか検証できなければ、何も変えずに exit 10 で止まる。検証を飛ばす指定は無い。`--check` は検証の結果だけを出す
-  - `caller`: 打った人の lease が開いていて退任しておらず、対象がその子孫の委譲の lease である
+  - `caller`: 打った人の lease が開いていて退任しておらず、その generation のプロセスから実際に打たれていて、対象がその子孫の委譲の lease である
   - `grandchildren`: 開いた孫が無い
   - `issue`: ラベルの先頭の `#N` の issue が閉じている（lease の workspace のリポジトリで引く）
-  - `open_pr`: ブランチ名に番号 N を持つか、issue N を閉じる、開いた PR が無い
-  - `worktree`: ブランチ名かディレクトリ名に番号 N を持つ worktree（lease の workspace が worktree ならそれも）に、commit していない変更も、push もマージもされていない commit も無い
+  - `open_pr`: ブランチ名に番号 N を持つか、issue N（URL で比べる）を閉じる、開いた PR が無い
+  - `worktree`: ブランチ名かディレクトリ名に番号 N を持つ worktree（lease の workspace が worktree ならそれも）に、commit していない変更（submodule の中も見る）も、途中の rebase も、いまのリモートのブランチにもマージ済みの PR にも入っていない commit も無い。リモートのブランチは `git ls-remote` で聞き、手元の追跡 ref は使わない。ペインを閉じる直前と、プロセスが終わったあとに、検証したときから変わっていないかを照らし直す
   - `process`: 子のプロセスが終わっているか、いまの tmux server のペインの前面にいると確かめられる
   - 条件は `lib/lease-finish.sh` の関数で、足すときは関数を1つ書いて `_OE_LF_CHECKS` に並べる。終わったかを見るのは issue・PR・worktree に現れた作業だけで、会話の中だけの約束は分からない。ラベルの先頭が `#N` でない子は検証できない
   - 閉じる途中で失敗すると、lease を開いたまま exit 1 で止まる。打ち直すと検証からやり直す。`close` は条件を検証しないので、子の片付けには `finish` を使う
