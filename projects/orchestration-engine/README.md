@@ -90,6 +90,7 @@ projects/orchestration-engine/
 │   ├── delegate-send.sh       # 1 行 safe-send（改行 fail-fast）+ 観測ベース finalize（Enter 吸収の回復・#144）
 │   ├── so-verdict.sh          # SO の VERDICT 抽出/集約/dissent/exit（oe-refute / oe-review が共有・#197）
 │   ├── sanitize.sh            # 会話到達面（event-bus preview 等）の制御文字サニタイズ（write+read 両側・#224）
+│   ├── tmux-era.sh            # いまの tmux サーバの起動時刻で、活動ログの記録を時代に分ける（#485）
 │   ├── oe-viewer.sh           # viewer ペイン解決（argv-spawn replace モデル・oe-view が使用・#210）
 │   ├── handoff-state.sh       # 統括の交代で引き継ぎ文書に書く「機械で取れる状態」の収集（#390）
 │   ├── seat.sh                # board の「現統括」の席を読む・張り替える・検算する（#390）
