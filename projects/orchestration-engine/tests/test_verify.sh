@@ -253,6 +253,23 @@ assert_eq "send payload に verify envelope パス" "true" \
 assert_eq "send payload に @@OE_EXIT printf" "true" \
   "$(awk -F'|' 'index($0, "@@OE_EXIT"){found=1} END{print (found+0==1) ? "true" : "false"}' "$send_log")"
 
+# #861: 送った行を set -e の有無の両方で本当に実行し、検証の子が 0 以外で終わっても終了の印がログに残ることを見る。
+# 子の CLI は、終了コード 3 の stub（PATH の先頭）に替える。
+echo "-- #861: 検証の子が失敗したときの終了の印（set -e の有無） --"
+_stub861="$(mktemp -d)"
+for _c in claude cursor-agent codex; do
+  printf '#!/bin/sh\necho "stub ran"\nexit 3\n' > "${_stub861}/${_c}"; chmod +x "${_stub861}/${_c}"
+done
+_payload861="$(sed -n '1s/^888|//p' "$send_log")"
+_log861="/tmp/oe-${reviewer_session_id_for_spawn}-reviewer.log"
+for _opt in +e -e; do
+  PATH="${_stub861}:$PATH" bash "$_opt" -c "$_payload861" >/dev/null 2>&1 || true
+  assert_eq "bash ${_opt} のペイン: 子の出力のあとに @@OE_EXIT:3" "stub ran @@OE_EXIT:3" \
+    "$(grep -v '^$' "$_log861" 2>/dev/null | paste -sd' ' -)"
+  rm -f "$_log861"
+done
+rm -f "${_stub861:?}"/*; rmdir "$_stub861"
+
 # Copilot #5: prepare_pane 直後に OE_VERIFY_MANAGED_PANES に追加されている (orphan pane 防止)
 echo "-- Copilot #5: OE_VERIFY_MANAGED_PANES に reviewer pane が追加される --"
 assert_eq "OE_VERIFY_MANAGED_PANES に 888 が含まれる" "true" \
