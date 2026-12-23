@@ -35,10 +35,13 @@
 # （PostModelRequest は async と timeout 付きで配線する）。
 # 失敗は診断ファイル（oe-receipt-diag.jsonl と同じ置き場の oe-heartbeat-diag.jsonl）に1行残す。
 #
-# 遅れて終わった古い hook が、先に終わった新しい hook の値を上書きしないよう、置き換える直前に、いまの sidecar の
-# ts が自分の ts（hook の始めに取る）より新しければ書かずに終える（#654）。ロックは取らないので、見てから置き換える
-# までのわずかなあいだに書かれた値は上書きしうる。時計が戻って sidecar の ts が「いま」より未来のときは、いつまでも
-# 書けなくなるので上書きする。
+# 遅れて終わった古い hook が、先に終わった新しい hook の値を上書きしないよう、書く直前にいまの sidecar と突き合わせる
+# （#654）。順番は、終わった順でも ts（秒）でもなく、hook が始まった時刻のミリ秒で決め、次の2つに分けて比べる。
+#   - start_ms: hook が始まった時刻。context_pct のほかの項目（ts・pane・model など）は、これが新しいほうを採る
+#   - pct_ms: context_pct を測った hook の start_ms。context_pct は、これが新しいほうを採る。UserPromptSubmit は測らずに
+#     前の値を引き継ぐだけなので、先に始まって遅れて終わった PostModelRequest の測った値を捨てない
+# どちらの値も「いま」より未来なら信じない（時計が戻ったあと、いつまでも書けなくなるため）。
+# ロックは取らないので、突き合わせてから置き換えるまでのわずかなあいだに書かれた値は上書きしうる。
 #
 set -uo pipefail
 
@@ -46,6 +49,11 @@ payload="$(cat 2>/dev/null || true)"
 home="${HOME:-}"
 [ -n "$home" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
+# 始まった時刻は、入力や記録を読む前に取る（読むのに時間がかかると、古い hook のほうが新しい時刻を持つ）。
+# ミリ秒は jq の now で取る（macOS の date に %N が無い）。
+start_ms="$(jq -n 'now * 1000 | floor' 2>/dev/null)" || start_ms=""
+case "$start_ms" in ''|*[!0-9]*|0?*) exit 0 ;; esac
+ts=$((start_ms / 1000))
 
 dir="${OE_HEARTBEAT_DIR:-${home}/.claude/state/oe-heartbeat}"
 diag_dir="${OE_EVENT_DIR:-${home}/.claude/state}"
@@ -77,8 +85,6 @@ if [ -r "$transcript" ]; then
 fi
 model="$(printf '%s' "$payload" | jq -r '(.model // "") | if type=="string" then . else "" end' 2>/dev/null)" || model=""
 
-ts="$(date +%s 2>/dev/null)" || exit 0
-case "$ts" in ''|*[!0-9]*) exit 0 ;; esac
 pane="${TMUX_PANE:-}"
 server_pid="${TMUX:-}"; server_pid="${server_pid#*,}"; server_pid="${server_pid%%,*}"
 case "$server_pid" in ''|*[!0-9]*) server_pid="" ;; esac
@@ -88,7 +94,7 @@ if ! printf '%s' "$lease_id" | grep -Eq '^[0-9A-HJKMNP-TV-Z]{26}$' || ! printf '
 fi
 agent="${OE_HB_AGENT:-codex}"
 
-# context_pct
+# context_pct（測れたときだけ値が入る。測れなければ、書くときに前の sidecar の値を残す。無ければ 0）
 pct=""
 if [ "$event" = "PostModelRequest" ]; then
   # 文脈の中のトークン数は total_tokens（無ければ input_tokens + output_tokens。input_tokens は cached を含むので
@@ -108,29 +114,28 @@ if [ "$event" = "PostModelRequest" ]; then
     pct="$(awk -v u="$used" -v w="$window" 'BEGIN { p = (u / w) * 100; if (p > 100) p = 100; printf "%.1f", p }')"
   fi
 fi
-if [ -z "$pct" ]; then
-  # UserPromptSubmit か、使用量を取れないときは前の sidecar の値を残す（無ければ 0）。
-  pct="$(jq -r '.context_pct // 0' "${dir}/${sid}.json" 2>/dev/null)" || pct=0
-  case "$pct" in ''|null) pct=0 ;; esac
-fi
 
 mkdir -p "$dir" 2>/dev/null || { _diag "dir-unwritable" "$dir"; exit 0; }
 tmp=""
 trap 'rm -f "$tmp" 2>/dev/null; exit 143' TERM
 trap 'rm -f "$tmp" 2>/dev/null; exit 130' INT
 tmp="$(mktemp "${dir}/.hb.XXXXXX" 2>/dev/null)" || { trap - TERM INT; _diag "mktemp-failed" "$dir"; exit 0; }
-if jq -cn --argjson ts "$ts" --argjson pct "$pct" --arg pane "$pane" --arg spid "$server_pid" --arg model "$model" \
-      --arg lid "$lease_id" --arg gen "$generation" --arg agent "$agent" \
-      '{ts:$ts, context_pct:$pct, pane:$pane, server_pid:$spid,
-        model:(if $model != "" then {id:$model, display_name:$model} else {} end), agent:$agent}
-       + (if $lid != "" then {lease_id:$lid, generation:($gen|tonumber)} else {} end)' > "$tmp" 2>/dev/null; then
-  cur_ts="$(jq -r '.ts // empty' "${dir}/${sid}.json" 2>/dev/null)" || cur_ts=""
-  now="$(date +%s 2>/dev/null)" || now=""
-  case "$cur_ts" in ''|*[!0-9]*) cur_ts="" ;; esac
-  case "$now" in ''|*[!0-9]*) now="" ;; esac
-  if [ -n "$cur_ts" ] && [ -n "$now" ] && [ "$cur_ts" -gt "$ts" ] 2>/dev/null && [ "$cur_ts" -le "$now" ] 2>/dev/null; then
-    rm -f "$tmp" 2>/dev/null
-  elif ! mv -f "$tmp" "${dir}/${sid}.json" 2>/dev/null; then
+# いまの sidecar（無い・壊れているときは null）。
+cur="$(jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else null end' "${dir}/${sid}.json" 2>/dev/null)" || cur=""
+[ -n "$cur" ] || cur=null
+if jq -cn --argjson ts "$ts" --argjson ms "$start_ms" --argjson pct "${pct:-null}" --arg pane "$pane" --arg spid "$server_pid" --arg model "$model" \
+      --arg lid "$lease_id" --arg gen "$generation" --arg agent "$agent" --argjson cur "$cur" \
+      '# 突き合わせてよい時刻だけを返す（数でない・「いま」より未来なら 0）
+       def ms: if type == "number" and . <= (now * 1000) then . else 0 end;
+       ($cur // {}) as $c
+       | ($c.start_ms | ms) as $cms | ($c.pct_ms | ms) as $cpms
+       | (if $cms > $ms then $c
+          else {ts:$ts, pane:$pane, server_pid:$spid,
+                model:(if $model != "" then {id:$model, display_name:$model} else {} end), agent:$agent, start_ms:$ms}
+               + (if $lid != "" then {lease_id:$lid, generation:($gen|tonumber)} else {} end) end)
+       + (if $pct != null and $ms >= $cpms then {context_pct:$pct, pct_ms:$ms}
+          else {context_pct:($c.context_pct // 0)} + (if $cpms > 0 then {pct_ms:$cpms} else {} end) end)' > "$tmp" 2>/dev/null; then
+  if ! mv -f "$tmp" "${dir}/${sid}.json" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null
     _diag "mv-failed" "sidecar を置き換えられない: ${dir}/${sid}.json"
   fi

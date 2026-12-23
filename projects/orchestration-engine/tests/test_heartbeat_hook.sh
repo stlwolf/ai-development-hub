@@ -36,7 +36,7 @@ P="$(jq -cn --arg t "$T" --arg l "$LID" '{hook_event_name:"PostModelRequest", se
 out="$(run_hook "$P" OE_LEASE_ID="$LID" OE_GENERATION=2)"
 ck "stdout は空" "" "$out"
 ck "sidecar が session_id の名前で在る" "yes" "$([[ -f "$HB/sid-x.json" ]] && echo yes || echo no)"
-ck "鍵は Claude の書き手と同じ（+ agent）" "agent context_pct generation lease_id model pane server_pid ts" "$(jq -r 'keys | join(" ")' "$HB/sid-x.json")"
+ck "鍵は Claude の書き手と同じ（+ agent と、順番を決める pct_ms・start_ms）" "agent context_pct generation lease_id model pane pct_ms server_pid start_ms ts" "$(jq -r 'keys | join(" ")' "$HB/sid-x.json")"
 ck "context_pct = 47500 / 475000（いちばん新しい token_count の窓）" "10.0" "$(jq -r '.context_pct' "$HB/sid-x.json")"
 ck "pane は TMUX_PANE" "%7" "$(jq -r '.pane' "$HB/sid-x.json")"
 ck "server_pid は \$TMUX の pid" "999" "$(jq -r '.server_pid' "$HB/sid-x.json")"
@@ -129,25 +129,40 @@ run_hook "$(mk m-big "$_TMP_DIR/big-exec.jsonl")" >/dev/null
 ck "大きな exec の記録でも書かない" "no" "$([[ -f "$HB/m-big.json" ]] && echo yes || echo no)"
 ck "記録が空（まだ書かれていない）なら書く" "yes" "$([[ -f "$HB/m-empty.json" ]] && echo yes || echo no)"
 
-echo "[10] #654: 古い値で上書きしない・置き換えの失敗を診断に残す"
-# date +%s の1回目（hook の始め）は 1000、2回目（置き換える直前）は 2000 を返す。ほかの呼び方は本物に渡す。
-mkdir -p "$_TMP_DIR/datebin" "$_TMP_DIR/mvbin"
-cat > "$_TMP_DIR/datebin/date" <<EOF
-#!/usr/bin/env bash
-[ "\$*" = "+%s" ] || exec "$(command -v date)" "\$@"
-if [ -e "$_TMP_DIR/date.called" ]; then echo 2000; else : > "$_TMP_DIR/date.called"; echo 1000; fi
-EOF
+echo "[10] #654: 遅れて終わった古い hook が、新しい hook の値を上書きしない・置き換えの失敗を診断に残す"
+mkdir -p "$_TMP_DIR/slowbin" "$_TMP_DIR/mvbin"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$_TMP_DIR/mvbin/mv"
-chmod +x "$_TMP_DIR/datebin/date" "$_TMP_DIR/mvbin/mv"
-# after_ts <いまの sidecar の ts>: その sidecar を置いて hook を流し、残った ts を返す。
-after_ts() {
-  printf '{"ts":%s,"context_pct":55,"pane":"%%7"}\n' "$1" > "$HB/sid-o.json"; rm -f "$_TMP_DIR/date.called"
-  run_hook "$(mk sid-o "$_TMP_DIR/cli.jsonl")" PATH="$_TMP_DIR/datebin:$PATH" >/dev/null
-  jq -r '.ts' "$HB/sid-o.json"
-}
-ck "始めの時刻より新しい sidecar は上書きしない" "1500" "$(after_ts 1500)"
-ck "始めの時刻より古い sidecar は上書きする（陽性対照）" "1000" "$(after_ts 900)"
-ck "「いま」より未来の sidecar は上書きする（時計が戻っても書けなくならない）" "1000" "$(after_ts 3000)"
+# 記録の末尾を読むところ（tail）で待つ。PostModelRequest だけが通るので、先に始まった hook を遅らせられる。
+printf '#!/usr/bin/env bash\nsleep 0.6\nexec "%s" "$@"\n' "$(command -v tail)" > "$_TMP_DIR/slowbin/tail"
+chmod +x "$_TMP_DIR/mvbin/mv" "$_TMP_DIR/slowbin/tail"
+pmr() { jq -cn --arg s "$1" --arg t "$T" --arg m "$2" --argjson u "$3" '{hook_event_name:"PostModelRequest", session_id:$s, model:$m, transcript_path:$t, token_usage:{total_tokens:$u}}'; }
+ups() { jq -cn --arg s "$1" --arg t "$T" --arg m "$2" '{hook_event_name:"UserPromptSubmit", session_id:$s, model:$m, prompt:"x", transcript_path:$t}'; }
+hb() { jq -r "$2" "$HB/$1.json"; }
+# 先に始まった PostModelRequest が遅れ、あとから始まった PostModelRequest が先に終わる（同じ秒の中でも起きる）。
+run_hook "$(pmr sid-o old 47500)" PATH="$_TMP_DIR/slowbin:$PATH" >/dev/null & sleep 0.2
+run_hook "$(pmr sid-o new 95000)" >/dev/null; mid="$(hb sid-o '.start_ms')"; wait
+ck "遅れて終わった古い hook は、新しい値を上書きしない" "new 20.0 $mid" "$(hb sid-o '"\(.model.id) \(.context_pct) \(.start_ms)"')"
+# あとから始まったのが、測らずに引き継ぐだけの UserPromptSubmit なら、遅れて終わった古い hook の測った値は残す。
+run_hook "$(pmr sid-p first 23750)" >/dev/null
+run_hook "$(pmr sid-p old 47500)" PATH="$_TMP_DIR/slowbin:$PATH" >/dev/null & sleep 0.2
+run_hook "$(ups sid-p new)" >/dev/null
+ck "UserPromptSubmit は前に測った値を引き継ぐ" "new 5.0" "$(hb sid-p '"\(.model.id) \(.context_pct)"')"
+wait
+ck "遅れて終わった古い hook が測った値は採り、ほかの項目は新しいまま" "new 10.0" "$(hb sid-p '"\(.model.id) \(.context_pct)"')"
+# 順番どおりなら上書きする（陽性対照）
+run_hook "$(pmr sid-p next 95000)" >/dev/null
+ck "あとから始まってあとに終わった hook は上書きする" "next 20.0" "$(hb sid-p '"\(.model.id) \(.context_pct)"')"
+FUT=$(( ($(date +%s) + 86400) * 1000 ))
+printf '{"ts":1,"context_pct":55,"start_ms":%s,"pct_ms":%s,"model":{"id":"future"}}\n' "$FUT" "$FUT" > "$HB/sid-f.json"
+run_hook "$(pmr sid-f now 47500)" >/dev/null
+ck "「いま」より未来の sidecar は上書きする（時計が戻っても書けなくならない）" "now 10.0" "$(hb sid-f '"\(.model.id) \(.context_pct)"')"
+printf '{"ts":1,"context_pct":55,"pane":"%%7"}\n' > "$HB/sid-g.json"
+run_hook "$(ups sid-g now)" >/dev/null
+ck "前の形の sidecar（start_ms が無い）は上書きし、値は引き継ぐ" "now 55" "$(hb sid-g '"\(.model.id) \(.context_pct)"')"
+printf 'broken{' > "$HB/sid-h.json"
+run_hook "$(ups sid-h now)" >/dev/null
+ck "壊れた sidecar は 0 から書き直す" "now 0" "$(hb sid-h '"\(.model.id) \(.context_pct)"')"
+ck "ts は秒のまま（読む側の形を変えない）" "true" "$(hb sid-p '.ts == (.start_ms / 1000 | floor)')"
 run_hook "$(mk sid-mv "$_TMP_DIR/cli.jsonl")" PATH="$_TMP_DIR/mvbin:$PATH" >/dev/null
 ck "置き換えに失敗したら診断に残す" "1" "$(jq -rs '[ .[] | select(.reason=="mv-failed") ] | length' "$EV/oe-heartbeat-diag.jsonl")"
 ck "置き換えに失敗しても stderr に出さない" "" "$(cat "$_TMP_DIR/err.txt")"
