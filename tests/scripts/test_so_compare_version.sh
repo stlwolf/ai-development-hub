@@ -22,7 +22,7 @@ TARGET="$SCRIPT_DIR/../../scripts/so-compare.sh"
 [[ -f "$TARGET" ]] || { echo "FAIL: so-compare.sh not found: $TARGET"; exit 1; }
 
 # so-compare.sh の中身が変わったらここを更新する（上のコメントを読むこと）
-EXPECTED_SHA="58328f35b50ca7011b24f8a09af7d62c1b605ff92e10e85032529ed6b8c47402"
+EXPECTED_SHA="845417d618f44d89fad5d9ed3529bb345adfcbac7fc9d8b01aea72165f193d08"
 EXPECTED_VERSION="2026-12-23"
 
 PASS=0; FAIL=0

@@ -55,6 +55,11 @@ check_models '改行を含む ID' '{"claude\ninjected=1":{"inputTokens":10}}' "$
 check_models 'タブを含む ID' '{"claude\tinjected":{"inputTokens":10}}' "$BAD" "$BAD"
 check_models '空白を含む ID' '{"claude opus":{"inputTokens":10}}' "$BAD" "$BAD"
 check_models '= を含む ID' '{"claude=opus":{"inputTokens":10}}' "$BAD" "$BAD"
+check_models '代替値と同じ接頭辞で始まり、改行を含む ID' \
+  '{"unavailable:abc\ninjected=1":{"inputTokens":10}}' "$BAD" "$BAD"
+check_models '主モデルは妥当で、補助の ID だけが同じ接頭辞と改行を持つとき' \
+  '{"unavailable:abc\ninjected=1":{"inputTokens":1},"vendor/claude-opus-5-6":{"inputTokens":10}}' \
+  'vendor/claude-opus-5-6' "$BAD"
 
 echo "=== RESULT: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

@@ -1067,7 +1067,9 @@ extract_claude_models() {
     if has_line_breaking_bytes "$primary" || [[ "$primary" == *[[:space:]=]* ]]; then
         primary="unavailable:schema-unexpected"
     fi
-    if [[ "$all" != unavailable:* ]] && { has_line_breaking_bytes "$all" || [[ "$all" == *[[:space:]=]* ]]; }; then
+    # 値が unavailable: で始まっていても確かめる。外から来たキーがこの接頭辞を持つこともあり、上で入れた代替値は
+    # この検査を通る。
+    if has_line_breaking_bytes "$all" || [[ "$all" == *[[:space:]=]* ]]; then
         all="unavailable:schema-unexpected"
     fi
 
