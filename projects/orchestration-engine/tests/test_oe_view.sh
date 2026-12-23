@@ -117,6 +117,8 @@ all_shims_on() { shim_on wez; shim_on ps; shim_on glow; shim_on open; shim_on ba
 export OE_VIEW_STATE_DIR="$_TMP_DIR/oe-view-state"
 export OE_VIEW_ROOTS="$_TMP_DIR/docroot"
 export WEZTERM_PANE="3"            # source pane（activate-back 検証）
+# 呼び出し元（WezTerm や tmux）の値を持ち込まない。接続先と違うと activate-back が飛ばされる。[1b] だけが値を渡す
+unset WEZTERM_UNIX_SOCKET
 export MOCK_PANE_LIST_JSON="[]"
 export MOCK_SPLIT_PANE_ID="9"
 
@@ -208,6 +210,20 @@ ck "pane send は呼ばれない（argv-spawn）" "no"  "$(has_sub "$log" 'send'
 ck "state 無し→kill されない"            "no"  "$(has_sub "$log" 'kill')"
 ck "記録に新 pane 9 が書かれる"          "9"   "$(rec_get pane_id)"
 ck "pane の呼び出しはすべて --socket <実体のパス>（初回）" "0" "$(pane_lines_without_socket "$log" "$S100")"
+
+# ----------------------------------------------------------------------------
+# [1b] 接続先が WEZTERM_UNIX_SOCKET と違うとき（古い変数から自動検出に戻ったとき・#431）は、
+#      WEZTERM_PANE が別の GUI の番号なので、activate しない。同じ GUI への symlink なら activate する。
+# ----------------------------------------------------------------------------
+echo "[1b] WEZTERM_UNIX_SOCKET と接続先の一致で、元のペインへ戻すかを決める（#431）"
+for c in "gui-sock-999:no:無いソケット" "gui-sock-200:no:別の GUI のソケット" "gui-sock-100:yes:同じソケット" "default-org:yes:同じソケットへの symlink"; do
+  IFS=: read -r name want label <<< "$c"
+  reset_state; reset_logs
+  rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/$name" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+  log="$(wez_log)"
+  ck "変数が${label}: rc=0" "0" "$rc"
+  ck "変数が${label}: source(3) への activate" "$want" "$(has_sub "$log" 'activate 3')"
+done
 
 # ----------------------------------------------------------------------------
 # [2] 注入: メタ文字名 'a$(whoami).md' が **argv 要素**として渡る（shell 非経由・%q 不要）。
@@ -385,6 +401,17 @@ log="$(wez_log)"
 ck "呼び出し元: rc=0"          "0"   "$rc"
 ck "呼び出し元: kill されない" "no"  "$(has_sub "$log" 'kill')"
 ck "呼び出し元: 新しい viewer を開く" "yes" "$(has_sub "$log" 'split')"
+
+echo "[4h2] 番号は同じだが、WEZTERM_PANE が別の GUI の番号（古い変数）→ 呼び出し元ではないので kill する（#431）"
+all_shims_on; reset_state; reset_logs; reset_mocks
+write_rec "$(good_rec 3 "$S100" "$T1")"
+export MOCK_PANE_LIST_JSON='[{"pane_id":3,"is_active":true}]'
+export MOCK_SPLIT_PANE_ID="9"
+rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/gui-sock-999" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+log="$(wez_log)"
+ck "古い変数: rc=0"             "0"   "$rc"
+ck "古い変数: viewer 3 を kill" "yes" "$(has_sub "$log" 'kill 3')"
+ck "古い変数: activate しない"  "no"  "$(has_sub "$log" 'activate')"
 
 echo "[4i] wez discover が失敗する → kill も split もせず rc 2"
 all_shims_on; reset_state; reset_logs; reset_mocks

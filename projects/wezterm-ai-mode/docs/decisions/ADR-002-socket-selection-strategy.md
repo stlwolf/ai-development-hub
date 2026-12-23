@@ -16,7 +16,7 @@ tags: [socket, selection, wezterm, error-handling]
 
 ## ステータス
 
-Accepted
+Accepted（一部を [ADR-008](ADR-008-stale-env-socket-fallback.md) が置き換えた。「オーバーライド優先順位」の `WEZTERM_UNIX_SOCKET` は、使えないときに即エラーにせず、ペインの番号を使わない操作だけ自動検出に戻る）
 
 ## コンテキスト
 
