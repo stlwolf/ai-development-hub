@@ -16,11 +16,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/block-destructive.sh"
+            "command": "$HOME/.claude/hooks/block-destructive.sh",
+            "timeout": 60,
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/block-force-push.sh"
+            "command": "$HOME/.claude/hooks/block-force-push.sh",
+            "timeout": 60,
+            "onFailure": "block"
           },
           {
             "type": "command",

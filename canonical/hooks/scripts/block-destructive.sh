@@ -201,6 +201,10 @@ CMD_MAX_NEST=32         # $( ) などの文脈の入れ子の深さの上限（�
 # から遠ざけるために上限を置く。既知の名前を含まない行は走査しないので、この上限に
 # かからない。
 CMD_MAX_LEN=65536
+# 1つの単純コマンドに現れる git と shell の名前の数の上限。この2つは、後ろに続くオプションの
+# 読み方が名前の位置で変わるので、名前ごとに後ろの引数を読み直す。上限が無いと、名前を何千回も
+# 並べた1行が長さの2乗で遅くなる（#436）。ほかの名前は1回の読み取りで済むので数えない。
+CMD_MAX_RESCANS=256
 
 # 早い経路の正規表現。既知の名前の文字の間に、引用符・\・改行・$ が挟まっていても当てる
 # （r\m・"r"m・r$'m'・r\<改行>m をすり抜けさせない）。sh は bash/zsh/dash/ksh も含む。
@@ -827,10 +831,11 @@ _cmd_eval() { # $1 = eval の位置, $2 = 深さ
 # 関数に渡す。名前は先頭の \ を解いた後の値の basename で比べる。shell は、-c の
 # 文字列を取れた最初の1つだけを列に積む（env -u bash sh -c '…' の bash のように文字列の
 # 無いものは飛ばす）。eval は segment の最初の1つだけ。
+# git と shell の名前が CMD_MAX_RESCANS 個を超えたら、解析できないとして止める。
 # token の列は IFS の単語分割で一度に配列にする（C で動く）。末尾の空 token が落ちない
 # ように番兵 x を足して後で外す。glob 展開は止める。
 cmd_segment() { # $1 = segment（CMD_US でつないだ文字列）, $2 = 深さ, $3 = 判定の関数名
-  local d="$2" judge="$3" i=0 name shell_done=0 last tok
+  local d="$2" judge="$3" i=0 name shell_done=0 last tok rescans=0
   local IFS="$CMD_US" flags="$-"
   set -f
   # shellcheck disable=SC2206  # IFS=CMD_US で意図して単語分割する
@@ -844,6 +849,14 @@ cmd_segment() { # $1 = segment（CMD_US でつないだ文字列）, $2 = 深さ
   for tok in "${CMD_TOKS[@]}"; do
     name="$tok"
     if [[ "$name" == */* ]]; then name="${name##*/}"; fi
+    case "$name" in
+      git|bash|sh|zsh|dash|ksh)
+        rescans=$((rescans + 1))
+        if (( rescans > CMD_MAX_RESCANS )); then
+          deny "Too many git or shell names in one simple command for the safety hook to analyze (over ${CMD_MAX_RESCANS}); split it into smaller commands. Blocked conservatively." "too-many-names"
+        fi
+        ;;
+    esac
     case "$name" in
       bash|sh|zsh|dash|ksh)
         if (( shell_done == 0 )) && _cmd_shell_c "$i" "$d"; then shell_done=1; fi
@@ -909,44 +922,59 @@ cmd_analyze() { # $1 = コマンド全文, $2 = 判定の関数名
 # 以下の関数は cmd_analyze に名前で渡して間接に呼ばれるので、shellcheck には到達不能に見える。
 # token は添字で読まず "${CMD_TOKS[@]:位置}" で順に歩く（bash 3.2 の配列は添字で読むと遅い）。
 
-# rm: -r/-R と -f がそろい、対象が1つでも危険なら deny。対象は正規化してから見る。
-# 安全ディレクトリだけなら何もしない（早期 allow はしない。後ろの segment も見る）。
+# rm の対象が危険か。末尾の / と先頭の ./ を落としてから見る。/ や ./ が何万も続く語でも
+# 長さの2乗にならないように、64 文字ずつ落としてから残りを1つずつ落とす（#436）。
+BD_SLASHES='////////////////////////////////////////////////////////////////'
+BD_DOTSLASHES='././././././././././././././././././././././././././././././././'
 # shellcheck disable=SC2317  # cmd_analyze から名前で間接に呼ばれる
-bd_check_rm() { # $1 = rm の位置
-  local has_r=0 has_f=0 saw_dd=0 arg t nt=0
-  local -a targets=()
-  # 同じ segment で判定済みなら見ない（印は下で、-- を見なかったときだけ付ける）
-  case " $CMD_JUDGED " in *" rm "*) return 0 ;; esac
+bd_rm_target_danger() { # $1 = 対象。危険なら 0
+  local t="$1"
+  while [[ "$t" == *?"$BD_SLASHES" ]]; do t="${t%"$BD_SLASHES"}"; done
+  while [[ "$t" == */ && "$t" != / ]]; do t="${t%/}"; done
+  # 先頭の ./ を落とし、続く余分な / も落とす（.//node_modules は相対パスのまま）
+  while [[ "$t" == "$BD_DOTSLASHES"?* ]]; do t="${t#"$BD_DOTSLASHES"}"; t="${t#"${t%%[!/]*}"}"; done
+  while [[ "$t" == ./?* ]]; do t="${t#./}"; t="${t#"${t%%[!/]*}"}"; done
+  if [[ "$t" =~ $SAFE_DIRS_RE ]]; then return 1; fi
+  # shellcheck disable=SC2088,SC2016  # matching literal ~ and $HOME in command strings
+  case "$t" in
+    /*|.|..|'~'*|'$HOME'|'$HOME/'*|'${HOME}'|'${HOME}/'*) return 0 ;;
+  esac
+  return 1
+}
+
+# rm: -r/-R と -f がそろい、対象が1つでも危険なら deny。
+# 安全ディレクトリだけなら何もしない（早期 allow はしない。後ろの segment も見る）。
+# 同じ segment の rm は、最初の1つが呼ばれたときに、残りもまとめて1回の読み取りで判定する（#436）。
+#   - フラグは -- の手前までにある。同じ -- の手前に現れた後ろの rm のフラグと対象は、先に見た rm の
+#     ものの部分集合なので、別に判定しない。
+#   - -- の後ろに現れた rm は、フラグを読み直す（env -u rm -- rm -rf / の2つ目を見るため）。
+#   - 危険な対象は - で始まらないので、-- の前でも後ろでも対象である。
+# shellcheck disable=SC2317  # cmd_analyze から名前で間接に呼ばれる
+bd_check_rm() { # $1 = 最初の rm の位置
+  local arg opts=1 has_r=0 has_f=0 danger=0
   for arg in "${CMD_TOKS[@]:$1+1}"; do
-    if (( saw_dd == 0 )); then
-      case "$arg" in
-        --)          saw_dd=1; continue ;;
-        --recursive) has_r=1; continue ;;
-        --force)     has_f=1; continue ;;
-        -*)
-          if [[ "$arg" == *[rR]* ]]; then has_r=1; fi
-          if [[ "$arg" == *f* ]]; then has_f=1; fi
-          continue
-          ;;
-      esac
-    fi
-    targets+=("$arg"); nt=$((nt + 1))
-  done
-  # -- を見た rm は、その後ろに現れる別の rm の引数の読み方（フラグの有無）が変わるので、
-  # 同じ名前の判定を1回に抑える鍵には入れない（env -u rm -- rm -rf / の2つ目を見るため）
-  if (( saw_dd == 0 )); then CMD_JUDGED+=" rm"; fi
-  if (( has_r == 0 || has_f == 0 || nt == 0 )); then return 0; fi
-  for t in "${targets[@]}"; do
-    while [[ "$t" == */ && "$t" != / ]]; do t="${t%/}"; done
-    # 先頭の ./ を落とし、続く余分な / も落とす（.//node_modules は相対パスのまま）
-    while [[ "$t" == ./?* ]]; do t="${t#./}"; t="${t#"${t%%[!/]*}"}"; done
-    if [[ "$t" =~ $SAFE_DIRS_RE ]]; then continue; fi
-    # shellcheck disable=SC2088,SC2016  # matching literal ~ and $HOME in command strings
-    case "$t" in
-      /*|.|..|'~'*|'$HOME'|'$HOME/'*|'${HOME}'|'${HOME}/'*)
-        deny "Destructive rm blocked: $cmd" "rm-destructive"
+    case "$arg" in
+      --) opts=0 ;;
+      -*)
+        if (( opts == 1 )); then
+          case "$arg" in
+            --recursive) has_r=1 ;;
+            --force)     has_f=1 ;;
+            *)
+              if [[ "$arg" == *[rR]* ]]; then has_r=1; fi
+              if [[ "$arg" == *f* ]]; then has_f=1; fi
+              ;;
+          esac
+        fi
         ;;
+      # 危険な対象は / . ~ $ のどれかで始まる（ほかは関数を呼ばずに飛ばす）
+      [/.~\$]*) if bd_rm_target_danger "$arg"; then danger=1; fi ;;
     esac
+    if (( has_r == 1 && has_f == 1 )); then
+      if (( danger == 1 )); then deny "Destructive rm blocked: $cmd" "rm-destructive"; fi
+    elif (( opts == 0 )); then
+      case "$arg" in rm|*/rm) opts=1; has_r=0; has_f=0; danger=0 ;; esac
+    fi
   done
   return 0
 }
@@ -1024,7 +1052,7 @@ bd_check_dd() {
 # --no-dry-run は dry-run を打ち消す（後ろのものが勝つ）。
 # shellcheck disable=SC2317  # cmd_analyze から名前で間接に呼ばれる
 bd_check_git() {
-  local t sub='' f=0 d=0 x=0 dry=0 letters ch skip=0 phase=opts
+  local t sub='' f=0 d=0 x=0 dry=0 letters skip=0 phase=opts
   for t in "${CMD_TOKS[@]:$1+1}"; do
     if (( skip == 1 )); then skip=0; continue; fi
     case "$phase" in
@@ -1059,16 +1087,14 @@ bd_check_git() {
           -?*)
             # 短オプションの束。e から後ろは除外パターンの値（無ければ次の token が値）
             letters="${t#-}"
-            while [[ -n "$letters" ]]; do
-              ch="${letters:0:1}"; letters="${letters:1}"
-              case "$ch" in
-                f) f=1 ;;
-                d) d=1 ;;
-                x) x=1 ;;
-                n) dry=1 ;;
-                e) if [[ -z "$letters" ]]; then skip=1; fi; break ;;
-              esac
-            done
+            if [[ "$letters" == *e* ]]; then
+              if [[ -z "${letters#*e}" ]]; then skip=1; fi
+              letters="${letters%%e*}"
+            fi
+            if [[ "$letters" == *f* ]]; then f=1; fi
+            if [[ "$letters" == *d* ]]; then d=1; fi
+            if [[ "$letters" == *x* ]]; then x=1; fi
+            if [[ "$letters" == *n* ]]; then dry=1; fi
             ;;
         esac
         ;;
@@ -1084,10 +1110,10 @@ bd_check_git() {
 # shellcheck disable=SC2317  # cmd_analyze から名前で間接に呼ばれる
 bd_judge() { # $1 = 既知の名前の token の位置, $2 = 正規化した名前
   case "$2" in
-    rm)    bd_check_rm "$1" ;;
+    rm)    cmd_once rm && bd_check_rm "$1" ;;
     chmod) cmd_once chmod && bd_check_chmod "$1" ;;
     chown) cmd_once chown && bd_check_chown "$1" ;;
-    mkfs*) cmd_once "$2" && bd_check_mkfs "$1" ;;
+    mkfs*) cmd_once mkfs && bd_check_mkfs "$1" ;;
     dd)    cmd_once dd && bd_check_dd "$1" ;;
     git)   bd_check_git "$1" ;;
   esac
