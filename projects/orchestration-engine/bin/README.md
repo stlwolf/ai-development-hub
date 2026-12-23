@@ -176,8 +176,26 @@ oe-send --to-parent [--brief <path>] [--no-enter] [--] [ad-hoc...]
 - `--brief <path>` … `"<path> を読んで進めて。"` を payload 先頭に付ける（旧 `--kickoff` は deprecated alias・#255）
 - `--no-enter` … 投入のみ（ステージ＝人間が読んで Enter）
 - 子→親の戻し: `oe-send --to-parent "申し送り..."`（明示された宛先があればそちらが先・`doc-flow-guardrail` の委譲固定節「報告の宛先」）
-- exit: 0 送った / 1 宛先が無い / 2 呼び方・環境の誤り / 4 未着の可能性（`OE_SEND_SIGNAL_MISS=1` のときだけ）/ 5 lease から引いた宛先の本人を確かめられない（送っていない・`%N` なら送れる）
+- exit: 0 送った / 1 宛先が無い / 2 呼び方・環境の誤り / 4 未着の可能性（`OE_SEND_SIGNAL_MISS=1` のときだけ）/ 5 lease から引いた宛先の本人を確かめられない（送っていない・`%N` なら送れる）か、相手の画面が空くのを待つあいだに本人が替わった（送っていない・下の段落）/ 6 `--to-parent` を Codex の子の主の会話でない会話から打った（送っていない）/ 7 宛先の画面が空かなかった（送っていない・下の段落）
 - payload は 1 行保証（改行は fail-fast で拒否）。自動 Enter 後に観測ベース finalize（`OE_SEND_FINALIZE=0` で無効）
+
+### 相手の画面が空くのを待つ（#486・#490）
+
+宛先が Claude Code のとき、自動 Enter の送信は、送る前に相手の画面を読み、1行を受け取れる形になるまで待つ。上限（`OE_SEND_READY_TIMEOUT`・既定 10 秒）まで空かなければ、文字も Enter も送らずに exit 7 で返す。
+
+| 画面 | 動き |
+|---|---|
+| 入力欄が空（薄い字で出る次の発話の候補だけのときも空と数える） | すぐ送る |
+| 選択の問い（AskUserQuestion）か許可の確認が開いている | 待つ。送ると、文字と Enter が選択肢に入り、人が選んでいない答えが確定する |
+| 入力欄に書きかけがある | 待つ。送ると、書きかけにつながった1つの発話として送信される |
+| 見分けられない・画面を読めない | いままでどおり送る |
+
+- 待ったあと、送る直前に、lease から引いた宛先の本人を確かめ直す。待つあいだに相手の Claude Code が終わってペインがシェルに戻っていた・統括が交代していた・同じペインで binding が別のプロセスに張り替わっていたときは、送らずに exit 5 で返す（lease が閉じていれば 1）。引き直した先へそのまま送ることはしない（待って確かめた画面は、前のペインのものなので）。生のペイン番号・registry・`PARENT_TMUX_PANE` で引いた宛先は、比べる元が無いので確かめ直さない
+- 送らなかったら、相手の画面が空いてから同じコマンドを打ち直す（宛先が替わっていたときは、打ち直すと引き直す）。`--to-parent` で自分の lease に親の lease があれば、送れなかったことを `delivery_held`（`held_reason` は `screen_dialog` か `screen_draft`。待つあいだに宛先が替わったときは `target_changed` か `not_self` など）として残す
+- 待たない場面: `--no-enter`（人が画面を見て送るための投入で、Enter を撃たない）・宛先が Codex（画面を確かめていない）・`OE_SEND_READY=0`
+- 相手が処理の途中でも、入力欄が空なら待たない（Claude Code が、いまの処理のあとの発話として受け取る）
+- `oe-delegate`・`oe-kick` の最初の1行と `oe-report` も同じ送信口を通るので、同じに待つ。子の最初の画面にフォルダの信頼の確認（はじめから「No, exit」が選ばれている）が出ていれば、`oe-delegate` は1行を送らずに 7 で止まり、子のペインは残す
+- 最後に画面と本人を確かめてから送るまでの短いあいだに、問いが開いたり、人が書き始めたり、相手が終わったりすることは防げない。画面の形は Claude Code 2.1.356 で確かめた
 
 ### 到達の確認（#299）
 
@@ -369,7 +387,7 @@ verb がすること:
 
 - 同じ会話の復帰では generation を進めず、いまの generation の binding を自分に張り替える。張り替える前の binding は lease の記録の `rebinds` に残る。張り替えるのは、前の binding のプロセスが生きていないと確かめられたときだけである。
 - 張り替えのあと、board の現統括の表示（註は「前のペイン `%N` は応答なし・復帰で張り替え」）と registry（自分と、lease の記録で自分を親に持つ子）を、lease の記録といまの観測から作り直す。子の lease の記録は書き換えない（`OE_LEASE_ID` を持つ子は親の lease へ送るので、統括が同じ lease に戻れば届く）。
-- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。行の理由（`held_reason`）は、`no_lease_record`（親の lease の記録が無い）・`no_heartbeat`（いまの generation の拍動の候補が無い）・`ambiguous_heartbeat`（いちばん新しい候補が同じ時刻で別のペインに分かれた）・`not_self`・`no_binding`・`closed`・`unknown` のどれかで、#639 の前の行には、はじめの3つをまとめた `unresolved` が残る。
+- 自分の lease あての `delivery_held`（子が `oe-send --to-parent` で送れなかった送信）を「要照合の履歴」として出す。未回収の報告の一覧ではない。行の理由（`held_reason`）は、`no_lease_record`（親の lease の記録が無い）・`no_heartbeat`（いまの generation の拍動の候補が無い）・`ambiguous_heartbeat`（いちばん新しい候補が同じ時刻で別のペインに分かれた）・`not_self`・`no_binding`・`closed`・`target_changed`（親の画面が空くのを待つあいだに、親の lease の持ち主が替わった）・`screen_dialog`（親の画面で選択の問いか許可の確認が開いたままだった）・`screen_draft`（親の入力欄に書きかけが残ったままだった）・`unknown` のどれかで、#639 の前の行には、はじめの3つをまとめた `unresolved` が残る。
 - 最後に `supervisor_recovery` の event を1行書く。`complete: false` の行は「復帰の変換が終わっていない」である。
 - 止まったとき（前の claude が生きている・lease が決まらない・退任している など）は、「いまの状況」「書いたもの・書かなかったもの」「次にやること」の3つを出す。前の claude が生きているときは閉じない。どのペインのフォアグラウンドにいるかを確かめられたときだけ `tmux kill-pane -t %N` を案内し、閉じるのは owner である。
 - 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え（同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。`--board` の席の宣言の置き場が付け替えで閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す（そのパスを `--board` に渡して打ち直す）。名前が要るワークスペースの名前の無い統括には、名前を付ける案内を診断として出す（済んでいない工程には入れない）。
@@ -453,7 +471,7 @@ oe-view --help
 oe-report [--review] <message>
 ```
 
-送信は `oe_send_line`（`delegate-send.sh`）経由（#206A で生 `send-keys` から載せ替え・#142 の部分前倒し）。1 行保証・死ペイン検知・copy-mode 解除・finalize・`message_sent` emit が `oe-send` と同じに揃う — 載せ替え前はこの経路の報告が活動ログに載らず、inbox / 受領印（`report_received`）ループの盲点だった。
+送信は `oe_send_line`（`delegate-send.sh`）経由（#206A で生 `send-keys` から載せ替え・#142 の部分前倒し）。1 行保証・死ペイン検知・相手の画面が空くのを待つこと（空かなければ 7）・copy-mode 解除・finalize・`message_sent` emit が `oe-send` と同じに揃う — 載せ替え前はこの経路の報告が活動ログに載らず、inbox / 受領印（`report_received`）ループの盲点だった。
 
 関連 lib: `delegate-send.sh`
 
@@ -468,8 +486,9 @@ oe-ack <target>     # 相手（%N / ラベル。oe-send と同じ union 解決�
 oe-ack --all        # 自分宛て未受領のある相手すべてに per-relation で受領印
 ```
 
-- **意味論（frontier snapshot）**: emit する `report_received` に `covers_count`（相手→自分宛て message の累計数）と `covers_last_ts`（カバーする最終 message の ts）を焼き込む自己完結レコード。viewer は `K = min(covers_count, |ts ≤ covers_last_ts|)` の先頭 K 件を received と投影（複数 ack は max・巻き戻りなし・同秒割込みは count cap で除外）
+- **意味論（frontier snapshot）**: emit する `report_received` に `covers_count`（相手→自分宛て message の累計数）と `covers_last_ts`（カバーする最終 message の ts）、`covers_since_ts`（数え始めた時刻 ＝ いまの tmux サーバの起動時刻・引けなければ書かない・#485）を焼き込む自己完結レコード。viewer は `K = min(covers_count, |ts ≤ covers_last_ts|)` の先頭 K 件を received と投影（複数 ack は max・巻き戻りなし・同秒割込みは count cap で除外）
 - **層分離**: ログ read・covers 計算・echo は本 verb（`oe-activity` と同じ read クラス）。`lib/event-bus.sh` の `oe_event_report_received` は引数のみの純 emit（emit primitive はログを読まない規約を維持）
+- **数えるのは、いまの tmux サーバの時代だけ（#485）**: ペイン番号はサーバを起動し直すと `%0` から振り直されるので、番号だけで照らすと、前のサーバの同じ番号のペイン（別の相手）が送った報告まで受領済みにする。いまのサーバの起動時刻（`tmux display-message -p '#{start_time}'`）より前の記録は数えない（`--all` も同じ）。数えなかった件数は、受領印を打つものが無いときに stderr へ1行で知らせる。起動時刻が引けないときは、すべてをいまの時代として数える（いままでどおり）。分け方は `lib/tmux-era.sh` にあり、`oe-activity`・`oe-undelivered` と共有する
 - 未受領分が無ければ **no-op**（emit しない・exit 0）。emit 後は stderr に `acked N 件（累計 M）/ 最終: <ts> <preview>` を echo — **ack 直前に割り込んだ新着**が frontier に入るレース残余は防止せず、この echo で acker が即検証できる形で開示する
 - 誤 ack の訂正手段は増分Aには無い（訂正 event は vocab additive で将来可能・影響は表示限定）。`oe-*` を通らない生 `send-keys` の報告は emit が無いため観測不能（既知の限界）
 - ガード: `$TMUX_PANE` 必須（受領印は受領者ペインから）・自分自身への ack は拒否・jq 必須
@@ -534,6 +553,7 @@ set -g pane-border-format '#[align=left] #(/path/to/repo/projects/orchestration-
 oe-activity            # 俯瞰: 親子関係ごとに 往復 / 配送 / 直近 preview / 子(送信元)生存
 oe-activity --inbox    # report inbox: 自分(=$TMUX_PANE)宛の報告を送信元(子)ごとに（PENDING=未受領数）
 oe-activity --timeline # 時系列: 関係内の各送信を turn 順に 1 行ずつ（kick も出る・受領印 ack 行を interleave）
+oe-activity --inbox --all-eras  # 前の tmux サーバの時代の記録も出す（俯瞰・--timeline にも足せる）
 ```
 
 - 出す情報は 5 つだけ（**lifecycle-end / stall は推論しない** ＝ DJ-188-2 尊重）:
@@ -546,7 +566,8 @@ oe-activity --timeline # 時系列: 関係内の各送信を turn 順に 1 行�
 - モード: 既定の俯瞰と `--inbox` は **1 関係 = 1 行のサマリ**（直近 message + 往復数）。`--timeline`（#206 増分2）は **1 送信 = 1 行の時系列**で、関係内の各 `message_sent` を `TURN`（関係内の read 時導出位置）/ `TS` / `DIR`（`report`=子→親 / `kick`=親→子）/ `DELIVERY` / `RELATION` / `PREVIEW` で並べる（kick も含む・全体は古→新）。増分A で受領印（`report_received`）も `TURN="-"` / `DIR=ack` の 1 行として interleave する（preview に `covers=N ≤ frontier`）。turn はスキーマに焼かず read 時に `ts` 順で導出する。lifecycle-end / stall は推論しない点は俯瞰と同じ
 - read-only / 非検出: 触れるのは `oe-events.jsonl` と tmux ペイン存在（mux query）のみ。ペイン出力は読まない（capture / polling しない）・書込なし
 - degrade: `jq` 不在は件数のみ表示・`tmux` 不在は `LIVE=?`・ログ空は明示メッセージ（いずれも exit 0）
-- 既知の制約（増分1）: liveness は現サーバの `tmux list-panes -a` 突合で別サーバのペイン ID は `gone` と出る。イベントは server pid を持たず **pane を関係キー**にするため、同一サーバで `%N` が再利用（pane 破棄後の再割当）されると別関係が同一 `%N` に混線し得る（TRIPS 過大・親/inbox 取り違え）。server-pid キー化は後続増分（DJ-188-4 拡張）へ defer。壊れた JSONL 行は read 時に黙ってスキップ（degrade）
+- **時代で分ける（#508）**: イベントは server pid を持たず、ペイン番号を関係のキーにする。番号は tmux サーバを起動し直すと振り直されるので（同じサーバの中では使い回されない）、いまのサーバの起動時刻より前の記録は別の時代として分け、**既定では出さない**。出していない件数があれば、最後に1行で知らせる。`--all-eras` を足すと、前の時代の記録も別の関係として出す。相手のペインはもう無いので `LIVE` は `gone`、受領印はもう打てない（`oe-ack` はいまの時代だけを数える）ので `PENDING` は `-` にする。前の時代は、それより前のサーバを1つにまとめている。起動時刻が引けないときは、分けずに出す（いままでどおり）
+- 既知の制約（増分1）: liveness は現サーバの `tmux list-panes -a` 突合で別サーバのペイン ID は `gone` と出る。tmux サーバを2つ同時に動かしているときの、同じ番号の混線は分けられない。壊れた JSONL 行は read 時に黙ってスキップ（degrade）
 - 既知の残余（増分A・受領印）: ack 直前に割り込んだ新着が frontier に入り得る（`oe-ack` の echo で開示）・誤 ack の訂正 event は未実装（additive で将来）・log rotation 導入時は ack/frontier 整合の保存が制約（rotation 増分へ申し送り）
 
 関連: `lib/event-bus.sh`（emit プリミティブ・`oe-delegate` が `child_spawned` / `oe_send_line` が `message_sent` / `oe-ack` が `report_received` を発火）、`schemas/oe-events.schema.json`（レコードスキーマ・audit-log とは別系統）。設計判断は #188 DJ-188-4 を delegate 現実（session_id 不在）へ精緻化したもの。
@@ -807,6 +828,7 @@ oe-undelivered -h | --help
 
 - **検知（2条件）**: `pending>0`（未ack）かつ `age = now - 最古未ack報告の ts > W`。`$TMUX_PANE` に依存せず**全 (child→parent) ペアを横断**する（`oe-activity --inbox` の self 中心と違う）。親子の向きは `child_spawned` / `report_received` / role / known-parent の複合で解決し、departed で role 空になる子（mode3 主対象）も取りこぼさない。
 - **frontier**: `oe-ack` / `oe-activity` と**同一の read 規則**（`K = min(covers_count, |ts ≤ covers_last_ts|)`・複数 ack は max・巻き戻りなし）。ack ループ本体は再構築しない（`report_received` を consume）。
+- **前の tmux サーバの時代の報告（#485）**: いまのサーバの起動時刻より前の報告も**消さずに出す**（統括の死で報告が消えた経路を拾うのがこの verb の目的なので）。ただし、いま同じ番号のペインがあっても別のものなので `PLIVE` は `gone` にし、件数を1行添える（`--alive-only` では伏せる）。受領印も時代ごとに数えるので、いまの受領印が前の時代の報告を受領済みにすることも、その逆も起きない。何度も起動し直していて前の時代に複数のサーバの記録があるときは、受領印の `covers_since_ts` から数えて、どの報告を受領したかを決める。抑止キーの `<idx>` はログ全体での位置のままなので、時代で分けても通知済みの報告を通知し直さない。起動時刻が引けないときは分けない（いままでどおり）。
 - **出力**: stdout に全件（cron ログ / 手動確認の durable signal）。owner ping は `--notify` 指定時のみ `wez notify`（best-effort）。**二重通知抑止**: verb 固有の seen cache（`${OE_EVENT_DIR}/oe-undelivered/seen`・キー `<child>|<parent>|<ts>|<idx>`＝**メッセージ単位**）に無い新規キーのみ notify。cache は verb 自身の bookkeeping で engine state ではない。
 - **read-only / 非検出**: 触れるのは `oe-events.jsonl` と tmux ペイン存在（mux query）のみ。engine state（events/registry/session-state）は mutate しない。exit は常に 0（observer）・usage エラーのみ 2。
 - **cron 例**（登録は owner 環境依存・自動化しない）: `*/15 * * * * /path/to/oe-undelivered >> "$HOME/.claude/state/oe-undelivered/cron.log" 2>&1`。cron 間隔と W は独立に調律する。
@@ -836,9 +858,9 @@ oe-selfcheck --json   # 機械可読
 | 検査 | 見るもの | 陽性対照 |
 |---|---|---|
 | `screen-marker` | 処理中の目印が finalize の走査窓（画面下3行）に入りうるか。見るのは、前面のプロセスが claude で `❯` の行を持つペインだけ（#527。シェルと Codex のペイン、前面のプロセスを確かめられないペインは見ない） | 前面のプロセスが claude で入力欄を持つ生存ペインが1枚以上。目印は入力欄より上に描かれるので、入力欄が下3行に在れば idle/busy に依らず「届かない」と決定論的に言える |
-| `hook-contract` | 受領印 hook が配線され、実際に印を出しているか | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
+| `hook-contract` | 受領印 hook が配線され、実際に印を出しているか。直近（既定 20 件・`OE_SELFCHECK_RECENT_SENDS`）の nonce 付き送信のうち、猶予（既定 60 秒・`OE_SELFCHECK_RECEIPT_GRACE_SEC`）を過ぎたものがすべて無印か、新しい側から続けて 5 件（`OE_SELFCHECK_RECEIPT_MISS_STREAK`）が無印なら `broken`（#526）。宛先の lease の記録で codex だと確かめられた送信は数えない | nonce 付きの送信が1件以上。送信が無ければ受領印 0 件を異常と読めない |
 | `transcript-format` | 受け手の記録から `promptSource=typed` を取り出せるか | 最新 transcript から1件以上 |
-| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
+| `pane-session-bridge` | 直近（既定 86400 秒・`OE_SELFCHECK_BEAT_WINDOW_SEC`）に statusLine か hook が書いた heartbeat sidecar が pane を持つか（#525）。古い sidecar・時刻を読めない sidecar・拍動の床（`floor:true`）は数えない。数えた sidecar の pane がすべて空か、新しい側から続けて 5 件（`OE_SELFCHECK_BEAT_EMPTY_STREAK`）の pane が空なら `broken`（#526） | 直近に書かれた sidecar が1件以上。無ければ `indeterminate` |
 | `retention-horizon` | 受け手側の記録をどこまで遡れるか | 値の報告のみ（良し悪しを判定しない） |
 | `vitals-freshness` | 見張り `oe-vitals` の job の最終走査（`${OE_EVENT_DIR}/oe-vitals/latest.json`）が上限（既定 2700 秒・15分の走査の3回分・`OE_SELFCHECK_VITALS_MAX_AGE_SEC`）より新しいか（#726）。ok でも、拍動が見つからない統括と、直近2時間で半分以上の回に見つからなかった統括の数を添える | 記録が無い・時刻を読めないときは `indeterminate`。job が止まったことを job 自身は言えないので、別の主体のこの検査が古さを読む |
 
@@ -956,6 +978,7 @@ oe-vitals -h | --help
 - **出力**: stdout に FLAG（cron ログ / 手動確認の durable signal）。owner ping は `wez notify`（best-effort）。**二重通知抑止**: verb 固有 seen cache（`${OE_EVENT_DIR}/oe-vitals/seen`・キー `<kind>|<session_id>`。統括の lease で判定した death は `death|<lease_id>|<generation>|<binding の pid>|<開始時刻>` で、復帰のあとに同じ会話がもう一度落ちても知らせる・#355。通知成功時のみ追記。`OE_VITALS_NOTIFY=0` なら通知しない。producer の sidecar dir `oe-heartbeat/` とは別 namespace）。
 - **read-only / 非検出**: 触れるのは sidecar dir / board / tmux ペイン存在（mux query）のみ。producer の sidecar は **GC しない**（削除しない＝read-only 観測姿勢）。exit は常に 0（observer）・usage エラーのみ 2。
 - **統括が複数いるとき（#671・1人を見る走査の選び方）**: 見張りの job は #726 から1本で `--all` が全員を見るので、ここは `OE_BOARD_FILE` を渡して1人を見る走査の選び方である（#671 が決めた「統括ごとに job を1本ずつ」は #726 で置き換えた）。workspace は席の宣言のパスを上にたどって最初に出会う `.oe` の親にする。席の宣言が `.oe/supervisors/<名前>/` の中にあればその名前の lease だけを、`.oe/` 直下にあれば名前の無い lease だけを候補にし、名前のある統括がいるワークスペースでは「生きているのが1つならそれ」に落とさない（見張る統括が死んだとき、生きている別の統括を選ばない）。
+- **いまの tmux サーバが起動する前に書かれた board（#506）**: board はペイン番号だけを宣言し、どのサーバの番号かを持たない。board の更新時刻がいまのサーバの起動時刻より前で、同じ番号のペインがいまも在るときは、別のペインを指している可能性があるので、`context` も `健全` も出さずに「判定できません」と出す（exit 0）。復帰した統括のセッションで `oe register root` を打つと、lease の経路で判定する。同じ番号のペインが無いときは、いままでどおり `death` を判定する。起動のあとに別の理由で board が書き直されると、この確かめでは見分けられない。
 - **既知の制約 / 運用前提**（開示）: board 突合は sidecar の `pane` が埋まっている前提（producer の `$TMUX_PANE` 伝播依存・PR-A は session_id 主キーで pane は best-effort）。未伝播なら scope できず no-op（sidecar が全て pane 空なら明示 warn）。実 board は PR-C schema へ未 migrate でも現行 freeform 行に対応。`wez notify` の cron 到達性は未検証 → stdout が durable signal。follow-up: board が `session_id` を declare（pane 非依存化）/ context の再 ping interval / inert 時の config-health ping。
 
 関連: producer `../../../canonical/claude/statusline/statusline-oe-heartbeat.sh`（sidecar 契約の正本）/ board schema `../scripts/validate-board.sh`・`../docs/decisions/2026-07-10-decision-238-board-schema.md`（`現統括` declared 層）/ template `bin/oe-undelivered`（read-only 観測 family）。
@@ -967,6 +990,8 @@ oe-vitals -h | --help
 | 変数 | 用途 | 既定 |
 |------|------|------|
 | `OE_SEND_ENTER_DELAY` | 送信: リテラル送信 → Enter の小休止（秒） | `0.3` |
+| `OE_SEND_READY` | 送る前に相手の画面が空くのを待つ（`0` で待たずに送る・#486・#490） | 有効 |
+| `OE_SEND_READY_TIMEOUT` / `_INTERVAL` | 待つ上限 / 見直す間隔（秒）。上限が `0` なら1回だけ見て決める | `10` / `0.5` |
 | `OE_SEND_FINALIZE` | 送信後 finalize の有効/無効（`0` で無効） | 有効 |
 | `OE_SEND_FINALIZE_TIMEOUT` / `_INTERVAL` / `_STABLE` | finalize の settle 窓 / poll 間隔 / 終端安定回数 | `3` / `0.3` / `3` |
 | `OE_SEND_SIGNAL_MISS` | oe-send: 未着候補（stage miss）検出時に rc4 へ昇格し手動フォールバックを表示（opt-in） | 無効（`0`） |
@@ -986,6 +1011,10 @@ oe-vitals -h | --help
 | `OE_BOARD_FILE` | oe-vitals: 1人を見る走査で統括スコープ化に使う board（`現統括` pane を含む）の path。未設定なら scope 不能で no-op（`--all` は使わない） | （なし） |
 | `OE_SELFCHECK_VITALS_MAX_AGE_SEC` | oe-selfcheck: `vitals-freshness` が ok とする最終走査の古さの上限（秒） | `2700` |
 | `OE_SELFCHECK_BEAT_WINDOW_SEC` | oe-selfcheck: `pane-session-bridge` が数える sidecar の古さの上限（秒） | `86400` |
+| `OE_SELFCHECK_BEAT_EMPTY_STREAK` | oe-selfcheck: `pane-session-bridge` が `broken` とする、新しい側から続けて pane が空の sidecar の件数。`0` や数でない値は既定に戻す | `5` |
+| `OE_SELFCHECK_RECENT_SENDS` | oe-selfcheck: `hook-contract` が見る直近の nonce 付き送信の件数（宛先が codex の送信を除いて数える） | `20` |
+| `OE_SELFCHECK_RECEIPT_GRACE_SEC` | oe-selfcheck: `hook-contract` が、受領印がまだ来ていないだけと見て数えない、送った直後の秒数 | `60` |
+| `OE_SELFCHECK_RECEIPT_MISS_STREAK` | oe-selfcheck: `hook-contract` が `broken` とする、新しい側から続けて無印の送信の件数。`0` や数でない値は既定に戻す | `5` |
 | `OE_LAUNCHCTL` | 見張りの job の再登録（`lib/launchd-job.sh`）が呼ぶ `launchctl`。試験だけが偽物を渡す。偽物のときは `HOME` が一時ディレクトリでなければ job を登録し直さない。絶対パスで渡す。symlink をたどった実体が無いときと、実体が `/bin/launchctl` のときも job を登録し直さない | `/bin/launchctl` |
 | `OE_HEARTBEAT_DIR` | oe-vitals が読む sidecar dir（**producer PR-A と共有**の env ノブ） | `~/.claude/state/oe-heartbeat` |
 

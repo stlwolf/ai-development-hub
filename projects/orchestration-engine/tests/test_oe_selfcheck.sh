@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # test_oe_selfcheck.sh — oe-selfcheck の vitals-freshness（#726・統括の見張り oe-vitals の最終走査の鮮度）と、
-# pane-session-bridge（#525・直近に書かれた sidecar だけで判定する）の検証。
+# pane-session-bridge（#525・直近に書かれた sidecar だけで判定する）と、hook-contract（#526・直近の送信が続けて
+# 無印なら broken・宛先が codex の送信は数えない）の検証。hook を実際に通す検証は tests/test_prompt_receipt.sh にある。
 #
 # 見張りの job が止まったことを job 自身は言えないので、job が書く latest.json の古さを oe-selfcheck が読む。
 # watchdog-freshness（oe-confirm の鮮度・tests/test_oe_confirm.sh の [12]）と同じ3値で、上限は 2700 秒。
@@ -31,7 +32,7 @@ LATEST="$EV/oe-vitals/latest.json"
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qE -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qE -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 
 # sc <now> [args...] — 状態の置き場を一時ディレクトリにして oe-selfcheck を回す（broken があれば 1 を返すので終了コードは見ない）
 sc() { local now="$1"; shift; env PATH="$STUB_BIN:$PATH" HOME="$FH" OE_EVENT_DIR="$EV" OE_SELFCHECK_NOW_EPOCH="$now" bash "$OE_SELFCHECK" "$@" 2>/dev/null || true; }
@@ -144,6 +145,124 @@ echo "[13] #525: sidecar が1件も無いときは、今までどおり indeterm
 beat_reset
 ck  "0 件は indeterminate" "indeterminate" "$(pb "$NOW" | jq -r .verdict)"
 ckc "0 件と言う" "$(pb "$NOW" | jq -r .detail)" "sidecar が 0 件"
+
+echo "[14] #525: 窓の中の古い sidecar だけが pane を持ち、新しい5件の pane が続けて空なら broken"
+beat_reset
+# ファイル名の順と時刻の順を逆にして、名前や find の順で選んでいないことも確かめる。
+beat a-old "$((NOW - 80000))" "%3"
+for i in 1 2 3 4 5; do beat "z-new$i" "$((NOW - i * 10))" ""; done
+ck  "verdict は broken（窓に残った古い1件で ok にしない）" "broken" "$(pb "$NOW" | jq -r .verdict)"
+ckc "新しい側の5件が続けて空だと言う" "$(pb "$NOW" | jq -r .detail)" "sidecar 6 件のうち、新しい側の 5 件の pane が続けて空"
+rm -f "$BD/z-new5.json"
+ck  "続けて空なのが4件なら ok のまま" "ok" "$(pb "$NOW" | jq -r .verdict)"
+beat z-new5 "$((NOW - 50))" "%4"; beat z-new6 "$((NOW - 60))" ""
+ck  "新しい5件のうち最も古い1件が pane を持てば ok" "ok" "$(pb "$NOW" | jq -r .verdict)"
+beat z-new5 "$((NOW - 50))" ""
+ck  "件数は OE_SELFCHECK_BEAT_EMPTY_STREAK で変えられる" "ok" "$(OE_SELFCHECK_BEAT_EMPTY_STREAK=7 pb "$NOW" | jq -r .verdict)"
+ck  "件数が 0 や数でない値なら既定の 5 に戻す" "broken broken" \
+    "$(OE_SELFCHECK_BEAT_EMPTY_STREAK=0 pb "$NOW" | jq -r .verdict) $(OE_SELFCHECK_BEAT_EMPTY_STREAK=x pb "$NOW" | jq -r .verdict)"
+beat fl "$((NOW - 1))" "%9" '{"floor":true}'
+ck  "拍動の床が最も新しくても、続けて空の並びを切らない" "broken" "$(pb "$NOW" | jq -r .verdict)"
+
+# --- hook-contract（#526）。配線と hook の実体は、この節だけの HOME に置く ---
+HH="$_TMP_DIR/hook-home"; HE="$_TMP_DIR/hook-state"; HL="$_TMP_DIR/hook-lease"
+mkdir -p "$HH/.claude/hooks"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$HH/.claude/hooks/oe-prompt-receipt.sh"; chmod +x "$HH/.claude/hooks/oe-prompt-receipt.sh"
+jq -cn '{hooks:{UserPromptSubmit:[{hooks:[{type:"command",command:"$HOME/.claude/hooks/oe-prompt-receipt.sh"}]}]}}' > "$HH/.claude/settings.json"
+SEQ=0
+hc_reset() { rm -rf "$HE" "$HL"; mkdir -p "$HE" "$HL"; : > "$HE/oe-events.jsonl"; }
+# snd <何秒前> <1=印あり|0=無印> [宛先の lease_id] — 送信を1件足す（古いものから順に呼ぶ）。印は宛先のペインから出す
+snd() {
+  SEQ=$((SEQ + 1))
+  jq -cn --argjson t "$((NOW - $1))" --arg got "$2" --arg l "${3:-}" --arg n "N$SEQ" '
+    def iso: strftime("%Y-%m-%dT%H:%M:%S+00:00");
+    { ts:($t|iso), type:"message_sent", from:{pane:"%59",role:"parent",label:"p"},
+      to:({pane:"%66",role:"child",label:"c"} + (if $l != "" then {lease_id:$l, generation:1} else {} end)),
+      preview:"x", delivery_signal:"unknown", delivery_receipt:{nonce:$n} },
+    ( if $got == "1" then { ts:(($t + 1)|iso), type:"prompt_received", from:{pane:"%66",role:"",label:""}, to:{pane:"%59",role:"",label:""}, nonce:$n } else empty end )
+  ' >> "$HE/oe-events.jsonl"
+}
+# lease <lease_id> <項目の JSON> — 宛先の lease の記録を置く
+lease() { jq -cn --arg id "$1" --argjson x "$2" '{format:1, lease_id:$id, kind:"delegation", state:"open", current_generation:1, generations:[{generation:1, state:"active", binding:null}]} + $x' > "$HL/$1.json"; }
+# hc — hook-contract の要素だけを JSON で出す
+hc() { env PATH="$STUB_BIN:$PATH" HOME="$HH" OE_EVENT_DIR="$HE" OE_LEASE_DIR="$HL" OE_SELFCHECK_NOW_EPOCH="$NOW" bash "$OE_SELFCHECK" --json 2>/dev/null | jq -c '.[] | select(.check == "hook-contract")'; }
+hcv() { hc | jq -r .verdict; }
+CX=01KZ1VQA1979K4S2MMH5YY24ZC; CL=01KZ1VQA1979K4S2MMH5YY24ZD; NOREC=01KZ1VQA1979K4S2MMH5YY24ZE; BAD=01KZ1VQA1979K4S2MMH5YY24ZF; CXOLD=01KZ1VQA1979K4S2MMH5YY24ZG
+
+echo "[15] #526: 窓の中で最も古い1件だけに印があり、そのあとが続けて無印なら broken"
+hc_reset
+snd 20000 1; for i in $(seq 19 -1 1); do snd "$((i * 100))" 0; done
+ck  "verdict は broken（窓に残った古い1件の印で ok にしない）" "broken" "$(hcv)"
+ckc "続けて無印の件数と、窓の件数を言う" "$(hc | jq -r .detail)" "送信 20 件のうち、新しい側の 19 件に続けて宛先ペインからの受領印が無い"
+
+echo "[16] #526: 直近の5件が続けて無印なら broken・5件に1件でも印があれば ok"
+hc_reset
+for i in $(seq 20 -1 6); do snd "$((i * 100))" 1; done; for i in 5 4 3 2 1; do snd "$((i * 100))" 0; done
+ck  "直近の5件が無印なら broken" "broken" "$(hcv)"
+hc_reset
+for i in $(seq 20 -1 6); do snd "$((i * 100))" 0; done; snd 500 1; for i in 4 3 2 1; do snd "$((i * 100))" 0; done
+ck  "直近の5件のうち最も古い1件に印があれば ok" "ok" "$(hcv)"
+ckc "ok の文は、今までどおり窓の件数を言う" "$(hc | jq -r .detail)" "送信 20 件中 1 件に宛先ペインからの受領印がある"
+hc_reset
+for i in $(seq 10 -1 1); do snd "$((i * 200))" 1; snd "$((i * 200 - 100))" 0; done
+ck  "1件おきに印が欠けるだけなら ok" "ok" "$(hcv)"
+ckc "窓の件数に先頭の 0 が付いても、今までどおり読む" "$(OE_SELFCHECK_RECENT_SENDS=08 hc | jq -r .detail)" "送信 8 件中 4 件"
+
+echo "[17] #526: 送信が5件に満たないときと、送った直後の送信の扱いは変えない"
+hc_reset; snd 400 1; snd 300 0; snd 200 0; snd 100 0
+ck  "4件のうち新しい3件が無印でも、1件に印があれば ok" "ok" "$(hcv)"
+hc_reset; snd 300 0; snd 200 0; snd 100 0
+ck  "3件とも無印なら broken" "broken" "$(hcv)"
+ckc "3件とも無印のときの文は、今までどおり" "$(hc | jq -r .detail)" "送信 3 件すべてに宛先ペインからの受領印が無い"
+hc_reset; snd 600 1; for i in 5 4 3 2; do snd "$((i * 100))" 0; done; snd 10 0
+ck  "猶予（60秒）の中の無印は、続けて無印の並びに数えない" "ok" "$(hcv)"
+hc_reset; snd 700 1; for i in 6 5 4 3 2; do snd "$((i * 100))" 0; done; snd 10 1
+ck  "猶予の中の送信に印があっても、母集団に入れない" "broken" "$(hcv)"
+
+echo "[18] #526: 続けて無印と読む件数は OE_SELFCHECK_RECEIPT_MISS_STREAK で変えられる"
+hc_reset; snd 600 1; for i in 5 4 3 2 1; do snd "$((i * 100))" 0; done
+ck  "既定は 5 件" "broken" "$(hcv)"
+ck  "6 にすると ok" "ok" "$(OE_SELFCHECK_RECEIPT_MISS_STREAK=6 hcv)"
+ck  "0 や数でない値なら既定の 5 に戻す" "broken broken" "$(OE_SELFCHECK_RECEIPT_MISS_STREAK=0 hcv) $(OE_SELFCHECK_RECEIPT_MISS_STREAK=x hcv)"
+hc_reset; snd 600 1; snd 100 0
+ck  "0 を渡しても、無印1件だけで broken にしない" "ok" "$(OE_SELFCHECK_RECEIPT_MISS_STREAK=0 hcv)"
+
+echo "[19] #526: 宛先が codex の送信は母集団に入れない（lease の記録で確かめられたものだけ）"
+hc_reset; lease "$CX" '{"agent":"codex"}'; lease "$CL" '{"agent":"claude"}'
+for i in 10 9 8 7 6; do snd "$((i * 100))" 1 "$CL"; done; for i in 5 4 3 2 1; do snd "$((i * 100))" 0 "$CX"; done
+ck  "codex 宛てだけが無印なら ok" "ok" "$(hcv)"
+ckc "件数に codex 宛てを入れず、除いた数を言う" "$(hc | jq -r .detail)" "送信 5 件中 5 件に宛先ペインからの受領印がある.*宛先が codex の送信 5 件は数えていない"
+hc_reset; lease "$CX" '{"agent":"codex"}'; snd 300 1; for i in 5 4 3; do snd "$((i * 40))" 0 "$CX"; done
+for i in 1 2 3; do snd 100 1 "$CX"; done
+ckc "codex 宛てに印があっても数えない（claude の hook の配線を見る検査なので）" "$(hc | jq -r .detail)" "送信 1 件中 1 件"
+hc_reset; lease "$CX" '{"agent":"codex"}'; snd 200 0 "$CX"; snd 100 0 "$CX"
+ck  "codex 宛てしか無ければ indeterminate" "indeterminate" "$(hcv)"
+hc_reset; lease "$CX" '{"agent":"codex"}'
+snd 9000 1; for i in 5 4 3 2 1; do snd "$((5000 + i * 100))" 0; done; for i in $(seq 25 -1 1); do snd "$((i * 100))" 0 "$CX"; done
+ck  "codex 宛てが窓の 20 件を埋めても、その前の送信で判定する" "broken" "$(hcv)"
+ckc "窓は codex 宛てを除いてから切り出す" "$(hc | jq -r .detail)" "送信 6 件のうち、新しい側の 5 件"
+hc_reset; lease "$CXOLD" '{"generations":[{"generation":1,"state":"active","binding":{"comm":"codex"}}]}'
+snd 900 1; for i in 5 4 3 2 1; do snd "$((i * 100))" 0 "$CXOLD"; done
+ck  "agent の項目が無い記録は、いまの代の binding の comm で見分ける" "ok" "$(hcv)"
+
+echo "[20] #526: 宛先が codex だと確かめられない送信は、今までどおり母集団に入れる"
+hc_reset; printf 'not json\n' > "$HL/$BAD.json"; lease "$CL" '{}'
+# 形の違う lease_id でパスを組むと届く場所に、codex の記録を置く（置き場の外を読んでいないことを確かめる）。
+printf '%s\n' '{"agent":"codex"}' > "$_TMP_DIR/outside.json"
+snd 900 1; snd 500 0; snd 400 0 "$NOREC"; snd 300 0 "$BAD"; snd 200 0 "$CL"; snd 100 0 "../outside"
+ck  "lease の無い送信・記録が無い・読めない・agent の無い記録・形の違う lease_id のどれも数える" "broken" "$(hcv)"
+ckc "5件とも数えている" "$(hc | jq -r .detail)" "送信 6 件のうち、新しい側の 5 件"
+rm -rf "$HL"
+ck  "lease の置き場が無くても判定は同じ" "broken" "$(hcv)"
+ck  "lease の置き場を作らない（read-only）" "no" "$([[ -e "$HL" ]] && echo yes || echo no)"
+
+echo "[21] #526: 時刻の無い古い記録が1件あっても、直近の送信の判定を止めない"
+hc_reset
+printf '%s\n' '{"type":"message_sent","from":{"pane":"%59"},"to":{"pane":"%66"},"delivery_receipt":{"nonce":"NOTS"}}' > "$HE/oe-events.jsonl"
+printf '%s\n' '{"ts":12345,"type":"message_sent","from":{"pane":"%59"},"to":{"pane":"%66"},"delivery_receipt":{"nonce":"NUMTS"}}' >> "$HE/oe-events.jsonl"
+for i in 3 2 1; do snd "$((i * 100))" 1; done
+ck  "ts が無い・文字列でない記録は数えずに ok" "ok" "$(hcv)"
+ckc "時刻を読める送信だけを数える" "$(hc | jq -r .detail)" "送信 3 件中 3 件"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 oe_test_reached_end

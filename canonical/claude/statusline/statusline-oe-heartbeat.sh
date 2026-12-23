@@ -54,11 +54,13 @@ input="$(cat 2>/dev/null || true)"
 
 # 既定 sidecar dir（env で上書き可・テスト隔離）。
 # HOME 未設定でも set -u で abort しないよう ${HOME:-} で守る（非破壊契約: 表示を出して exit 0）。
-# HOME 空なら既定 dir は /.claude/... となり write は best-effort で失敗し、表示だけ出る。
+# HOME が空なら、同じ sidecar を書く oe-heartbeat-hook.sh と同じく何も書かず、表示だけを出す（#826）。
+# 書くと既定の dir がルート直下の /.claude/... になり、root で動くコンテナでは実際に作れてしまう。
 OE_HEARTBEAT_DIR="${OE_HEARTBEAT_DIR:-${HOME:-}/.claude/state/oe-heartbeat}"
 
 # --- 拍動 write（best-effort side-effect・全失敗を飲み込み status bar を壊さない）---
 _oe_heartbeat_write() {
+  [[ -n "${HOME:-}" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
 
   local sid ts pane server_pid dir tmp

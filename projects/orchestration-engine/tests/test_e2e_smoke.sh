@@ -84,8 +84,9 @@ if [[ "${1:-}" == "pane" && "${2:-}" == "send" ]]; then
   # #114/#98: target pane (777) も file-redirect 経路に統一。payload の tee "...-target.log" を
   # 検知し、@@OE_EXIT:0 を log file へ書く（monitor は wez pane capture でなく本 file を走査する）。
   # #795: OE_MOCK_RUN_TARGET があれば、送られた行を本当に実行する（子の CLI は PATH の先頭の stub）。
+  # #861: OE_MOCK_ERREXIT があれば、set -e が有効なシェルで実行する。
   if [[ "$pane_id" == "777" && -n "${OE_MOCK_RUN_TARGET:-}" ]]; then
-    bash -c "$payload" >/dev/null 2>&1 || true
+    bash ${OE_MOCK_ERREXIT:+-e} -c "$payload" >/dev/null 2>&1 || true
   elif [[ "$pane_id" == "777" ]] && [[ "$payload" =~ tee[[:space:]]+\"([^\"]+-target\.log)\" ]]; then
     target_log="${BASH_REMATCH[1]}"
     printf 'mock target output\n@@OE_EXIT:0\n' > "$target_log"
@@ -300,7 +301,7 @@ for _stub in claude cursor-agent; do
   chmod +x "${_TMP_DIR}/bin/${_stub}"
 done
 states_of_run() { # <OE_TARGET_AI_CLI> -> "<state_change> <session_end> <状態のファイル>"
-  local cli="$1" d="${_TMP_DIR}/exit1-$1" sf af
+  local cli="$1" d="${_TMP_DIR}/exit1-$1${OE_MOCK_ERREXIT:+-errexit}" sf af
   mkdir -p "$d/logs" "$d/data"; : > "${_TMP_DIR}/stub-ran.log"
   OE_MOCK_RUN_TARGET=1 OE_TARGET_AI_CLI="$cli" OE_TARGET_AI_MODEL=stub OE_MOCK_LOG_DIR="$d/logs" OE_DATA_DIR="$d/data" \
     bash "${PROJECT_DIR}/bin/oe-run" "exit 1 task" >"$d/out.log" 2>&1 || true
@@ -316,6 +317,16 @@ states_of_run() { # <OE_TARGET_AI_CLI> -> "<state_change> <session_end> <状態�
 assert_eq "claude の子は3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" "$(states_of_run claude)"
 assert_eq "claude-safe の子も3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" "$(states_of_run claude-safe)"
 assert_eq "cursor-agent の子は3か所とも partial のまま" "cursor-agent partial partial partial" "$(states_of_run cursor-agent)"
+
+# #861: 子のペインのシェルで set -e が有効でも、失敗した子の終了の印が書かれ、時間切れを待たずに同じ分類で残る。
+# 印が書かれないと上限まで待つので、上限を短くしておく（通るときは1秒ほどで終わる）。
+echo "-- #861: ペインのシェルで set -e が有効なとき --"
+assert_eq "set -e のペインでも claude の子は3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" \
+  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=10 states_of_run claude)"
+assert_eq "set -e のペインでも cursor-agent の子は3か所とも partial" "cursor-agent partial partial partial" \
+  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=10 states_of_run cursor-agent)"
+assert_eq "set -e のペインでも時間切れにならない" "0" \
+  "$(cat "${_TMP_DIR}"/exit1-*-errexit/data/audit/*.jsonl | jq -r 'select(.event_type=="circuit_breaker_triggered") | .event_type' | wc -l | tr -d ' ')"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="

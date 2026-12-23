@@ -230,7 +230,7 @@ fi
 
 # --- run ULID（output_dir 名と audit_id で共有・1 run を 1 ULID で辿る traceability） ---
 # 出力 dir 作成より前に 1 回だけ生成し、OUTPUT_DIR 名と AUDIT_ID の両方で使う。
-RUN_ID="$(oe_generate_session_id)"
+RUN_ID="$(oe_generate_session_id)" || { err "cannot generate a run id"; exit 2; }
 
 # --- 出力ディレクトリ ---
 # 契約（explore-turn10）どおり repo 相対 tmp/oe-refute-<ULID>/ に作る（so-compare の tmp/ と同型）。

@@ -24,14 +24,18 @@ CAP_CALLSFILE="$(mktemp)"; echo 0 > "$CAP_CALLSFILE"
 ERRFILE="$(mktemp)"
 # shellcheck source=lib/exit-guard.sh
 source "$SCRIPT_DIR/lib/exit-guard.sh"
-trap 'oe_test_save_rc "$?"; rm -f "$CAP_IDXFILE" "$CAP_CALLSFILE" "$ERRFILE"; oe_test_exit' EXIT
+trap 'oe_test_save_rc "$?"; rm -f "$CAP_IDXFILE" "$CAP_CALLSFILE" "$ERRFILE" "${READY_CALLSFILE:-}"; oe_test_exit' EXIT
 
 # --- モック tmux: list-panes は MOCK_LIVE_PANES、send-keys は MOCK_SENDKEYS_LOG に記録 ---
 # capture-pane は MOCK_CAP_SEQ（配列・各要素が1画面分）を順に返し、尽きたら最後を反復。
 # インデックス/コール数はファイル（CAP_IDXFILE/CAP_CALLSFILE）に持つ＝サブシェル越しでも進む。
+# 送る前に画面が空くのを待つ capture（色つきの `-e`・#486・#490）は、finalize の capture と別に数える。
+# MOCK_READY_SEQ があればそれを順に返し、無ければ MOCK_CAP_SEQ のいまの画面を返す（番号は進めない）。
 MOCK_LIVE_PANES="%5 %7"
 MOCK_SENDKEYS_LOG=""
 MOCK_CAP_SEQ=()
+MOCK_READY_SEQ=()
+READY_CALLSFILE="$(mktemp)"; echo 0 > "$READY_CALLSFILE"
 tmux() {
   case "${1:-} ${2:-}" in
     "list-panes -a"|"list-panes"*)
@@ -39,6 +43,19 @@ tmux() {
       # shellcheck disable=SC2086
       printf '%s\n' $MOCK_LIVE_PANES ;;
     "capture-pane"*)
+      if [[ " $* " == *" -e "* ]]; then
+        local r; r="$(cat "$READY_CALLSFILE")"; echo $((r+1)) > "$READY_CALLSFILE"
+        if [[ "${MOCK_CAP_FAIL:-}" == "1" ]]; then return 1; fi
+        local m="${#MOCK_READY_SEQ[@]}"
+        if [[ "$m" -gt 0 ]]; then
+          [[ "$r" -ge "$m" ]] && r=$((m-1))
+          printf '%s\n' "${MOCK_READY_SEQ[$r]}"
+        elif [[ "${#MOCK_CAP_SEQ[@]}" -gt 0 ]]; then
+          r="$(cat "$CAP_IDXFILE")"; [[ "$r" -ge "${#MOCK_CAP_SEQ[@]}" ]] && r=$((${#MOCK_CAP_SEQ[@]}-1))
+          printf '%s\n' "${MOCK_CAP_SEQ[$r]}"
+        fi
+        return 0
+      fi
       local c; c="$(cat "$CAP_CALLSFILE")"; echo $((c+1)) > "$CAP_CALLSFILE"
       if [[ "${MOCK_CAP_FAIL:-}" == "1" ]]; then return 1; fi
       local n="${#MOCK_CAP_SEQ[@]}"; [[ "$n" -eq 0 ]] && return 0
@@ -93,22 +110,26 @@ echo "[5] 正常送信 + Enter 発火"
 MOCK_SENDKEYS_LOG=""
 rc=0; oe_send_line "%5" "hello" >/dev/null 2>&1 || rc=$?
 ck "send rc=0" "0" "$rc"
-ck "literal 'hello' を送信" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'hello' && echo yes || echo no)"
-ck "Enter 発火" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'Enter' && echo yes || echo no)"
+ck "literal 'hello' を送信" "yes" "$(grep -q 'hello' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
+ck "Enter 発火" "yes" "$(grep -q 'Enter' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
 
 echo "[6] --no-enter（send_enter=0）→ Enter 撃たない"
 MOCK_SENDKEYS_LOG=""
 rc=0; oe_send_line "%5" "hello" "0" >/dev/null 2>&1 || rc=$?
 ck "send rc=0" "0" "$rc"
-ck "literal 'hello' を送信" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'hello' && echo yes || echo no)"
-ck "Enter を撃たない" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'Enter' && echo no || echo yes)"
+ck "literal 'hello' を送信" "yes" "$(grep -q 'hello' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
+ck "Enter を撃たない" "yes" "$(grep -q 'Enter' <<< "$MOCK_SENDKEYS_LOG" && echo no || echo yes)"
 
 # === Issue #144: 観測ベース finalize の分岐テスト ===
-# 画面ビルダ（入力欄＝`❯` 行・最下部に処理インジケータ "esc to interrupt"）
-scr_staged()  { printf '────── ws ──\n❯ %s\n──────\n  ? for shortcuts' "$1"; }
-scr_empty()   { printf '────── ws ──\n❯ \n──────\n  ? for shortcuts'; }
-scr_proc()    { printf '────── ws ──\n❯ \n──────\n  esc to interrupt'; }
-scr_content() { printf '────── ws ──\n❯ %s\n──────\n  ? for shortcuts' "$1"; }
+# 画面ビルダ。本物の Claude Code（2.1.356）の画面の形に合わせる: 入力欄は `❯` の行で、上下を罫線に挟まれ、
+# 記号のあとは半角の空白でなく U+00A0 である（#490）。最下部に処理インジケータ "esc to interrupt"。
+RULE='────────────────────────────────────────'
+NBSP=$'\302\240'
+scr_box()     { printf '%s\n❯%s%s\n%s\n  %s' "$RULE" "$NBSP" "$1" "$RULE" "$2"; }
+scr_staged()  { scr_box "$1" '? for shortcuts'; }
+scr_empty()   { scr_box ' ' '? for shortcuts'; }
+scr_proc()    { scr_box ' ' 'esc to interrupt'; }
+scr_content() { scr_box "$1" '? for shortcuts'; }
 
 # finalize を有効化し、窓を小さく（sleep は no-op なので即時）。max_iter=int(5/1)=5。
 export OE_SEND_FINALIZE=1
@@ -119,8 +140,9 @@ export OE_SEND_FINALIZE_STABLE=2
 # 各シナリオ: MOCK_CAP_SEQ[0]=送信前 baseline、以降=finalize の poll/最終 capture。
 enter_count() { printf '%s' "$MOCK_SENDKEYS_LOG" | grep -c 'send-keys -t %5 Enter'; }
 cap_calls()   { cat "$CAP_CALLSFILE"; }
-cancel_fired() { printf '%s' "$MOCK_SENDKEYS_LOG" | grep -q -- '-X cancel' && echo yes || echo no; }
-reset_fin() { MOCK_SENDKEYS_LOG=""; echo 0 > "$CAP_IDXFILE"; echo 0 > "$CAP_CALLSFILE"; MOCK_CAP_FAIL=""; MOCK_PANE_IN_MODE=0; MOCK_SENDKEYS_FAIL=""; }
+cancel_fired() { grep -q -- '-X cancel' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no; }
+ready_calls() { cat "$READY_CALLSFILE"; }
+reset_fin() { MOCK_SENDKEYS_LOG=""; echo 0 > "$CAP_IDXFILE"; echo 0 > "$CAP_CALLSFILE"; echo 0 > "$READY_CALLSFILE"; MOCK_READY_SEQ=(); MOCK_CAP_FAIL=""; MOCK_PANE_IN_MODE=0; MOCK_SENDKEYS_FAIL=""; }
 
 # #299: 以降の finalize 系テストは「回復の状態機械」を見るもので、nonce タグとは直交する。
 # タグを付けたまま走らせると、mock が返す画面（元 payload のみ）と実際に送る文字列（タグ込み）が
@@ -169,9 +191,10 @@ ck "stage_miss は撃たない（transport の1回のみ）" "1" "$(enter_count)
 ck "stage_miss(既定) は warn を出さない（#224 ノイズ抑制）" "no" "$(grep -q 'possible stage miss' "$ERRFILE" && echo yes || echo no)"
 
 echo "[13] finalize: base_staged（送信前から入力欄に内容）→ 無条件 unknown・撃たない"
+# 書きかけがあれば送る前に待つ（[40]）ので、ここは待ちを切った送信（OE_SEND_READY=0）で finalize だけを見る。
 reset_fin
 MOCK_CAP_SEQ=( "$(scr_content 'olddata')" "$(scr_staged 'PAY13')" )
-oe_send_line "%5" "PAY13" >/dev/null 2>&1
+OE_SEND_READY=0 oe_send_line "%5" "PAY13" >/dev/null 2>&1
 ck "base_staged 時は finalize 撃たない" "1" "$(enter_count)"
 
 echo "[14] finalize: capture-pane 失敗 → unknown・撃たない・rc 不変"
@@ -190,11 +213,11 @@ MOCK_CAP_SEQ=( "$(scr_empty)" "$(scr_staged "$META")" )
 oe_send_line "%5" "$META" >/dev/null 2>&1
 ck "メタ文字 payload でも literal 一致で再送" "2" "$(enter_count)"
 
-echo "[16] finalize: OE_SEND_FINALIZE=0 → capture も追加 Enter も発生しない"
+echo "[16] finalize: OE_SEND_FINALIZE=0 → finalize の capture も追加 Enter も発生しない"
 reset_fin
-MOCK_CAP_SEQ=( "$(scr_staged 'PAY16')" )
+MOCK_CAP_SEQ=( "$(scr_empty)" "$(scr_staged 'PAY16')" )
 OE_SEND_FINALIZE=0 oe_send_line "%5" "PAY16" >/dev/null 2>&1
-ck "FINALIZE=0 で capture-pane を呼ばない" "0" "$(cap_calls)"
+ck "FINALIZE=0 で finalize の capture-pane を呼ばない" "0" "$(cap_calls)"
 ck "FINALIZE=0 で Enter は transport の1回のみ" "1" "$(enter_count)"
 
 echo "[17] finalize: --no-enter（send_enter=0）→ finalize 不発火・capture しない"
@@ -202,6 +225,7 @@ reset_fin
 MOCK_CAP_SEQ=( "$(scr_staged 'PAY17')" )
 oe_send_line "%5" "PAY17" "0" >/dev/null 2>&1
 ck "--no-enter で capture-pane を呼ばない" "0" "$(cap_calls)"
+ck "--no-enter で送る前の待ちの capture も呼ばない" "0" "$(ready_calls)"
 ck "--no-enter で Enter を撃たない" "0" "$(enter_count)"
 
 echo "[18] finalize: staged_idle の finalize Enter は最大1回（単発ガード）"
@@ -227,7 +251,7 @@ MOCK_CAP_SEQ=( "$(scr_empty)" "$(scr_staged 'PAY20')" )
 MOCK_PANE_IN_MODE=1
 oe_send_line "%5" "PAY20" >/dev/null 2>&1
 ck "copy-mode 時は -X cancel を撃つ" "yes" "$(cancel_fired)"
-ck "copy-mode 解除後も literal を送信する" "yes" "$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -q 'PAY20' && echo yes || echo no)"
+ck "copy-mode 解除後も literal を送信する" "yes" "$(grep -q 'PAY20' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
 
 echo "[21] copy-mode 非該当: pane_in_mode=0 → -X cancel を撃たない（not in a mode 回避・#154）"
 reset_fin
@@ -267,7 +291,7 @@ echo "[25] #299 P1: nonce タグは画面へ流す文字列の末尾に付く（
 reset_fin
 OE_SEND_NONCE=1 oe_send_line "%5" "TAGGED" >/dev/null 2>&1
 sent="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -o 'send-keys -l -t %5 -- .*' | head -1)"
-if printf '%s' "$sent" | grep -qE '\[oe:[0-9A-HJKMNP-TV-Z]{26}\]$'; then
+if grep -qE '\[oe:[0-9A-HJKMNP-TV-Z]{26}\]$' <<< "$sent"; then
   echo "  PASS: 末尾に ULID タグが付く"; pass=$((pass+1))
 else
   echo "  FAIL: タグが付かない (got=[$sent])"; fail=$((fail+1))
@@ -278,7 +302,7 @@ echo "[26] #299 P1: --no-enter にはタグを付けない（突き合わせ先�
 reset_fin
 OE_SEND_NONCE=1 oe_send_line "%5" "STAGED-ONLY" 0 >/dev/null 2>&1
 sent="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -o 'send-keys -l -t %5 -- .*' | head -1)"
-if printf '%s' "$sent" | grep -q '\[oe:'; then
+if grep -q '\[oe:' <<< "$sent"; then
   echo "  FAIL: --no-enter にタグが付いている (got=[$sent])"; fail=$((fail+1))
 else
   echo "  PASS: --no-enter にはタグを付けない"; pass=$((pass+1))
@@ -308,7 +332,7 @@ reset_fin
 MOCK_SENDKEYS_LOG=""
 OE_SEND_NONCE=1 oe_send_line "%5" "WITHNONCE" >/dev/null 2>&1
 emit="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep 'EMIT-message_sent' | head -1)"
-if printf '%s' "$emit" | grep -qE 'none [0-9A-HJKMNP-TV-Z]{26}$'; then
+if grep -qE 'none [0-9A-HJKMNP-TV-Z]{26}$' <<< "$emit"; then
   echo "  PASS: delivery_signal=none と nonce が載る"; pass=$((pass+1))
 else
   echo "  FAIL: emit の引数が想定と違う (got=[$emit])"; fail=$((fail+1))
@@ -403,6 +427,104 @@ MOCK_CAP_SEQ=("$(printf '› \n')" "$(printf '› CODEX-STAGED\n')" "$(printf '�
 OE_SEND_TARGET_AGENT=claude OE_SEND_NONCE=0 oe_send_line "%5" "CODEX-STAGED" >/dev/null 2>&1
 ck "claude の宛先では › の画面を見ないので打ち直さない（Enter は 1 回・今までと同じ）" "1" "$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -c 'send-keys -t %5 Enter')"
 export OE_SEND_FINALIZE=0
+
+# === #486・#490: 送る前に、相手の画面が空くのを待つ ===
+# 画面は、本物の Claude Code 2.1.356 を tmux の `capture-pane -p -e` で撮ったものを、判定に要る行だけに縮めた形。
+E=$'\033'
+esc_empty()  { printf '%s\n' "${E}[38;5;244m${RULE}" "${E}[39m❯${NBSP}${E}[7m ${E}[0m" "${E}[38;5;244m${RULE}" "${E}[39m  ${E}[38;5;248m? for shortcuts${E}[39m"; }
+esc_draft()  { printf '%s\n' "${E}[38;5;244m${RULE}" "${E}[39m❯${NBSP}${1}${E}[7m ${E}[0m" "${E}[38;5;244m${RULE}" "${E}[39m  ${E}[38;5;248m? for shortcuts${E}[39m"; }
+# 次の発話の候補: カーソルの1文字だけが反転で、残りが薄い字
+esc_sugg()   { printf '%s\n' "${E}[38;5;244m${RULE}" "${E}[39m❯${NBSP}${E}[7mテ${E}[0;2mストを流して${E}[0m" "${E}[38;5;244m${RULE}" "${E}[39m  ? for shortcuts"; }
+# 過去の発話（❯ で始まる）と、選択の問い（AskUserQuestion）
+esc_ask()    { printf '%s\n' "${E}[38;5;248m${E}[48;5;236m❯ ${E}[38;5;231m前の発話${E}[39m" "${E}[49m${RULE}" "  ${E}[1m確認${E}[0m" "  どちらにしますか?" "" \
+                 "  ${E}[38;5;153m❯${E}[39m ${E}[38;5;248m1.${E}[39m ${E}[38;5;153m案A${E}[39m" "    ${E}[38;5;248m2.${E}[39m 案B" "" "  ${E}[38;5;248m↑/↓ to navigate · enter to select · esc to cancel${E}[39m"; }
+# コマンドの実行の許可の確認
+esc_perm()   { printf '%s\n' "${E}[38;5;153m${RULE}" "${E}[39m ${E}[1m${E}[38;5;153mBash command${E}[0m" " touch ./x" " Do you want to proceed?" \
+                 " ${E}[38;5;153m❯${E}[39m ${E}[38;5;248m1. ${E}[38;5;153mYes${E}[39m" "   ${E}[38;5;248m2. ${E}[39mNo" "" " ${E}[38;5;248mtab to amend · esc to cancel${E}[39m"; }
+export OE_SEND_READY_TIMEOUT=3 OE_SEND_READY_INTERVAL=1   # 3回待つ（sleep は偽物なのですぐ終わる）
+
+echo "[37] #486・#490: 画面の見分け"
+ck "空の入力欄（❯ と U+00A0 と反転のカーソル）は empty" "empty" "$(_oe_send_screen_state "$(esc_empty)")"
+ck "書きかけは draft" "draft" "$(_oe_send_screen_state "$(esc_draft '書きかけ')")"
+ck "1文字だけの書きかけも draft" "draft" "$(_oe_send_screen_state "$(esc_draft 'テ')")"
+ck "薄い字の候補だけなら empty" "empty" "$(_oe_send_screen_state "$(esc_sugg)")"
+ck "書きかけのあとに薄い字の続きが出ていても draft" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}/co${E}[7mm${E}[0;2mpact${E}[0m" "$RULE")")"
+ck "カーソルを先頭に戻した書きかけは draft" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}${E}[7mテ${E}[0mスト" "$RULE")")"
+ck "1行目が空で2行目に書いた書きかけも draft" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}" "  二行目${E}[7m ${E}[0m" "$RULE" "  ? for shortcuts")")"
+ck "❯ で始まる行が続く書きかけも draft（続きの行を新しい入力欄と読まない）" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}この出力を見て" "  ❯ ls${E}[7m ${E}[0m" "$RULE" "  ? for shortcuts")")"
+ck "1行目が空で、続きの行が ❯ で始まる書きかけも draft" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}" "  ❯ 1. 案${E}[7m ${E}[0m" "$RULE")")"
+ck "罫線のすぐ下に過去の発話があっても、下の空の入力欄を見る" "empty" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯ 前の発話" "⏺ 応答" "$RULE" "❯${NBSP}${E}[7m ${E}[0m" "$RULE")")"
+ck "色の番号の 2 と 7 を、薄い字・反転と取り違えない" "draft" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" "❯${NBSP}${E}[38;5;2m緑${E}[38;5;7m白${E}[39m" "$RULE")")"
+ck "前の行から続く色の指定があっても見分ける（処理中の入力欄）" "empty" "$(_oe_send_screen_state "$(printf '%s\n' "${E}[2m${RULE}" "❯${NBSP}${E}[0;7m ${E}[0m" "$RULE" "  esc to interrupt")")"
+ck "名前の入った罫線でも入力欄と見る" "empty" "$(_oe_send_screen_state "$(printf '%s\n' "${RULE} ws ──" "❯${NBSP}" "$RULE")")"
+ck "選択の問いは dialog（上に過去の発話の ❯ があっても）" "dialog" "$(_oe_send_screen_state "$(esc_ask)")"
+ck "許可の確認は dialog" "dialog" "$(_oe_send_screen_state "$(esc_perm)")"
+ck "番号の無い選択肢（フォルダの信頼の確認）でも、下に esc to cancel があれば dialog" "dialog" "$(_oe_send_screen_state "$(printf '%s\n' "$RULE" " Trust this folder?" "" " ❯ No, exit" "   Yes, I trust this folder" "" " enter to confirm · esc to cancel")")"
+ck "esc to cancel の頭が大文字でも dialog" "dialog" "$(_oe_send_screen_state "$(printf '%s\n' " ❯ Yes" "   No" " Enter to confirm · Esc to cancel")")"
+ck "❯ の無い画面は unknown" "unknown" "$(_oe_send_screen_state 'plain output')"
+ck "空の画面は unknown" "unknown" "$(_oe_send_screen_state '')"
+ck "罫線も選択肢の印も無い ❯（シェルのプロンプトなど）は unknown" "unknown" "$(_oe_send_screen_state "$(printf '%s\n' "src (main)" "❯ ls")")"
+ck "色の指定が無い画面でも同じに見分ける" "draft" "$(_oe_send_screen_state "$(scr_content '書きかけ')")"
+
+echo "[38] #486: 選択の問い・許可の確認が開いているあいだは、上限まで待って送らずに 7"
+for kind in ask perm; do
+  reset_fin; MOCK_READY_SEQ=( "$("esc_${kind}")" )
+  rc=0; oe_send_line "%5" "PAY38" >/dev/null 2>"$ERRFILE" || rc=$?
+  ck "(${kind}) rc=7" "7" "$rc"
+  ck "(${kind}) 文字も Enter も送らない" "" "$MOCK_SENDKEYS_LOG"
+  ck "(${kind}) 見た回数は 上限÷間隔＋1" "4" "$(ready_calls)"
+  ck "(${kind}) 理由を呼ぶ側へ渡す" "screen_dialog" "${OE_SEND_HELD_WHY:-}"
+  ck "(${kind}) 送らなかったと言う" "yes" "$(grep -q '送りませんでした' "$ERRFILE" && echo yes || echo no)"
+done
+
+echo "[39] #486: 待っているあいだに問いが閉じたら送る"
+reset_fin; MOCK_READY_SEQ=( "$(esc_ask)" "$(esc_ask)" "$(esc_empty)" )
+rc=0; oe_send_line "%5" "PAY39" >/dev/null 2>&1 || rc=$?
+ck "rc=0" "0" "$rc"
+ck "3回目に見て空いたので送る" "3" "$(ready_calls)"
+ck "本文を1回送る" "1" "$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -c 'send-keys -l -t %5 -- PAY39')"
+ck "Enter は1回" "1" "$(enter_count)"
+ck "送れたら理由は空" "" "${OE_SEND_HELD_WHY:-}"
+
+echo "[40] #490: 書きかけがあるあいだは待ち、残っていれば送らずに 7。消えたら送る"
+reset_fin; MOCK_READY_SEQ=( "$(esc_draft '書きかけ')" )
+rc=0; oe_send_line "%5" "PAY40" >/dev/null 2>&1 || rc=$?
+ck "rc=7" "7" "$rc"
+ck "書きかけに文字も Enter も足さない" "" "$MOCK_SENDKEYS_LOG"
+ck "理由は screen_draft" "screen_draft" "${OE_SEND_HELD_WHY:-}"
+reset_fin; MOCK_READY_SEQ=( "$(esc_draft '書きかけ')" "$(esc_empty)" )
+rc=0; oe_send_line "%5" "PAY40" >/dev/null 2>&1 || rc=$?
+ck "消えたら送る（rc=0）" "0" "$rc"
+ck "消えたら Enter を1回" "1" "$(enter_count)"
+
+echo "[41] #486・#490: 待たずに送る場面（空・薄い字の候補・見分けられない・画面を読めない・Codex・--no-enter・無効）"
+now_send() { # <説明> <send_enter>  — いまの MOCK_READY_SEQ で、待たずに送ることを見る
+  rc=0; oe_send_line "%5" "PAY41" "${2:-1}" >/dev/null 2>&1 || rc=$?
+  ck "$1: rc=0" "0" "$rc"
+  ck "$1: 本文を送る" "1" "$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -c 'send-keys -l -t %5 -- PAY41')"
+}
+reset_fin; MOCK_READY_SEQ=( "$(esc_empty)" );  now_send "空の入力欄";       ck "空の入力欄: 1回だけ見る" "1" "$(ready_calls)"
+reset_fin; MOCK_READY_SEQ=( "$(esc_sugg)" );   now_send "薄い字の候補";     ck "薄い字の候補: 1回だけ見る" "1" "$(ready_calls)"
+reset_fin; MOCK_READY_SEQ=( 'plain output' );  now_send "見分けられない画面"; ck "見分けられない画面: 1回だけ見る" "1" "$(ready_calls)"
+reset_fin; MOCK_CAP_FAIL=1; MOCK_READY_SEQ=( "$(esc_ask)" ); now_send "画面を読めない"
+reset_fin; MOCK_READY_SEQ=( "$(esc_ask)" ); OE_SEND_TARGET_AGENT=codex now_send "宛先が Codex"; ck "宛先が Codex: 見ない" "0" "$(ready_calls)"
+reset_fin; MOCK_READY_SEQ=( "$(esc_ask)" ); now_send "--no-enter" 0;       ck "--no-enter: 見ない" "0" "$(ready_calls)"
+reset_fin; MOCK_READY_SEQ=( "$(esc_ask)" ); OE_SEND_READY=0 now_send "OE_SEND_READY=0"; ck "OE_SEND_READY=0: 見ない" "0" "$(ready_calls)"
+
+echo "[42] #486: 上限が 0 なら待たずに1回だけ見て決める・copy-mode の相手に送らないときは解除もしない"
+reset_fin; MOCK_READY_SEQ=( "$(esc_ask)" "$(esc_empty)" ); MOCK_PANE_IN_MODE=1
+rc=0; OE_SEND_READY_TIMEOUT=0 oe_send_line "%5" "PAY42" >/dev/null 2>&1 || rc=$?
+ck "rc=7" "7" "$rc"
+ck "1回だけ見る" "1" "$(ready_calls)"
+ck "copy-mode を解除しない（読んでいる人の画面を動かさない）" "no" "$(cancel_fired)"
+
+echo "[43] #490: 空の入力欄の U+00A0 を内容と数えない（finalize の判定）"
+rc=0; _oe_send_has_content "❯${NBSP}" || rc=$?
+ck "❯ と U+00A0 だけなら内容なし" "1" "$rc"
+rc=0; _oe_send_has_content "❯${NBSP}hello" || rc=$?
+ck "U+00A0 のあとに文字があれば内容あり" "0" "$rc"
+rc=0; _oe_send_has_content "❯${NBSP}Try \"fix the bug\"" || rc=$?
+ck "U+00A0 のあとの Try の補完は内容なし" "1" "$rc"
 
 echo "=== RESULT: pass=${pass} fail=${fail} ==="
 oe_test_reached_end

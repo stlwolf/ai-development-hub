@@ -28,6 +28,7 @@ STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "list-panes" ]]; then printf '%%59\n%%66\n'; exit 0; fi
+if [[ "${1:-}" == "display-message" ]]; then printf '%s\n' "${STUB_TMUX_START:-}"; exit 0; fi   # いまのサーバの起動時刻（#485）
 exit 0
 EOF
 chmod +x "$STUB_BIN/tmux"
@@ -42,8 +43,8 @@ chmod +x "$STUB_BIN/wez"
 
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
-ncc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ncc() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 row_of() { printf '%s\n' "$1" | grep -F "$2"; }
 
 # mkfix <dir> — fixture ディレクトリを作り $EVFILE / $EVDIR を設定
@@ -406,6 +407,63 @@ ckc "body は空でない（受領印なしの行が載る）" "$(cat "$WEZ_LOG"
 ck  "seen は通知した 1 件だけ（判定不可の行を焼かない）" "1" \
     "$(wc -l < "$EVDIR/oe-undelivered/seen" | tr -d '[:space:]')"
 ckc "seen に焼かれたのは 12:06 の行" "$(cat "$EVDIR/oe-undelivered/seen")" "2026-07-02T12:06:00+00:00"
+
+echo "[26] #485: 前の tmux サーバの時代の報告は残し、相手を gone と出す。受領印も時代ごとに数える"
+# サーバの起動 = 2026-07-02T12:00:00Z。%59（統括）と %66（子）は、いまも在る番号（stub で alive）。
+ERA_START=1782993600
+mkfix f26
+{
+  printf '%s\n' '{"ts":"2026-07-02T11:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"oldboss"},"to":{"pane":"%66","role":"child","label":"oldkid"}}'
+  printf '%s\n' '{"ts":"2026-07-02T11:01:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"oldkid"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-UNACKED-1","delivery_signal":"none"}'
+  printf '%s\n' '{"ts":"2026-07-02T11:59:59+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"oldkid"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-UNACKED-2","delivery_signal":"none"}'
+  printf '%s\n' '{"ts":"2026-07-02T12:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"newboss"},"to":{"pane":"%66","role":"child","label":"newkid"}}'
+  printf '%s\n' '{"ts":"2026-07-02T12:00:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"newkid"},"to":{"pane":"%59","role":"parent","label":"newboss"},"preview":"NEW-ACKED","delivery_signal":"none"}'
+  printf '%s\n' '{"ts":"2026-07-02T12:01:00+00:00","type":"report_received","from":{"pane":"%59","role":"parent","label":"newboss"},"to":{"pane":"%66","role":"child","label":"newkid"},"covers_count":1,"covers_last_ts":"2026-07-02T12:00:00+00:00"}'
+  printf '{"ts":"2026-07-02T12:05:00+00:00","type":"message_sent","from":{"pane":"%%66","role":"child","label":"newkid"},"to":{"pane":"%%59","role":"parent","label":"newboss"},"preview":"NEW-UNACKED","delivery_signal":"unknown","delivery_receipt":{"nonce":"%s"}}\n' 01KZ1VQA1979K4S2MMH5YY24ZA
+} > "$EVFILE"
+plive() { row_of "$1" "$2" | awk '{print $1}'; }
+OUT="$(STUB_TMUX_START="$ERA_START" run 1782996000)"
+ck  "前の時代の報告は消さず、相手を gone と出す" "gone" "$(plive "$OUT" "OLD-UNACKED-1")"
+ck  "起動の1秒前の報告も前の時代" "gone" "$(plive "$OUT" "OLD-UNACKED-2")"
+ck  "いまの時代の未受領は alive" "alive" "$(plive "$OUT" "NEW-UNACKED")"
+ncc "いまの受領印は、いまの報告に数える（起動と同じ秒の報告）" "$OUT" "NEW-ACKED"
+ckc "前の時代の件数を添える" "$OUT" "うち 2 件は前の tmux サーバの時代の報告"
+ck  "古い順に並ぶ" "OLD-UNACKED-1 OLD-UNACKED-2 NEW-UNACKED" "$(printf '%s\n' "$OUT" | grep -oE '(OLD|NEW)-(UN)?ACKED(-[0-9])?' | tr '\n' ' ' | sed 's/ $//')"
+OUT="$(STUB_TMUX_START="$ERA_START" run 1782996000 --alive-only)"
+ncc "--alive-only: 前の時代の報告を、生きている相手として出さない" "$OUT" "OLD-UNACKED"
+ckc "--alive-only: いまの時代の報告は出す" "$OUT" "NEW-UNACKED"
+ckc "--alive-only: 伏せた件数を出す" "$OUT" "消えている 2 件を伏せました"
+# 通知済みのキーは、時代で分けても変わらない（分ける前に通知した報告を、もう一度通知しない）
+: > "$WEZ_LOG"; run 1782996000 --notify >/dev/null
+ck  "起動時刻が引けないときの通知は1回" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+STUB_TMUX_START="$ERA_START" run 1782996000 --notify >/dev/null
+ck  "時代で分けたあとも、通知済みの報告を通知しない" "1" "$(awk 'END{print NR}' "$WEZ_LOG")"
+OUT="$(STUB_TMUX_START="not-a-number" run 1782996000)"
+ck  "起動時刻が数字でないときは、いままでどおり alive" "alive" "$(plive "$OUT" "OLD-UNACKED-2")"
+ncc "起動時刻が数字でないときは、件数の行を出さない" "$OUT" "前の tmux サーバの時代"
+
+echo "[27] #485: 2回起動し直しても、前の前のサーバの報告を、前のサーバで打った受領印の件数に入れない"
+# サーバの起動は 10:00・11:00・12:00 の3回。10時台の報告は受領印なし、11時台の2件は受領済み（11:00 からの2件と控えてある）。
+mkfix f27
+kidmsg() { printf '{"ts":"%s","type":"message_sent","from":{"pane":"%%66","role":"child","label":"kid"},"to":{"pane":"%%59","role":"parent","label":"boss"},"preview":"%s","delivery_signal":"none"}\n' "$1" "$2"; }
+bossack() { jq -cn --arg ts "$1" --argjson n "$2" --arg last "$3" --arg since "${4:-}" '{ts:$ts, type:"report_received", from:{pane:"%59",role:"parent",label:"boss"}, to:{pane:"%66",role:"child",label:"kid"}, covers_count:$n, covers_last_ts:$last} + (if $since == "" then {} else {covers_since_ts:$since} end)'; }
+{
+  kidmsg 2026-07-02T10:01:00+00:00 FIRST-UNACKED
+  kidmsg 2026-07-02T11:01:00+00:00 SECOND-ACKED-1
+  kidmsg 2026-07-02T11:02:00+00:00 SECOND-ACKED-2
+  bossack 2026-07-02T11:03:00+00:00 2 2026-07-02T11:02:00+00:00 2026-07-02T11:00:00+00:00
+  kidmsg 2026-07-02T11:04:00+00:00 SECOND-UNACKED
+} > "$EVFILE"
+eras() { printf '%s\n' "$1" | grep -oE '(FIRST|SECOND)-(UN)?ACKED(-[0-9])?' | tr '\n' ' ' | sed 's/ $//'; }
+ck  "受領していない2件だけを出す" "FIRST-UNACKED SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="$ERA_START" run 1782996000)")"
+ck  "起動時刻が引けないときも同じ" "FIRST-UNACKED SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="" run 1782996000)")"
+{
+  kidmsg 2026-07-02T10:01:00+00:00 FIRST-ACKED
+  kidmsg 2026-07-02T11:01:00+00:00 SECOND-ACKED-1
+  bossack 2026-07-02T11:03:00+00:00 2 2026-07-02T11:01:00+00:00
+  kidmsg 2026-07-02T11:04:00+00:00 SECOND-UNACKED
+} > "$EVFILE"
+ck  "起点を控えていない受領印（前からある記録）は、いままでどおり先頭から数える" "SECOND-UNACKED" "$(eras "$(STUB_TMUX_START="$ERA_START" run 1782996000)")"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 oe_test_reached_end

@@ -83,6 +83,11 @@
       "type": "string",
       "format": "date-time",
       "description": "report_received のみ: カバーする最終 message_sent の ts（frontier）。viewer は (ts,idx) 順で ts がこの値以下の件数と covers_count の小さい方 K を採り、先頭 K 件を received と投影する（rotation で古い行が落ちても新規未読を誤って received にしない）。"
+    },
+    "covers_since_ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "report_received のみ・任意（#485）: covers_count を数え始めた時刻（受領印を打ったときの tmux サーバの起動時刻）。covers_count は、この時刻より前の message_sent を含まない。ペイン番号はサーバを起動し直すと振り直されるので、2つ以上前のサーバの記録が残っていても、どの message をカバーするかが決まる。省略時（従来イベント・起動時刻が引けなかったとき）はログの先頭から数えたものとして読む。"
     }
   },
   "definitions": {
@@ -184,11 +189,11 @@
       "then": {
         "required": ["held_reason"],
         "properties": {
-          "held_reason": { "enum": ["no_parent_lease", "no_lease_record", "no_heartbeat", "ambiguous_heartbeat", "unresolved", "not_self", "closed", "no_binding", "unknown"] },
+          "held_reason": { "enum": ["no_parent_lease", "no_lease_record", "no_heartbeat", "ambiguous_heartbeat", "unresolved", "not_self", "closed", "no_binding", "target_changed", "screen_dialog", "screen_draft", "unknown"] },
           "brief": { "type": "string" },
           "preview": { "type": "string" }
         },
-        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由（no_lease_record=親の lease の記録が無い・no_heartbeat=いまの generation の拍動の候補が無い・ambiguous_heartbeat=いちばん新しい候補が同じ時刻で別のペインに分かれた。#639 の前はこの3つを unresolved に書いていたので、古い行には unresolved が残る）、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
+        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由（no_lease_record=親の lease の記録が無い・no_heartbeat=いまの generation の拍動の候補が無い・ambiguous_heartbeat=いちばん新しい候補が同じ時刻で別のペインに分かれた。#639 の前はこの3つを unresolved に書いていたので、古い行には unresolved が残る・screen_dialog=親の画面で選択の問いか許可の確認が開いたまま・screen_draft=親の入力欄に書きかけが残ったまま。この2つは宛先を引けていて、上限まで待っても空かなかったので送らなかった・target_changed=空くのを待つあいだに親の lease の持ち主が別のペインかプロセスに替わった・#486・#490）、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
       }
     }
   ]

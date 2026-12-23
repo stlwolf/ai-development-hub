@@ -71,8 +71,8 @@ lib() { ( set +e
 
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
-nck() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+nck() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 
 # --- 置き場 ---
 HB="$_TMP_DIR/heartbeat"; mkdir -p "$HB"
@@ -418,7 +418,7 @@ ck "pipefail なしでも unknown" "worktrees=unknown" "$( set +o pipefail; oe_h
 echo "[34] 壊れた登記を読んでも生の警告を stderr に出さない"
 printf 'not json\n' > "$REG/$(reg_key '%17').json"
 errout="$( oe_hs_children_of '%10' 2>&1 >/dev/null )" || true
-if printf '%s' "$errout" | grep -qiE 'ヌルバイト|null byte'; then
+if grep -qiE 'ヌルバイト|null byte' <<< "$errout"; then
   echo "  FAIL: NUL の警告を出さない"; FAIL=$((FAIL+1))
 else
   echo "  PASS: NUL の警告を出さない"; PASS=$((PASS+1))

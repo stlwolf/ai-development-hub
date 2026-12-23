@@ -139,6 +139,20 @@ ck "lens=impl" "impl" "$(printf '%s' "$out" | jq -r '.lens')"
 ck "lanes=2" "2" "$(printf '%s' "$out" | jq -r '.lanes')"
 
 # ----------------------------------------------------------------------------
+# [1b] #449: 実行の ID を作れない → 欠けた ID の出力先を作らずに exit 2（so-compare も呼ばない）
+# ----------------------------------------------------------------------------
+echo "[1b] 実行の ID を作れない（exit 2・出力先を作らない）"
+mkdir -p "$_TMP_DIR/nohead"
+printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in "-c 4096 /dev/urandom") exit 1 ;; esac' "exec $(command -v head) \"\$@\"" > "$_TMP_DIR/nohead/head"
+chmod +x "$_TMP_DIR/nohead/head"
+before="$(find "$REPO/tmp" -maxdepth 1 -name 'oe-review-*' | grep -c . || true)"
+rc=0
+out="$( cd "$REPO" && PATH="$_TMP_DIR/nohead:$PATH" "$REVIEW" --base master 2>"$_TMP_DIR/err-449.txt" )" || rc=$?
+ck "ID を作れない: exit 2・JSON を出さない" "2 []" "$rc [$out]"
+ck "ID を作れない: 理由を stderr に出す" "yes" "$(grep -qF 'cannot generate a run id' "$_TMP_DIR/err-449.txt" && echo yes || echo no)"
+ck "ID を作れない: 出力先を作っていない" "$before" "$(find "$REPO/tmp" -maxdepth 1 -name 'oe-review-*' | grep -c . || true)"
+
+# ----------------------------------------------------------------------------
 # [2] conservative: 1 レーン refuted（欠陥検出）→ 全体 refuted / exit 3
 # ----------------------------------------------------------------------------
 echo "[2] conservative（1 レーン refuted → 全体 refuted / exit 3）"

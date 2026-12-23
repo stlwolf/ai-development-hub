@@ -10,7 +10,8 @@
 #
 # 設計上の不変条件:
 #   - best-effort: emit 失敗（jq 不在・dir 作成不可・encode 失敗）は本体（oe-delegate /
-#     oe_send_line）を一切壊さない。全 public 関数は常に return 0。
+#     oe_send_line）を一切壊さない。全 public 関数は常に return 0。書けたかを知りたい呼び出し側は、
+#     直後に OE_EVENT_LAST_WRITTEN を見る（1 = 書けた・0 = 書いていない。#654）。
 #   - atomic append: 1 イベント = 1 行 JSON を `>>` で追記。preview を ~100 codepoint に切り詰め
 #     行を PIPE_BUF（>=4KB）未満に保つことで、親子同時追記でも write が atomic（O_APPEND）。
 #   - read-time projection: role/label は emit 時の registry/pane-issue 焼込（live registry 非依存）。
@@ -113,7 +114,9 @@ _oe_event_ident() {
 #   from_lease / to_lease（任意・#577 DJ-13）は "<lease_id>:<generation>" で、渡すと endpoint に lease_id と
 #   generation を足す（足すだけで既存の項目は変えない・DJ-206-3）。from_lease が空で、from のペインが自分の
 #   ペイン（$TMUX_PANE）なら、自分の環境変数（OE_LEASE_ID・OE_GENERATION）から入れる。
+#   追記できたときだけ OE_EVENT_LAST_WRITTEN を 1 にする（#654）。
 oe_event_emit() {
+  OE_EVENT_LAST_WRITTEN=0
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   local type="${1:-}" fp="${2:-}" frole="${3:-}" flabel="${4:-}" tp="${5:-}" trole="${6:-}" tlabel="${7:-}" extra="${8:-}"
@@ -153,7 +156,10 @@ oe_event_emit() {
       to:({pane:$tp, role:$trole, label:$tlabel} + lease($tl))} + $extra' 2>/dev/null)" || return 0
   [[ -n "$line" ]] || return 0
   # 1 行 printf（< PIPE_BUF）を O_APPEND で追記 ＝ 同時追記でも atomic。
-  printf '%s\n' "$line" >> "$file" 2>/dev/null || return 0
+  # 書けない置き場では、リダイレクトの失敗の文が stderr に出る。2>/dev/null を先に書いて飲む。
+  printf '%s\n' "$line" 2>/dev/null >> "$file" || return 0
+  # shellcheck disable=SC2034  # 呼び出し側（oe-send）が読む
+  OE_EVENT_LAST_WRITTEN=1
   return 0
 }
 
@@ -219,14 +225,19 @@ oe_event_supervisor_recovery() {
 
 # oe_event_delivery_held <from_pane> <from_lease> <to_lease> <held_reason> [brief] [preview] [label]
 #   子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く（#355・D15）。
+#   宛先を引けたのに、親の画面で問いが開いたまま（screen_dialog）・書きかけが残ったまま（screen_draft）で
+#   送らなかったとき、待つあいだに親の lease の持ち主が替わった（target_changed）ときも書く（#486・#490）。
 #   from_lease / to_lease は "<lease_id>:<generation>"（親の lease が無ければ to_lease は空）。
 #   preview は先頭 100 文字に切る。送れなかった送信の履歴であって、未回収の報告の集合ではない。best-effort・常に return 0。
+#   書けたかは OE_EVENT_LAST_WRITTEN で分かる（oe-send が「残しました」と言う前に見る・#654）。
 oe_event_delivery_held() {
+  # shellcheck disable=SC2034  # 呼び出し側（oe-send）が読む
+  OE_EVENT_LAST_WRITTEN=0
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   local fp="${1:-}" fl="${2:-}" tl="${3:-}" why="${4:-unknown}" brief="${5:-}" preview="${6:-}" label="${7:-}" extra
   # unresolved は #639 の前の値で、いまは書かない。古い呼び方が渡しても記録を壊さないために受ける。
-  case "$why" in no_parent_lease|no_lease_record|no_heartbeat|ambiguous_heartbeat|unresolved|not_self|closed|no_binding|unknown) ;; *) why="unknown" ;; esac
+  case "$why" in no_parent_lease|no_lease_record|no_heartbeat|ambiguous_heartbeat|unresolved|not_self|closed|no_binding|target_changed|screen_dialog|screen_draft|unknown) ;; *) why="unknown" ;; esac
   extra="$(jq -cn --arg w "$why" --arg b "$brief" --arg p "$preview" '
     {held_reason:$w} + (if $b == "" then {} else {brief:$b} end) + {preview: ($p | .[0:100])}' 2>/dev/null)" || return 0
   oe_event_emit "delivery_held" "$fp" "" "$label" "" "" "" "$extra" "$fl" "$tl"
@@ -321,17 +332,18 @@ oe_event_prompt_received() {
   oe_event_emit "prompt_received" "$fp" "$frole" "$flabel" "$tp" "$trole" "$tlabel" "$extra"
 }
 
-# oe_event_report_received <from_pane(受領者=ackした側)> <to_pane(報告元)> <covers_count> <covers_last_ts>
+# oe_event_report_received <from_pane(受領者=ackした側)> <to_pane(報告元)> <covers_count> <covers_last_ts> [covers_since_ts]
 #   受領印（#206A）。covers_count / covers_last_ts は frontier snapshot（この ack がカバーする
 #   to→from 宛て message_sent の累計数と最終 ts）。本関数は「引数のみの純 emit」——
 #   ログ（oe-events.jsonl）を read しない（emit primitive は registry/pane-issue の小さな
 #   state file しか読まない既存規約の維持・DJ-206A-6）。covers の計算・0 件 no-op 判定・
 #   acker への echo は verb 層（bin/oe-ack）の責務。将来の追加 emitter（oe-send --ack 等の
 #   sugar / フック）もこの口に乗る。
+#   covers_since_ts は、件数を数え始めた時刻（打ったときの tmux サーバの起動時刻・#485）。引けなければ空で、項目を書かない。
 oe_event_report_received() {
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  local fp="${1:-}" tp="${2:-}" covers="${3:-}" lts="${4:-}"
+  local fp="${1:-}" tp="${2:-}" covers="${3:-}" lts="${4:-}" since="${5:-}"
   # covers_count は正の整数のみ（schema minimum 1）。0/非数値/空・frontier ts 空は
   # 受領印として無意味なので emit しない（best-effort の範囲で schema 違反行を作らない）。
   case "$covers" in ''|*[!0-9]*) return 0 ;; esac
@@ -348,8 +360,8 @@ oe_event_report_received() {
     frole="parent"; trole="child"      # 親が子の報告に受領印（主用途）
   fi
   local extra
-  extra="$(jq -cn --argjson c "$covers" --arg lts "$lts" \
-    '{covers_count: $c, covers_last_ts: $lts}' 2>/dev/null)" || return 0
+  extra="$(jq -cn --argjson c "$covers" --arg lts "$lts" --arg since "$since" \
+    '{covers_count: $c, covers_last_ts: $lts} + (if $since == "" then {} else {covers_since_ts: $since} end)' 2>/dev/null)" || return 0
   oe_event_emit "report_received" "$fp" "$frole" "$flabel" "$tp" "$trole" "$tlabel" "$extra"
 }
 

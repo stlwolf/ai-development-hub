@@ -33,9 +33,9 @@ trap 'rm -rf "$_TMP_DIR"' EXIT
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3] in [$2])"; FAIL=$((FAIL+1)); fi; }
-ncc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
-ckr() { if printf '%s' "$2" | grep -qE -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (no match /$3/ in [$2])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3] in [$2])"; FAIL=$((FAIL+1)); fi; }
+ncc() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckr() { if grep -qE -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (no match /$3/ in [$2])"; FAIL=$((FAIL+1)); fi; }
 
 # 隔離した sidecar dir を都度用意
 HBDIR=""
@@ -135,6 +135,21 @@ OUT="$(printf '%s' '{"session_id":"01NOHOME","model":{"display_name":"Opus"},"co
   | env -u HOME -u OE_HEARTBEAT_DIR -u TMUX_PANE bash "$PRODUCER")" || rc=$?
 ck  "HOME 未設定でも exit 0" "0" "$rc"
 ckc "HOME 未設定でも表示は出る" "$OUT" "9% ctx"
+# #826: HOME が空なら、既定の置き場がルート直下の /.claude になる。root で動く環境では実際に作れてしまうので、書かない。
+# 本物の / を汚さずに確かめるため、mkdir と mktemp が呼ばれたかを PATH の stub で見る。
+NOHOME_BIN="$(mktemp -d "${TMPDIR:-/tmp}/oe-hb-nohome.XXXXXX")"
+NOHOME_LOG="$NOHOME_BIN/calls.log"; : > "$NOHOME_LOG"
+for _c in mkdir mktemp; do
+  printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s"\nexit 1\n' "$_c" "$NOHOME_LOG" > "$NOHOME_BIN/$_c"
+  chmod +x "$NOHOME_BIN/$_c"
+done
+rc=0
+OUT="$(printf '%s' '{"session_id":"01NOHOME","model":{"display_name":"Opus"},"context_window":{"used_percentage":9}}' \
+  | env -u OE_HEARTBEAT_DIR -u TMUX_PANE HOME= PATH="$NOHOME_BIN:$PATH" bash "$PRODUCER")" || rc=$?
+ck  "HOME が空でも exit 0" "0" "$rc"
+ckc "HOME が空でも表示は出る" "$OUT" "9% ctx"
+ck  "HOME が空なら拍動の置き場を作りに行かない" "" "$(cat "$NOHOME_LOG")"
+rm -rf "$NOHOME_BIN"
 
 echo "[12] wrap コマンドが失敗しても最小行へフォールバック（非破壊）+ beat は書く"
 mkhb f12

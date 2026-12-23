@@ -19,6 +19,9 @@
 # stderr へ echo して acker が即検証できるようにする（affordance による開示）。
 # 誤 ack の訂正手段は増分Aには無い（訂正 event は vocab additive で将来可能）。
 #
+# 数えるのは、いまの tmux サーバが起動したあとの記録だけである（#485・lib/tmux-era.sh）。ペイン番号はサーバを
+# 起動し直すと振り直されるので、番号だけで照らすと、前のサーバの同じ番号のペインが送った報告まで受領済みにする。
+#
 # --- 位置づけの見直し（#299）-------------------------------------------------
 # #299 で「届いたか」を機構側が撃つ層（prompt_received・受け手の UserPromptSubmit hook）が
 # 入った。本 verb の役割はそれとは別のまま据え置く。両者を混ぜてはならない。
@@ -48,6 +51,12 @@ source "${BIN_DIR}/../lib/delegate-registry.sh"
 # 既に source 済みだが、未ロード時は degrade（cntrl gsub は _ack_scan 側で効く・従来同等）。
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
 
+# いまの tmux サーバの時代の記録だけを分ける lib（#485）。不在時は degrade（すべてをいまの時代として扱う・従来同等）。
+_ERA_LIB="${BIN_DIR}/../lib/tmux-era.sh"
+# shellcheck source=../lib/tmux-era.sh
+if [[ -r "$_ERA_LIB" ]]; then source "$_ERA_LIB"; fi
+declare -F oe_tmux_era_ts >/dev/null 2>&1 || { oe_tmux_era_ts() { :; }; OE_JQ_ERA_DEF='def oe_cur_era: true;'; }
+
 err() { echo "oe-ack: $*" >&2; }
 
 usage() {
@@ -62,6 +71,7 @@ usage: oe-ack [--all] [--] [<target>]
 自分（$TMUX_PANE）宛てに <target> から届いた message_sent の累計に受領印
 （report_received・frontier snapshot）を打つ。未受領分が無ければ何も emit しない。
 受領済みは oe-activity --inbox（PENDING 列）/ --timeline（ack 行）で見える。
+数えるのは、いまの tmux サーバが起動したあとの記録だけ（前のサーバの同じ番号のペインは別の相手）。
 EOF
 }
 
@@ -110,9 +120,11 @@ if [[ ! -s "$OE_EVENT_FILE" ]]; then
   exit 0
 fi
 
+ERA_TS="$(oe_tmux_era_ts)"
+
 # _ack_scan <other_pane>
-#   ログを read-only で走査し "<total>US<last_ts>US<received>US<last_preview>" を返す。
-#   total        = other→self の message_sent 累計数（ファイル順・壊れ行は黙って skip）
+#   ログを read-only で走査し "<total>US<last_ts>US<received>US<old>US<last_preview>" を返す。
+#   total        = other→self の message_sent 累計数（ファイル順・壊れ行は黙って skip・いまの時代だけ）
 #   last_ts      = その最終 message の ts（frontier 候補）
 #   received     = 既存 ack（self→other の report_received）が既にカバーする件数。
 #                  viewer（oe-activity）と同一の frontier snapshot 規則で数える:
@@ -121,14 +133,16 @@ fi
 #                  古い行が落ちた後）に received が可視件数を上回り、viewer は PENDING を
 #                  出すのに verb が no-op する解消不能な不整合になる（実装SO codex 指摘）。
 #                  同一規則なら再 ack が現在の可視全量を新 frontier でカバーし直し自己回復する。
+#   old          = 前の時代の other→self の message_sent の数（数えていないことを知らせるため）
 #   last_preview = 最終 message の preview（echo 用）
 #   フィールド区切りは US (\u001f)（oe-activity と同じ理由: 空フィールド保持）。
 _ack_scan() {
   local other="$1"
   jq -R 'fromjson? // empty' "$OE_EVENT_FILE" \
-  | jq -rs --arg self "$SELF" --arg other "$other" '
-      [ .[] | select(.type=="message_sent" and .from.pane==$other and .to.pane==$self) ] as $msgs
-      | [ .[] | select(.type=="report_received" and .from.pane==$self and .to.pane==$other) ] as $acks
+  | jq -rs --arg self "$SELF" --arg other "$other" --arg era "$ERA_TS" "$OE_JQ_ERA_DEF"'
+      [ .[] | select(.type=="message_sent" and .from.pane==$other and .to.pane==$self) ] as $allmsgs
+      | [ $allmsgs[] | select(oe_cur_era) ] as $msgs
+      | [ .[] | select(oe_cur_era) | select(.type=="report_received" and .from.pane==$self and .to.pane==$other) ] as $acks
       | ( [ $acks[] | . as $a
             | ([ $msgs[] | select(.ts <= ($a.covers_last_ts // "")) ] | length) as $k1
             | (if ($a.covers_count // 0) < $k1 then ($a.covers_count // 0) else $k1 end) ]
@@ -136,28 +150,37 @@ _ack_scan() {
       | [ ($msgs | length | tostring),
           (if ($msgs|length) > 0 then $msgs[-1].ts else "" end),
           ($received | tostring),
+          (($allmsgs | length) - ($msgs | length) | tostring),
           # #224: タグ列等の無害化は write-time＋read-time（_ack_one が echo 前に
           # oe_sanitize_conversation を通す）。ここの cntrl→space は US 区切り protocol 防御で温存。
           (if ($msgs|length) > 0 then (($msgs[-1].preview // "") | gsub("[[:cntrl:]]"; " ")) else "" end) ]
       | join("\u001f")'
 }
 
+# _old_note <件数> — 前の時代の報告を数えていないことを1行で知らせる（0 件なら何も出さない）
+_old_note() {
+  [[ "${1:-0}" -gt 0 ]] || return 0
+  echo "oe-ack: 前の tmux サーバの時代の ${1} 件は、同じ番号の別のペインが送ったものなので数えていません" >&2
+}
+
 # _ack_one <other_pane> <display_name>
 #   1 相手ぶんの受領印: pending を計算し、あれば emit + echo。無ければ no-op を告知。
 _ack_one() {
   local other="$1" disp="$2"
-  local total last_ts received last_prev pending
-  IFS=$'\037' read -r total last_ts received last_prev < <(_ack_scan "$other") || true
+  local total last_ts received old last_prev pending
+  IFS=$'\037' read -r total last_ts received old last_prev < <(_ack_scan "$other") || true
   if [[ -z "${total:-}" || "$total" -eq 0 ]]; then
     echo "oe-ack: nothing to ack from ${disp}（${SELF} 宛ての message なし）" >&2
+    _old_note "${old:-0}"
     return 0
   fi
   pending=$(( total - received ))
   if [[ "$pending" -le 0 ]]; then
     echo "oe-ack: nothing to ack from ${disp}（累計 ${total} 件すべて受領済み）" >&2
+    _old_note "$old"
     return 0
   fi
-  oe_event_report_received "$SELF" "$other" "$total" "$last_ts"
+  oe_event_report_received "$SELF" "$other" "$total" "$last_ts" "$ERA_TS"
   # 開示 affordance: 何を受領印したかを acker が即検証できるように出す。
   # 直前に読んだ内容と最終 preview が食い違えば、ack 直前に新着が割り込んだサイン。
   last_prev="$(oe_sanitize_conversation "$last_prev")"   # #224: read 側の会話到達面無害化
@@ -165,12 +188,14 @@ _ack_one() {
 }
 
 if [[ "$ALL" -eq 1 ]]; then
-  # 自分宛て message の送信元を列挙し、per-relation に受領印（pending 無しは各々 no-op）
+  # 自分宛て message の送信元を列挙し、per-relation に受領印（pending 無しは各々 no-op）。いまの時代だけを見る
   senders="$(jq -R 'fromjson? // empty' "$OE_EVENT_FILE" \
-    | jq -rs --arg self "$SELF" \
-        '[ .[] | select(.type=="message_sent" and .to.pane==$self) | .from.pane ] | unique | .[]')"
+    | jq -rs --arg self "$SELF" --arg era "$ERA_TS" "$OE_JQ_ERA_DEF"'
+        [ .[] | select(.type=="message_sent" and .to.pane==$self) | select(oe_cur_era) | .from.pane ] | unique | .[]')"
   if [[ -z "$senders" ]]; then
     echo "oe-ack: nothing to ack（${SELF} 宛ての message なし）" >&2
+    _old_note "$(jq -R 'fromjson? // empty' "$OE_EVENT_FILE" \
+      | jq -rs --arg self "$SELF" '[ .[] | select(.type=="message_sent" and .to.pane==$self) ] | length')"
     exit 0
   fi
   while IFS= read -r sender; do
