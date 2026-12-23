@@ -4147,6 +4147,7 @@ MEASURE_JS = r"""
       var n = r.querySelector(":scope > .hp-tabrow-name"), t = r.querySelector(":scope > .hp-tabrow-tabs");
       var ns = n ? getComputedStyle(n) : null;
       return {w: r.getBoundingClientRect().width, tabs_w: t ? t.getBoundingClientRect().width : null,
+              box: box(r), tabs: t ? box(t) : null, line: t ? parseFloat(getComputedStyle(t).borderLeftWidth) : null, name_box: n ? box(n) : null,
               name: n ? {w: n.getBoundingClientRect().width, h: n.getBoundingClientRect().height, lh: parseFloat(ns.lineHeight) || parseFloat(ns.fontSize) * 1.2,
                          title: n.getAttribute("title"), text: n.textContent} : null};
     });
@@ -4415,6 +4416,31 @@ class BrowserLayout(unittest.TestCase):
                 self.assertLessEqual(row["name"]["w"], row["w"] * 0.40 + 1)
                 self.assertEqual(round(row["name"]["h"] / row["name"]["lh"]), 1)
                 self.assertGreater(row["tabs_w"], 0)
+
+    def test_row_names_share_one_column(self):
+        # #561: 段の名前の長さが違っても、タブの始まる位置が全段でそろい、縦線が段の高さいっぱいに引かれる
+        # longrow は、段の1つだけ名前が長い。map-tabs は JS を止めた表示で見る
+        for k, rows, nojs, widths in (("board-tabs", 2, False, (1280, 400)), ("longrow", 2, False, (1280, 400)),
+                                      ("map-tabs", 3, True, (1280, 400)), ("rows6", 6, False, (400,))):
+            for w in widths:
+                with self.subTest(page=k, width=w):
+                    lay = self.result(k, w, nojs)["layout"]
+                    self.assertEqual(lay["overflow"], 0)
+                    self.assertEqual(len(lay["tabrows"]), rows)
+                    lefts = [r["tabs"]["left"] for r in lay["tabrows"]]
+                    self.assertLessEqual(max(lefts) - min(lefts), 0.5, "タブの始まる位置がずれている: %s" % lefts)
+                    for r in lay["tabrows"]:
+                        self.assertEqual(r["line"], 1)
+                        # 段の上の線（1px）を除いた高さに届く
+                        self.assertGreaterEqual(r["tabs"]["bottom"] - r["tabs"]["top"], r["box"]["bottom"] - r["box"]["top"] - 1.5)
+                        # 名前は段の縦の中央
+                        self.assertAlmostEqual((r["name_box"]["top"] + r["name_box"]["bottom"]) / 2,
+                                               (r["tabs"]["top"] + r["tabs"]["bottom"]) / 2, delta=1)
+
+    def test_no_line_without_row_names(self):
+        # 段の名前の無いページには、縦線も名前の列も無い
+        lay = self.result("per-supervisor", 1280)["layout"]
+        self.assertEqual([(r["line"], r["name"]) for r in lay["tabrows"]], [(0, None)])
 
     def test_long_ref_does_not_overflow(self):
         for w in (560, 400):
