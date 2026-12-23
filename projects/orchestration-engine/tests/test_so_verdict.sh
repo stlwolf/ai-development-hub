@@ -29,7 +29,7 @@ check_reply refuted $'VERDICT: refuted\nREASON: actual defect' refuted 'actual d
 check_reply mixed $'VERDICT: refuted\nREASON: actual defect\nIf fixed:\nVERDICT: survived' unknown ''
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck 'duplicate lane becomes error' error "${SO_VERDICT_LANE_VERDICTS[0]}"
-ck 'duplicate lane explains ambiguity' yes "$(printf '%s' "${SO_VERDICT_LANE_NOTES[0]}" | grep -q '複数' && echo yes || echo no)"
+ck 'duplicate lane explains ambiguity' yes "$(grep -q '複数' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
 so_verdict_aggregate refuted survived
 ck 'duplicate lane cannot survive' refuted "$SO_VERDICT_VERDICT"
 check_reply reversed $'VERDICT: survived\nREASON: example\nVERDICT: refuted\nREASON: actual defect' unknown ''
@@ -47,7 +47,7 @@ printf 'VERDICT: survived\nREASON: fine\n' > "$FILE"
 printf 'tool_status=degraded\n' > "$TMP_ROOT/codex-meta.txt"
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck '#448 remains authoritative' error "${SO_VERDICT_LANE_VERDICTS[0]}"
-ck '#448 diagnostic preserved' yes "$(printf '%s' "${SO_VERDICT_LANE_NOTES[0]}" | grep -q '道具の障害' && echo yes || echo no)"
+ck '#448 diagnostic preserved' yes "$(grep -q '道具の障害' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
 # #516: metaの終了コードとタイムアウト状態が正常終了を示さないレーンは、本文にVERDICTが残っていても数えない。
 check_meta_lane() {
   local label="$1" meta="$2" body="$3" verdict="$4" note_pattern="$5"
@@ -73,5 +73,36 @@ check_meta_lane attempt-finished $'tool=codex\nattempt=1\nattempt_state=finished
 check_meta_lane before-aggregate $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'timeout_partial'
 so_verdict_aggregate refuted survived
 ck '#516 abnormal lane cannot survive' refuted "$SO_VERDICT_VERDICT"
+# #446: 不正な UTF-8 のバイトがあっても、書いてある判定を数える。UTF-8 のロケールでだけ起きるので、在るものを探して使う。
+UTF8_LOCALE="$(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(C|en_US|ja_JP)\.utf-?8$' | head -1 || true)"
+check_bytes() {
+  local label="$1" body="$2" verdict="$3" loc
+  # shellcheck disable=SC2059  # body は \377 などの書式を展開させる固定の文字列
+  printf "$body" > "$FILE"
+  for loc in C ${UTF8_LOCALE:+"$UTF8_LOCALE"}; do
+    ck "#446 $label verdict ($loc)" "$verdict" "$(LC_ALL="$loc" so_verdict_extract_verdict "$FILE")"
+  done
+}
+if [[ -n "$UTF8_LOCALE" ]]; then
+  check_bytes 'invalid byte right after refuted' 'VERDICT: refuted\377\nREASON: defect\n' refuted
+  check_bytes 'invalid byte in the reason'       'VERDICT: refuted\nREASON: de\377fect\n' refuted
+  check_bytes 'invalid byte before the verdict'  'log \377\nVERDICT: survived\nREASON: fine\n' survived
+  check_bytes 'invalid byte right after survived' 'VERDICT: survived\377\nREASON: fine\n' unknown
+  check_bytes 'negated survived with an invalid byte' 'log \377\nVERDICT: survivedではない\nREASON: x\n' unknown
+  check_bytes 'survived with a trailing note and an invalid byte' 'log \377\nVERDICT: survived (partial)\nREASON: x\n' survived
+  # Copilot の指摘（#836）: 不正なバイトが足されただけで、判定が survived の側へ変わらない。
+  check_bytes 'survived_not with an invalid byte' 'VERDICT: survived_not\nREASON: \377\n' unknown
+  printf 'VERDICT:\343\200\200refuted\nVERDICT: survived\nREASON: \377\n' > "$FILE"
+  ck '#446 refuted after a full-width space is still counted' unknown "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_verdict "$FILE")"
+  # 壊れたバイトは理由の文でも置き換わる（呼び出し元が JSON に入れられる）。
+  printf 'VERDICT: refuted\nREASON: de\377fect\n' > "$FILE"
+  ck '#446 invalid byte in the reason is replaced' $'de\357\277\275fect' "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_reason "$FILE")"
+  # 妥当な UTF-8 のファイルの読み方は変えない。
+  printf 'VERDICT: refuted。\nREASON: 理由の文\n' > "$FILE"
+  ck '#446 valid UTF-8 verdict' refuted "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_verdict "$FILE")"
+  ck '#446 valid UTF-8 reason' '理由の文' "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_reason "$FILE")"
+else
+  echo 'SKIP: #446 の検査は UTF-8 のロケールが無いので飛ばした'
+fi
 echo "=== so_verdict: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

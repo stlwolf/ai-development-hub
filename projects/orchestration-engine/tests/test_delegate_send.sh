@@ -108,15 +108,15 @@ echo "[5] 正常送信 + Enter 発火"
 MOCK_SENDKEYS_LOG=""
 rc=0; oe_send_line "%5" "hello" >/dev/null 2>&1 || rc=$?
 ck "send rc=0" "0" "$rc"
-ck "literal 'hello' を送信" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'hello' && echo yes || echo no)"
-ck "Enter 発火" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'Enter' && echo yes || echo no)"
+ck "literal 'hello' を送信" "yes" "$(grep -q 'hello' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
+ck "Enter 発火" "yes" "$(grep -q 'Enter' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
 
 echo "[6] --no-enter（send_enter=0）→ Enter 撃たない"
 MOCK_SENDKEYS_LOG=""
 rc=0; oe_send_line "%5" "hello" "0" >/dev/null 2>&1 || rc=$?
 ck "send rc=0" "0" "$rc"
-ck "literal 'hello' を送信" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'hello' && echo yes || echo no)"
-ck "Enter を撃たない" "yes" "$(echo "$MOCK_SENDKEYS_LOG" | grep -q 'Enter' && echo no || echo yes)"
+ck "literal 'hello' を送信" "yes" "$(grep -q 'hello' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
+ck "Enter を撃たない" "yes" "$(grep -q 'Enter' <<< "$MOCK_SENDKEYS_LOG" && echo no || echo yes)"
 
 # === Issue #144: 観測ベース finalize の分岐テスト ===
 # 画面ビルダ。本物の Claude Code（2.1.356）の画面の形に合わせる: 入力欄は `❯` の行で、上下を罫線に挟まれ、
@@ -138,7 +138,7 @@ export OE_SEND_FINALIZE_STABLE=2
 # 各シナリオ: MOCK_CAP_SEQ[0]=送信前 baseline、以降=finalize の poll/最終 capture。
 enter_count() { printf '%s' "$MOCK_SENDKEYS_LOG" | grep -c 'send-keys -t %5 Enter'; }
 cap_calls()   { cat "$CAP_CALLSFILE"; }
-cancel_fired() { printf '%s' "$MOCK_SENDKEYS_LOG" | grep -q -- '-X cancel' && echo yes || echo no; }
+cancel_fired() { grep -q -- '-X cancel' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no; }
 ready_calls() { cat "$READY_CALLSFILE"; }
 reset_fin() { MOCK_SENDKEYS_LOG=""; echo 0 > "$CAP_IDXFILE"; echo 0 > "$CAP_CALLSFILE"; echo 0 > "$READY_CALLSFILE"; MOCK_READY_SEQ=(); MOCK_CAP_FAIL=""; MOCK_PANE_IN_MODE=0; MOCK_SENDKEYS_FAIL=""; }
 
@@ -249,7 +249,7 @@ MOCK_CAP_SEQ=( "$(scr_empty)" "$(scr_staged 'PAY20')" )
 MOCK_PANE_IN_MODE=1
 oe_send_line "%5" "PAY20" >/dev/null 2>&1
 ck "copy-mode 時は -X cancel を撃つ" "yes" "$(cancel_fired)"
-ck "copy-mode 解除後も literal を送信する" "yes" "$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -q 'PAY20' && echo yes || echo no)"
+ck "copy-mode 解除後も literal を送信する" "yes" "$(grep -q 'PAY20' <<< "$MOCK_SENDKEYS_LOG" && echo yes || echo no)"
 
 echo "[21] copy-mode 非該当: pane_in_mode=0 → -X cancel を撃たない（not in a mode 回避・#154）"
 reset_fin
@@ -289,7 +289,7 @@ echo "[25] #299 P1: nonce タグは画面へ流す文字列の末尾に付く（
 reset_fin
 OE_SEND_NONCE=1 oe_send_line "%5" "TAGGED" >/dev/null 2>&1
 sent="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -o 'send-keys -l -t %5 -- .*' | head -1)"
-if printf '%s' "$sent" | grep -qE '\[oe:[0-9A-HJKMNP-TV-Z]{26}\]$'; then
+if grep -qE '\[oe:[0-9A-HJKMNP-TV-Z]{26}\]$' <<< "$sent"; then
   echo "  PASS: 末尾に ULID タグが付く"; pass=$((pass+1))
 else
   echo "  FAIL: タグが付かない (got=[$sent])"; fail=$((fail+1))
@@ -300,7 +300,7 @@ echo "[26] #299 P1: --no-enter にはタグを付けない（突き合わせ先�
 reset_fin
 OE_SEND_NONCE=1 oe_send_line "%5" "STAGED-ONLY" 0 >/dev/null 2>&1
 sent="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep -o 'send-keys -l -t %5 -- .*' | head -1)"
-if printf '%s' "$sent" | grep -q '\[oe:'; then
+if grep -q '\[oe:' <<< "$sent"; then
   echo "  FAIL: --no-enter にタグが付いている (got=[$sent])"; fail=$((fail+1))
 else
   echo "  PASS: --no-enter にはタグを付けない"; pass=$((pass+1))
@@ -330,7 +330,7 @@ reset_fin
 MOCK_SENDKEYS_LOG=""
 OE_SEND_NONCE=1 oe_send_line "%5" "WITHNONCE" >/dev/null 2>&1
 emit="$(printf '%s' "$MOCK_SENDKEYS_LOG" | grep 'EMIT-message_sent' | head -1)"
-if printf '%s' "$emit" | grep -qE 'none [0-9A-HJKMNP-TV-Z]{26}$'; then
+if grep -qE 'none [0-9A-HJKMNP-TV-Z]{26}$' <<< "$emit"; then
   echo "  PASS: delivery_signal=none と nonce が載る"; pass=$((pass+1))
 else
   echo "  FAIL: emit の引数が想定と違う (got=[$emit])"; fail=$((fail+1))

@@ -32,6 +32,7 @@ STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "list-panes" ]]; then printf '%%158\n'; exit 0; fi
+if [[ "${1:-}" == "display-message" ]]; then printf '%s\n' "${STUB_TMUX_START:-}"; exit 0; fi   # いまのサーバの起動時刻（#485）
 exit 0
 EOF
 chmod +x "$STUB_BIN/tmux"
@@ -63,8 +64,8 @@ NOJQ="$_TMP_DIR/nojq"; build_path_without "$NOJQ" jq
 
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
-ncc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ncc() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 row_of() { printf '%s\n' "$1" | grep -F "$2"; }
 
 # mkfix <name> — sidecar dir + state dir + board を作り $SIDEDIR / $STATEDIR / $BOARD を設定
@@ -722,6 +723,35 @@ ncc "producer の確認へ誘導しない（原因が違う）" "$OUT" "statusLi
 OUT="$(single49 PATH="$STUB_BIN:$PATH" TMUX="/tmp/fake-tmux,${ALIVE_SPID},0")"
 ckc "陽性対照: tmux のサーバが分かれば同じ足場で context を出す" "$OUT" "context 肥大接近"
 ncc "陽性対照: tmux のサーバが分かれば言わない" "$OUT" "context% は判定していない"
+
+echo "[50] #506: いまの tmux サーバが起動する前に書かれた board の番号を、いまの同じ番号のペインと結び付けない"
+# board の更新時刻を固定し、サーバの起動時刻を前後にずらす。%158 はいまも在る番号（stub で alive）。
+BT=1782993600   # 2026-07-02T12:00:00Z
+old_board() { TZ=UTC0 touch -t 202607021200.00 "$BOARD"; }
+mkfix f50; board_frontmatter "%158" "完了"; write_sidecar other "$FRESH" 91 "%158"; old_board
+: > "$WEZ_LOG"
+rc=0; OUT="$(STUB_TMUX_START="$((BT+1))" run "$NOW" 2>&1)" || rc=$?
+ck  "exit 0（observer）" "0" "$rc"
+ckc "判定できないと出す" "$OUT" "判定できません（board の現統括 %158"
+ckc "復帰の入口（oe register root）を示す" "$OUT" "oe register root"
+ncc "別のペインの context% で handoff を促さない" "$OUT" "context 肥大接近"
+ck  "通知しない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
+write_sidecar other "$FRESH" 12 "%158"
+OUT="$(STUB_TMUX_START="$((BT+1))" run "$NOW" 2>&1)"
+ncc "別のペインの拍動で健全と出さない" "$OUT" "は健全"
+write_sidecar other "$FRESH" 91 "%158"
+OUT="$(STUB_TMUX_START="$BT" run "$NOW" 2>&1)"
+ckc "起動と同じ秒に書かれた board は、いままでどおり判定する" "$OUT" "context 肥大接近"
+OUT="$(STUB_TMUX_START="$((BT-1))" run "$NOW" 2>&1)"
+ckc "起動のあとに書かれた board は、いままでどおり判定する" "$OUT" "context 肥大接近"
+for bad in "" "no server running"; do
+  OUT="$(STUB_TMUX_START="$bad" run "$NOW" 2>&1)"
+  ckc "起動時刻が引けない（[$bad]）ときは、いままでどおり判定する" "$OUT" "context 肥大接近"
+done
+board_frontmatter "%157" "完了"; write_sidecar sup "$STALE" 40 "%157"; old_board
+OUT="$(STUB_TMUX_START="$((BT+1))" run "$NOW" 2>&1)"
+ckc "同じ番号のペインが無ければ、サーバの起動の前の board でも death を出す" "$OUT" "プロセス死"
+ncc "同じ番号のペインが無ければ、判定できないとは言わない" "$OUT" "判定できません"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

@@ -182,7 +182,7 @@ tmp/so-YYYYMMDD-HHMMSS/
 
 検知対象は `timed out negotiating with the code-mode host` の診断と、`exec` / `wait` の呼び出しIDに結び付いた直接のエラー返答である。依頼文・推論・回答・通常のコマンド出力の引用は検索しない。Codex 0.163.0のソースで形式を確認し、回帰テストは構成した記録を使う。実環境の同じ障害での確認は未実施であり、別の文言・別の障害を網羅するものではない。
 
-**`degraded` / `unknown` は、通常のSOの実施済みに数えない。** 回答があれば部分成功（exit 1）、無ければ失敗に数える。`oe-refute` / `oe-review` の集計も、本文の `VERDICT` よりこの状態を優先して `error` とする。キーの無い旧metaにはこの検査を後付けできず、従来の扱いが残る（一般的なmetaの判定は #516）。
+**`degraded` / `unknown` は、通常のSOの実施済みに数えない。** 回答があれば部分成功（exit 1）、無ければ失敗に数える。`oe-refute` / `oe-review` の集計も、本文の `VERDICT` よりこの状態を優先して `error` とする。キーの無い旧metaにはこの検査を後付けできず、従来の扱いが残る。`oe-refute` / `oe-review` の集計は、`timeout_status`・`exit_code`・`attempt_state` が正常終了を示さないレーンも、本文の `VERDICT` に関わらず `error` とする（#516）。
 
 差分を依頼文に入れた静的レビューを人が採用する場合は、道具を使って検証できなかった範囲・渡した材料・指摘を自分で確認した結果を記録する。metaを正常に書き換えたり、通常のSO完了として報告したりしない。既知の道具の障害で終わったレーンは自動リトライしない。通常の `timeout_empty` のリトライではJSONLと保存記録も `.attempt1` に退避する。
 

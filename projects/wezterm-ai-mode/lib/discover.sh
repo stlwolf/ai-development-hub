@@ -32,17 +32,99 @@ wez_discover_socket() {
     return "${WEZ_EXIT_NOT_FOUND}"
   fi
 
-  # Priority 2: WEZTERM_UNIX_SOCKET environment variable
-  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]]; then
-    if [[ -S "$WEZTERM_UNIX_SOCKET" ]]; then
-      printf '%s\n' "$WEZTERM_UNIX_SOCKET"
-      return "${WEZ_EXIT_SUCCESS}"
-    fi
-    return "${WEZ_EXIT_NOT_FOUND}"
+  # Priority 2: WEZTERM_UNIX_SOCKET environment variable.
+  # Used only when it is a socket that answers. The variable is inherited state
+  # (WezTerm sets it for the panes it spawns), so it goes stale when WezTerm is
+  # restarted under a long-lived shell or tmux server. A stale value (path gone,
+  # or a dead socket file left behind) falls through to auto-detect instead of
+  # failing (#431, ADR-008). This function stays silent (DJ-3); CLI handlers
+  # report the fallback, and refuse it for operations that target a pane id
+  # (_wez_use_socket).
+  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]] && [[ -S "$WEZTERM_UNIX_SOCKET" ]] \
+    && _wez_try_connect "$WEZTERM_UNIX_SOCKET" >/dev/null 2>&1; then
+    printf '%s\n' "$WEZTERM_UNIX_SOCKET"
+    return "${WEZ_EXIT_SUCCESS}"
   fi
 
   # Priority 3: auto-detect from socket directory
   _wez_auto_detect_socket
+}
+
+# True when WEZTERM_UNIX_SOCKET is set but is not the socket that was resolved.
+# -ef covers two paths to one socket (WezTerm keeps a symlink to gui-sock-<pid>).
+# Args:
+#   $1 - socket resolved by wez_discover_socket (empty when discovery failed)
+_wez_env_socket_differs() {
+  local resolved="$1"
+  [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]] || return 1
+  [[ "$resolved" != "$WEZTERM_UNIX_SOCKET" ]] || return 1
+  [[ ! "$resolved" -ef "$WEZTERM_UNIX_SOCKET" ]]
+}
+
+# Report on stderr that WEZTERM_UNIX_SOCKET was not usable and which socket was
+# resolved instead (#431, ADR-008). Called by CLI handlers, not by library
+# functions (DJ-3). No-op when --socket was given, when the variable is unset,
+# or when the variable's own socket is the one that was resolved.
+# Args:
+#   $1 - message prefix ("pane: ", "notify: ", "layout: ", or "" for discover)
+#   $2 - explicit socket path from --socket (may be empty)
+#   $3 - socket that will be used (empty when none is usable)
+_wez_warn_stale_env_socket() {
+  local prefix="$1"
+  local explicit_socket="$2"
+  local resolved="$3"
+
+  [[ -z "$explicit_socket" ]] || return 0
+  _wez_env_socket_differs "$resolved" || return 0
+  command -v wezterm >/dev/null 2>&1 || return 0
+
+  if [[ -n "$resolved" ]]; then
+    wez_warn "${prefix}WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); fell back to auto-detected socket: ${resolved}"
+  else
+    wez_warn "${prefix}WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); auto-detect found no usable socket"
+  fi
+}
+
+# Point this process at the resolved socket (#431, ADR-008).
+# A pane id only means something inside the GUI it came from: a restarted
+# WezTerm numbers its panes from 0 again. So when the resolved socket is not the
+# one in WEZTERM_UNIX_SOCKET:
+#   - an operation that targets a pane id is refused, unless the caller named the
+#     GUI with --socket. Falling back would hit an unrelated pane.
+#   - WEZTERM_PANE is dropped. WezTerm sets the two variables as a pair, so the
+#     pane id belongs to the other GUI.
+# Args:
+#   $1 - command name for messages ("pane", "notify", "layout")
+#   $2 - explicit socket path from --socket (may be empty)
+#   $3 - socket resolved by wez_discover_socket
+#   $4 - operation that targets a pane id ("pane kill", ...); empty when none
+# Returns:
+#   WEZ_EXIT_SUCCESS / WEZ_EXIT_NOT_FOUND (refused)
+_wez_use_socket() {
+  local name="$1"
+  local explicit_socket="$2"
+  local resolved="$3"
+  local pane_op="$4"
+
+  if _wez_env_socket_differs "$resolved"; then
+    local hint="Run 'unset WEZTERM_UNIX_SOCKET WEZTERM_PANE' or pass --socket ${resolved}, then look up the pane id with 'wez pane list'."
+    if [[ "$pane_op" == "layout apply" ]]; then
+      # The root pane comes only from WEZTERM_PANE, so clearing it is not enough.
+      hint="Look up the root pane id with 'wez pane --socket ${resolved} list', then run 'export WEZTERM_UNIX_SOCKET=${resolved} WEZTERM_PANE=<id>' and retry."
+    fi
+    if [[ -z "$explicit_socket" && -n "$pane_op" ]]; then
+      wez_error "${pane_op}: WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); not falling back to ${resolved}, because pane ids from another WezTerm would hit an unrelated pane"
+      printf '%s\n' "$hint" >&2
+      return "${WEZ_EXIT_NOT_FOUND}"
+    fi
+    _wez_warn_stale_env_socket "${name}: " "$explicit_socket" "$resolved"
+    if [[ "$pane_op" == "layout apply" && -n "${WEZTERM_PANE:-}" ]]; then
+      wez_warn "${pane_op}: ignoring WEZTERM_PANE=${WEZTERM_PANE}, because it belongs to WEZTERM_UNIX_SOCKET (${WEZTERM_UNIX_SOCKET}), not to ${resolved}"
+      printf '%s\n' "$hint" >&2
+    fi
+    unset WEZTERM_PANE
+  fi
+  export WEZTERM_UNIX_SOCKET="$resolved"
 }
 
 # Auto-detect socket using hybrid selection (DJ-2: mtime sort + connection verify).
@@ -203,12 +285,11 @@ wez_cmd_discover() {
 
   local socket exit_code=0
   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
+  [[ "$stderr_enabled" == true ]] && _wez_warn_stale_env_socket "" "$opt_socket" "$socket"
   if [[ $exit_code -ne 0 ]]; then
     if [[ "$stderr_enabled" == true ]]; then
       if [[ -n "$opt_socket" ]]; then
         wez_error "Specified socket not found: ${opt_socket}"
-      elif [[ -n "${WEZTERM_UNIX_SOCKET:-}" ]]; then
-        wez_error "WEZTERM_UNIX_SOCKET socket not found: ${WEZTERM_UNIX_SOCKET}"
       elif [[ $exit_code -eq "${WEZ_EXIT_CONN_FAIL}" ]]; then
         wez_error "Sockets found but all failed connection verification"
       else
@@ -225,7 +306,12 @@ wez_cmd_discover() {
 
   local pane_count
   if ! pane_count=$(wez_verify_connection "$socket"); then
-    [[ "$stderr_enabled" == true ]] && wez_error "Failed to connect to socket: ${socket}"
+    if [[ "$stderr_enabled" == true ]]; then
+      # Auto-detect can return the variable's own dead socket when it is the only
+      # file left. The warning above is silent then, so name the variable here.
+      _wez_env_socket_differs "$socket" || _wez_warn_stale_env_socket "" "$opt_socket" ""
+      wez_error "Failed to connect to socket: ${socket}"
+    fi
     return "${WEZ_EXIT_CONN_FAIL}"
   fi
 
@@ -262,6 +348,10 @@ Options:
   -h, --help       Show this help
 
 Override priority: --socket > WEZTERM_UNIX_SOCKET env var > auto-detect
+A stale WEZTERM_UNIX_SOCKET (socket missing or not answering) falls back to
+auto-detect with a warning on stderr. --socket never falls back.
+Operations that target a pane id (wez pane split/send/capture/kill/activate,
+wez notify --pane-id, wez layout apply) do not fall back; they exit 1.
 
 Exit codes:
   0    Success

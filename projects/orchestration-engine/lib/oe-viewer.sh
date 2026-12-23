@@ -142,6 +142,17 @@ _oe_viewer_pane_exists() {
   fi
 }
 
+# _oe_viewer_source_pane <socket> — 呼び出し元のペイン（WEZTERM_PANE）を stdout へ。接続先の GUI の番号でなければ空（常に rc 0）。
+#   WEZTERM_PANE は WEZTERM_UNIX_SOCKET と組で渡された番号なので、接続先がそれと違うとき（WezTerm を
+#   起動し直したあとの古い変数）は、関係の無いペインを指す（#431）。
+_oe_viewer_source_pane() {
+  local socket="$1"
+  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" && "$socket" != "$WEZTERM_UNIX_SOCKET" && ! "$socket" -ef "$WEZTERM_UNIX_SOCKET" ]]; then
+    return 0
+  fi
+  printf '%s' "${WEZTERM_PANE:-}"
+}
+
 # _oe_viewer_spawn <socket> <path> — viewer ペインを argv-spawn で新規作成し、新 pane_id を stdout へ。
 #   ペインのプログラムとして glow を直接起動する（DJ-4・shell/tmux 非経由）:
 #     wez pane --socket <socket> split --right --percent <P> --cwd <dir> -- glow -p -- <path>
@@ -151,7 +162,7 @@ _oe_viewer_pane_exists() {
 #   rc 0=成功（pane_id 出力）/ 1=state の置き場が無い or 書込失敗/ 2=spawn 失敗（環境エラー）。
 _oe_viewer_spawn() {
   local socket="$1" path="$2" new_pane source_pane dir
-  source_pane="${WEZTERM_PANE:-}"
+  source_pane="$(_oe_viewer_source_pane "$socket")"
   dir="$(dirname -- "$path")"
   if ! new_pane="$(wez pane --socket "$socket" split "$OE_VIEW_SPLIT_DIR" --percent "$OE_VIEW_SPLIT_PERCENT" --cwd "$dir" -- glow -p -- "$path" 2>/dev/null)"; then
     echo "oe-view: failed to spawn viewer pane (wez pane split -- glow)" >&2
@@ -178,7 +189,7 @@ _oe_viewer_may_kill() {
   [[ -n "$_OE_VIEWER_REC_SOCKET" && -n "$_OE_VIEWER_REC_STARTED" ]] || return 1
   [[ "$_OE_VIEWER_REC_SOCKET" == "$socket" ]] || return 1                     # 別の GUI・起動し直した GUI
   [[ -n "$started" && "$_OE_VIEWER_REC_STARTED" == "$started" ]] || return 1  # 番号を使い回した別の GUI
-  [[ "$_OE_VIEWER_REC_PANE" != "${WEZTERM_PANE:-}" ]] || return 1             # 呼び出し元のペインは閉じない
+  [[ "$_OE_VIEWER_REC_PANE" != "$(_oe_viewer_source_pane "$socket")" ]] || return 1  # 呼び出し元のペインは閉じない
   _oe_viewer_pane_exists "$socket" "$_OE_VIEWER_REC_PANE"
 }
 

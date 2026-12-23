@@ -80,6 +80,10 @@
 #   - board の `現統括` は PR-C frontmatter 形（`現統括: "%144"`）と現行 freeform 行（`現統括: pane
 #     `%158``）の双方に対応するため、`現統括` marker 以降の最初の `%NNN` を現統括 pane とする heuristic。
 #   - `wez notify` の cron（no TTY / mux socket）到達性は段階0 から未検証 → stdout が durable signal。
+#   - board はペイン番号だけを宣言し、どの tmux サーバの番号かを持たない。番号はサーバを起動し直すと振り直されるので、
+#     board がいまのサーバの起動より前に書かれたもので、同じ番号のペインがいまもあるときは、判定せずにそう出す（#506）。
+#     同じ番号のペインが無ければ、前の統括はもういないので、いままでどおり death と判定する。起動のあとに別の理由で
+#     board が書き直されると、この確かめでは見分けられない。統括の lease が見つかれば、この道は通らない。
 #
 # 統括の lease を読む（#577 PR-4・DJ-12）:
 #   統括が誰かの機械の正本は、統括の lease の記録（いまの generation と binding）である。board の `現統括` は
@@ -116,6 +120,11 @@ _SANITIZE_LIB="${BIN_DIR}/../lib/sanitize.sh"
 # shellcheck source=../lib/sanitize.sh
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
+# いまの tmux サーバの起動時刻を引く lib（#506）。不在時は degrade（起動時刻が引けないときと同じ・従来同等）。
+_ERA_LIB="${BIN_DIR}/../lib/tmux-era.sh"
+# shellcheck source=../lib/tmux-era.sh
+if [[ -r "$_ERA_LIB" ]]; then source "$_ERA_LIB"; fi
+declare -F oe_tmux_server_start_epoch >/dev/null 2>&1 || oe_tmux_server_start_epoch() { :; }
 # 見張りの launchd job を登録し直す lib（#726）。--install と --probe の作りを示す文字列、--all の job の再登録の記録の名前に使う。
 # shellcheck source=../lib/launchd-job.sh
 source "${BIN_DIR}/../lib/launchd-job.sh"
@@ -744,6 +753,21 @@ if [[ -z "$SUP" ]]; then
   echo "oe-vitals: 統括を特定できません（board 未設定/未解決）。sidecar は ${total_sidecars} 件あるが scope できず検知なし。"
   echo "  hint: OE_BOARD_FILE に board（declared 層・現統括 pane を含む）path を与えてください。"
   exit 0
+fi
+
+# --- board の宣言が、いまの tmux サーバのペインを指しているか（#506）---
+# 前のサーバの時代に書かれた `現統括: %N` は、いまの %N（別のペイン）と結び付けない。結び付けると、関係の無い
+# セッションの拍動と context% を統括のものとして「健全」や「handoff 促し」と出す。
+# GNU の stat を先に試す（GNU の `stat -f` はファイルシステムの情報を返して成功し、時刻として読めない）。
+_mtime() { stat -L -c %Y "$1" 2>/dev/null || stat -L -f %m "$1" 2>/dev/null; }
+if [[ -z "$LEASE_LABEL" && "$(liveness_of "$SUP")" == "alive" ]]; then
+  b_start="$(oe_tmux_server_start_epoch)"; b_mtime="$(_mtime "$OE_BOARD_FILE" || true)"
+  if [[ -n "$b_start" && "$b_mtime" =~ ^[0-9]+$ && "$b_mtime" -lt "$b_start" ]]; then
+    [[ -z "$LEASE_NOTE" ]] || echo "oe-vitals: note: ${LEASE_NOTE}。"
+    echo "oe-vitals: 判定できません（board の現統括 ${SUP} は、いまの tmux サーバが起動する前の宣言で、いまの ${SUP} は別のペインの可能性がある）→ 検知なし。"
+    echo "  note: 前の統括は tmux サーバと一緒に終わっている見込み。復帰した統括のセッションで oe register root を打つと、lease で判定する。"
+    exit 0
+  fi
 fi
 
 # --- 現統括 pane に一致する sidecar を選ぶ（複数一致=pane 再利用は最新 ts を採用）---

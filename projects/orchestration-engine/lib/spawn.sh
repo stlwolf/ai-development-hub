@@ -248,7 +248,10 @@ oe_spawn_send() {
   #   `( cmd 2>&1 ; printf @@OE_EXIT ) | tee log_path` 形で stdout+stderr+marker を per-session
   #   ログへ落とし、monitor は wez pane capture (2D グリッド scrape・viewport-only) でなく
   #   ログファイルを走査する。tee は pane TTY にも書くため人間は引き続き pane で観察できる。
-  #   exit code は内側 subshell 末尾の $? で AI CLI のものを捕捉 (printf 自身の rc に汚染されない)。
+  #   exit code は内側 subshell の中で AI CLI のものを oe_rc に受ける (printf 自身の rc に汚染されない)。
+  #   `cmd ; printf $?` でなく `|| oe_rc=$?` で受けるのは、ペインのシェルで set -e が有効だと、子が 0 以外で
+  #   終わったところで subshell が抜けて marker が書かれず、monitor が時間切れまで待つため (#861)。
+  #   set +e は使わない: bash で SHELLOPTS を export していると、子が呼ぶスクリプトの set -e まで外れる。
   #
   #   umask 077: transcript には task 本文/stderr/パス/秘密情報が含まれ得るため、共有 /tmp 上で
   #   world-readable (既定 umask 022 → 0644) にしない。tee はパイプライン側プロセスなので umask は
@@ -262,7 +265,7 @@ oe_spawn_send() {
   log_path="$(_oe_target_log_path "$session_id" "$pane_id")"
 
   local cli_command
-  cli_command="( umask 077 ; rm -f \"${log_path}\" ; ( ${base_cli_command} 2>&1 ; printf '\\n@@OE_EXIT:%d\\n' \$? ) | tee \"${log_path}\" )"
+  cli_command="( umask 077 ; rm -f \"${log_path}\" ; ( oe_rc=0 ; ${base_cli_command} 2>&1 || oe_rc=\$? ; printf '\\n@@OE_EXIT:%d\\n' \"\$oe_rc\" ) | tee \"${log_path}\" )"
 
   # #92: worker 起動 **前** に baseline を確定する (send 後だと worker の変更が baseline に入る競合窓が残る)。
   #   - git_head: worker 開始時点の HEAD。検証ゲートが `baseline..end` の commit 範囲を評価入力にする起点。

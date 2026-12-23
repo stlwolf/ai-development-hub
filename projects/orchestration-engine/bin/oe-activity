@@ -5,6 +5,7 @@
 #   oe-activity            俯瞰: 親子関係ごとに 往復 / 配送 / 直近 preview / 子(送信元)生存
 #   oe-activity --inbox    report inbox: 自分(=$TMUX_PANE)宛の報告を送信元(子)ごとに表示（PENDING=未受領数）
 #   oe-activity --timeline 時系列: 関係内の各送信を turn 順に 1 行ずつ（turn は read 時導出）+ 受領印(ack)行
+#   --all-eras             上のどれかに足す: 前の tmux サーバの時代の記録も、別の関係として出す（既定では出さない・#508）
 #   oe-activity -h | --help
 #
 # lib/event-bus.sh が best-effort 追記する自己完結レコード（from/to の {pane,role,label} を
@@ -38,9 +39,11 @@
 #   ペイン出力は一切読まない（capture / polling はしない）。書込なし。
 # 既知の制約（増分1・実装SO 指摘を反映）:
 #   - liveness は現サーバの `tmux list-panes -a` 突合。別サーバのペイン ID は gone と出る。
-#   - イベントは server pid を持たない＝pane を関係キーにする。同一サーバで %N が再利用される
-#     （pane 破棄後の再割当）と、別関係が同一 %N に混線し TRIPS 過大・親/inbox の取り違えが起き得る。
-#     server-pid キー化は後続増分（DJ-188-4 の event bus 拡張）へ defer。
+#   - イベントは server pid を持たず、ペイン番号を関係のキーにする。ペイン番号は tmux サーバを起動し直すと
+#     振り直される（同じサーバの中では使い回されない）ので、いまのサーバの起動時刻より前の記録は別の時代として
+#     分け、既定では出さない（#508・lib/tmux-era.sh）。サーバを2つ同時に動かしているときの混線は分けられない。
+#     --all-eras の前の時代の行は、それより前のサーバを1つにまとめている。相手のペインはもう無いので LIVE は gone、
+#     受領印はもう打てない（oe-ack はいまの時代だけを数える）ので PENDING は - と出す。
 #   - 壊れた JSONL 行（外部編集等）は read 時に黙ってスキップする（degrade・下記 project）。
 
 set -euo pipefail
@@ -55,6 +58,12 @@ _SANITIZE_LIB="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/../lib/sanitize.sh"
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
 # lib 不在時は degrade（jq 投影の cntrl gsub は効くのでタグ列のみ無処理＝従来同等の安全度）。
 declare -F oe_sanitize_conversation >/dev/null 2>&1 || oe_sanitize_conversation() { printf '%s' "$1"; }
+
+# いまの tmux サーバの時代の記録だけを分ける lib（#485）。不在時は degrade（すべてをいまの時代として扱う・従来同等）。
+_ERA_LIB="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/../lib/tmux-era.sh"
+# shellcheck source=../lib/tmux-era.sh
+if [[ -r "$_ERA_LIB" ]]; then source "$_ERA_LIB"; fi
+declare -F oe_tmux_era_ts >/dev/null 2>&1 || { oe_tmux_era_ts() { :; }; OE_JQ_ERA_DEF='def oe_cur_era: true;'; }
 
 # 単一ノブ OE_EVENT_DIR（writer=event-bus.sh と一致）。reader 専用の別ノブは footgun なので持たない。
 # HOME を暗黙の既定パスに使ってよいかを決める（#322・全箇所で byte 一致させる）。
@@ -75,22 +84,28 @@ usage:
   oe-activity            俯瞰（親子関係ごとに 往復 / 配送 / preview / 子生存）
   oe-activity --inbox    report inbox（自分宛の報告を送信元ごとに・PENDING=未受領数）
   oe-activity --timeline 時系列（関係内の各送信を turn 順に 1 行ずつ・受領印 ack 行を含む）
+  oe-activity [--inbox | --timeline] --all-eras
+                         前の tmux サーバの時代の記録も出す（LIVE=gone・PENDING=-）。既定ではいまの
+                         サーバが起動したあとの記録だけを出し、出していない件数を最後に知らせる
   oe-activity -h|--help
 
 read-only: oe-events.jsonl と tmux ペイン存在のみを読む（検出・送信はしない）。
 EOF
 }
 
-MODE="overview"
-case "${1:-}" in
-  -h|--help) usage; exit 0 ;;
-  --inbox) MODE="inbox"; shift ;;
-  --timeline) MODE="timeline"; shift ;;
-  "" ) ;;
-  -*) err "unknown option: $1"; usage; exit 2 ;;
-  *)  err "unexpected argument: $1"; usage; exit 2 ;;
-esac
-[[ $# -eq 0 ]] || { err "unexpected extra argument: $1"; usage; exit 2; }
+MODE="overview"; ALL_ERAS=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --all-eras) ALL_ERAS=1; shift ;;
+    --inbox|--timeline)
+      [[ "$MODE" == "overview" ]] || { err "unexpected extra argument: $1"; usage; exit 2; }
+      MODE="${1#--}"; shift ;;
+    "") shift ;;
+    -*) err "unknown option: $1"; usage; exit 2 ;;
+    *)  err "unexpected argument: $1"; usage; exit 2 ;;
+  esac
+done
 
 # 置き場が決まらないのは「記録が無い」ではない（#322 DJ-3）。0 件と混ぜて exit 0 で返すと、
 # 読めていないことが成功に化ける。空 base に suffix を足して "/..." を組み立てもしない。
@@ -136,15 +151,18 @@ liveness_of() {
 # --- 投影（jq・slurp）: overview/inbox=1 関係 1 行（新しい順）/ timeline=1 送信 1 行（時系列）---
 # フィールド区切りは US (\u001f)。tab だと IFS 空白扱いで連続 tab が折り畳まれ空フィールド（空 label 等）が
 # 消えて列ズレする（実装SO cursor 指摘）。US は非空白なので read -r が空フィールドを保持する。
-# overview/inbox 列順: child_pane, parent_pane, child_label, parent_label, trips, deliv, pending, preview
+# overview/inbox 列順: era(cur|old), child_pane, parent_pane, child_label, parent_label, trips, deliv, pending, preview
 #                      （pending は inbox のみ意味を持つ。overview は "-"）
 # timeline 列順:       turn, ts, dir, deliv, child_pane, parent_pane, child_label, parent_label, preview
 #                      （受領印は turn="-", dir="ack" の行として interleave）
 # 前段の `jq -R 'fromjson? // empty'` で壊れた JSONL 行を黙ってスキップ（1 行破損で全体 exit 1 を回避）。
+# project <true|false> — いまの時代（true）か前の時代（false）の記録だけを投影する。親子の向きも時代ごとに決まる。
+ERA_TS="$(oe_tmux_era_ts)"
 project() {
-  jq -R 'fromjson? // empty' "$OE_EVENT_FILE" \
+  jq -R --arg era "$ERA_TS" --argjson cur "$1" \
+    "$OE_JQ_ERA_DEF"'fromjson? // empty | select(oe_cur_era == $cur)' "$OE_EVENT_FILE" \
   | jq -rs \
-    --arg mode "$MODE" --arg self "$SELF" '
+    --arg mode "$MODE" --arg self "$SELF" --argjson cur "$1" '
     # received 数の read 時導出（frontier snapshot 意味論・#206A）:
     # 候補 $cands（相手→自分宛て message の昇順）に対し、各 ack の
     # K = min(covers_count, |ts <= covers_last_ts|) を取り、複数 ack は max（単調・巻き戻りなし）。
@@ -241,7 +259,7 @@ project() {
                 lts:   (if ($g|length)>0 then $g[-1].ts else "" end),
                 lidx:  (if ($g|length)>0 then $g[-1].idx else -1 end) } ]
         | sort_by(.lts, .lidx) | reverse
-        | .[] | [ .c, .p, (.clab | fold_cntrl), (.plab | fold_cntrl), (.trips|tostring), .deliv, .pend, .prev ] | join("\u001f")
+        | .[] | [ (if $cur then "cur" else "old" end), .c, .p, (.clab | fold_cntrl), (.plab | fold_cntrl), (.trips|tostring), .deliv, .pend, .prev ] | join("\u001f")
       end
   '
 }
@@ -271,14 +289,37 @@ delivery_legend() {
   printf 'DELIVERY の読み方: 取り込み印あり=宛先ペインが取り込み印を出した / 取り込み印なし=nonce を載せた送信に印がまだ無い（未着とは限らない・送信 1 件ごとの状態は oe-confirm） / 判定不可=nonce が無く判定できない（未着ではない）\n'
 }
 
-rows="$(project 2>/dev/null)" || { err "failed to project ${OE_EVENT_FILE} (corrupt jsonl?)"; exit 1; }
+# old_count — いまの表示が読む種類の記録のうち、前の時代のものの数（既定で出していないことを知らせるため）
+old_count() {
+  jq -R 'fromjson? // empty' "$OE_EVENT_FILE" \
+  | jq -rs --arg era "$ERA_TS" --arg mode "$MODE" --arg self "$SELF" "$OE_JQ_ERA_DEF"'
+      [ .[] | select(oe_cur_era | not)
+        | select(if   $mode=="inbox"    then .type=="message_sent" and .to.pane==$self
+                 elif $mode=="timeline" then .type=="message_sent" or .type=="report_received"
+                 else .type=="message_sent" or .type=="child_spawned" end) ] | length'
+}
+# 前の時代の記録を出していないことを最後に1行で知らせる（0 件・--all-eras・起動時刻が引けないときは何も出さない）。
+old_note() {
+  local n=0
+  [[ -n "$ERA_TS" && "$ALL_ERAS" -eq 0 ]] || return 0
+  n="$(old_count 2>/dev/null)" || n=0
+  [[ "${n:-0}" -gt 0 ]] || return 0
+  printf '前の tmux サーバの時代の記録 %s 件は出していません（同じ番号でも別のペイン。--all-eras で出す）\n' "$n"
+}
 
-if [[ -z "$rows" ]]; then
+rows="$(project true 2>/dev/null)" || { err "failed to project ${OE_EVENT_FILE} (corrupt jsonl?)"; exit 1; }
+old_rows=""; NL=$'\n'
+if [[ "$ALL_ERAS" -eq 1 && -n "$ERA_TS" ]]; then
+  old_rows="$(project false 2>/dev/null)" || { err "failed to project ${OE_EVENT_FILE} (corrupt jsonl?)"; exit 1; }
+fi
+
+if [[ -z "$rows" && -z "$old_rows" ]]; then
   case "$MODE" in
     inbox)    echo "(no reports addressed to ${SELF})" ;;
     timeline) echo "(no messages in ${OE_EVENT_FILE})" ;;
     *)        echo "(no relationships in ${OE_EVENT_FILE})" ;;
   esac
+  old_note
   exit 0
 fi
 
@@ -286,6 +327,7 @@ fi
 if [[ "$MODE" == "timeline" ]]; then
   printf '=== activity timeline (parent/child · tmux · read-only) ===\n'
   printf '%-4s  %-26s  %-7s  %-16s  %-30s  %s\n' "TURN" "TS" "DIR" "DELIVERY" "RELATION" "PREVIEW"
+  # 時系列なので、前の時代の行（--all-eras のとき）を先に出す
   while IFS=$'\037' read -r turn ts dir deliv c p clab plab prev; do
     [[ -n "$ts" ]] || continue
     prev="$(oe_sanitize_conversation "$prev")"   # #224: read 側の会話到達面無害化
@@ -294,8 +336,9 @@ if [[ "$MODE" == "timeline" ]]; then
     plab="$(oe_sanitize_conversation "$plab")"
     relation="$(disp "$p" "$plab") → $(disp "$c" "$clab")"
     printf '%-4s  %-26s  %-7s  %s  %-30s  %s\n' "$turn" "$ts" "$dir" "$(pad_delivery "$deliv" 16)" "$relation" "$prev"
-  done <<< "$rows"
+  done <<< "${old_rows}${old_rows:+$NL}${rows}"
   delivery_legend
+  old_note
   exit 0
 fi
 
@@ -307,13 +350,15 @@ else
   printf '%-6s  %-5s  %-20s  %-30s  %s\n' "LIVE" "TRIPS" "DELIVERY" "RELATION" "PREVIEW"
 fi
 
-while IFS=$'\037' read -r c p clab plab trips deliv pend prev; do
+while IFS=$'\037' read -r era c p clab plab trips deliv pend prev; do
   [[ -n "$c" || -n "$p" ]] || continue
   prev="$(oe_sanitize_conversation "$prev")"   # #224: read 側の会話到達面無害化
   # #242: label も同じ行で会話到達面へ出るので preview と同様に無害化する（oe-undelivered と同型）
   clab="$(oe_sanitize_conversation "$clab")"
   plab="$(oe_sanitize_conversation "$plab")"
   live="$(liveness_of "$c")"     # 送信元 ＝ 子(worker)の生存
+  # 前の時代の子は、いま同じ番号のペインがあっても別のものである。受領印ももう打てない（oe-ack は数えない）。
+  if [[ "$era" == "old" ]]; then live="gone"; pend="-"; fi
   # #302: suspected_miss の件数（×N）は出さない。反転していた値を数えていたためである。
   deliv_disp="$(pad_delivery "$deliv" 20)"
   if [[ "$MODE" == "inbox" ]]; then
@@ -324,5 +369,6 @@ while IFS=$'\037' read -r c p clab plab trips deliv pend prev; do
     relation="$(disp "$p" "$plab") → $(disp "$c" "$clab")"
     printf '%-6s  %-5s  %s  %-30s  %s\n' "$live" "$trips" "$deliv_disp" "$relation" "$prev"
   fi
-done <<< "$rows"
+done <<< "${rows}${rows:+$NL}${old_rows}"
 delivery_legend
+old_note

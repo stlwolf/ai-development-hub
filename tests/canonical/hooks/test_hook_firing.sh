@@ -94,6 +94,12 @@ done
 uniq_n="$(printf "%b" "$sums" | sort -u | grep -c .)"
 ck "shared-cmd 区間が2本で一致" "1" "$uniq_n"
 ck "shared-cmd 区間が空でない" "1" "$(sed -n '/shared-cmd begin/,/shared-cmd end/p' "$HOOKS_DIR/block-destructive.sh" | grep -c 'cmd_analyze()' || true)"
+# #436: Claude Code は、フックが時間切れになったり起動できなかったりすると、既定では判定なしで通す。
+# 破壊的な操作を止める2本は onFailure: "block" で止め、待つ長さを timeout で切る。
+for f in block-destructive block-force-push; do
+  ck "$f は失敗したら止める設定（Claude Code）" '{"timeout":60,"onFailure":"block"}' \
+    "$(jq -c --arg c "\$HOME/.claude/hooks/$f.sh" '.hooks.PreToolUse[].hooks[] | select(.command == $c) | {timeout, onFailure}' "$REPO_ROOT/canonical/hooks/claude.hooks.json")"
+done
 
 echo "[2] 判定の非回帰（allow / deny が変わっていない）"
 ck "block-destructive allow" "0" "$(fire "$BD" 'echo hello')"

@@ -42,8 +42,8 @@ chmod +x "$STUB_BIN/wez"
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
-ncc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ncc() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 
 mkfix() { local d="$_TMP_DIR/$1"; mkdir -p "$d"; EVDIR="$d"; EVFILE="$d/oe-events.jsonl"; DIAGFILE="$d/oe-receipt-diag.jsonl"; : > "$EVFILE"; : > "$DIAGFILE"; }
 run() { local now="$1"; shift; env PATH="$STUB_BIN:$PATH" OE_EVENT_DIR="$EVDIR" OE_CONFIRM_NOW_EPOCH="$now" bash "$OE_CONFIRM" "$@"; }
@@ -167,6 +167,8 @@ ckc "unconfirmed は通知する"            "$NOTIFIED" "$N1"
 ncc "cannot-confirm は通知しない"        "$NOTIFIED" "$N3"
 ncc "instrumentation-unknown は通知しない" "$NOTIFIED" "$N4"
 ckc "文言は断定しない"                   "$NOTIFIED" "受領を確認できていません"
+# #826: 受領を確認できない送信の知らせも、本文に | を含まない（wez notify は | を含む本文を断る）。
+ck "受領を確認できない送信の知らせの本文に | が無い" "0" "$(grep "$N1" <<< "$NOTIFIED" | grep -cF '|' || true)"
 # 二重通知抑止（送信 1 件ごとのキー）
 : > "$WEZ_LOG"
 run 1789129200 --notify >/dev/null

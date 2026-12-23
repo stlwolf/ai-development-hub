@@ -414,7 +414,7 @@ rubric: exploration
 rc=0; err_out="$("$REFUTE" --claim "$DOC_NOCLOSE" 2>&1 >/dev/null)" || rc=$?
 ck "閉じ --- 欠落 → exit 2" "2" "$rc"
 ck "エラーメッセージに closing '---' 欠落" "yes" \
-  "$(printf '%s' "$err_out" | grep -qF "no closing '---'" && echo yes || echo no)"
+  "$(grep -qF "no closing '---'" <<< "$err_out" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 # [17] Fix 3: lane stdout 末尾にプロンプト例プレースホルダを含んでも実 verdict を拾う
@@ -501,6 +501,17 @@ note="$(printf '%s' "$out" | jq -r '.dissent[] | select(.lane=="codex") | .note'
 ck "error_partial: note に終了コードが出る" "yes" \
   "$(grep -qF 'exit_code=1' <<< "$note" && echo yes || echo no)"
 unset SO_FAKE_CODEX_VERDICT SO_FAKE_CURSOR_VERDICT SO_FAKE_CODEX_META SO_FAKE_RC
+
+echo "[#449] 実行の ID を作れないときは、欠けた ID の出力先を作らずに止まる"
+mkdir -p "$_TMP_DIR/nohead"
+printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in "-c 4096 /dev/urandom") exit 1 ;; esac' "exec $(command -v head) \"\$@\"" > "$_TMP_DIR/nohead/head"
+chmod +x "$_TMP_DIR/nohead/head"
+before="$(wc -l < "$OE_REFUTE_DIRS_LOG")"
+rc=0
+out="$(PATH="$_TMP_DIR/nohead:$PATH" "$REFUTE" --claim "$DOC" 2>"$_TMP_DIR/err-449.txt")" || rc=$?
+ck "ID を作れない: exit 2・JSON を出さない" "2 []" "$rc [$out]"
+ck "ID を作れない: 理由を stderr に出す" "yes" "$(grep -qF 'cannot generate a run id' "$_TMP_DIR/err-449.txt" && echo yes || echo no)"
+ck "ID を作れない: so-compare を呼んでいない" "$before" "$(wc -l < "$OE_REFUTE_DIRS_LOG")"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

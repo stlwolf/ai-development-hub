@@ -33,8 +33,8 @@ ULID3="01J0ABCDEFGHJKMNPQRSTVWX11"
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3] in: $2)"; FAIL=$((FAIL+1)); fi; }
-ncc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3] in: $2)"; FAIL=$((FAIL+1)); fi; }
+ncc() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 
 OUT=""; ERR=""; RC=0
 # run <root> [args...] — OE_KNOWLEDGE_REPO_ROOT=<root> で回し stdout/stderr/exit を分離捕捉。
@@ -348,6 +348,7 @@ ck  "by_state harmful"    "1" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") |
 ck  "0 件 state はキーなし" "null" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .observations_by_state.outcome_unknown' <<<"$OUT")"
 ck  "control_candidate"   "true" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .control_candidate' <<<"$OUT")"
 ck  "reasons"             "harmful" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .control_candidate_reasons | join(",")' <<<"$OUT")"
+ck  "健全な item は崩れた adverse 0 件（#534）" "0" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .observations_malformed_adverse' <<<"$OUT")"
 ck  "malformed false"     "false" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .observations_malformed' <<<"$OUT")"
 ck  "観測ゼロ item は count 0" "0" "$(jq -r '.items[] | select(.id == "'"$ULID2"'") | .observations_count' <<<"$OUT")"
 ck  "観測ゼロ item は候補外"   "false" "$(jq -r '.items[] | select(.id == "'"$ULID2"'") | .control_candidate' <<<"$OUT")"
@@ -386,13 +387,57 @@ ck  "invalid harmful から候補を立てない" "false" "$(jq -r '.items[] | s
 ck  "malformed true"           "true" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .observations_malformed' <<<"$OUT")"
 ck  "enum 外も invalid"        "1" "$(jq -r '.items[] | select(.id == "'"$ULID2"'") | .observations_by_state.invalid' <<<"$OUT")"
 ck  "meta integrity_issues"    "2" "$(jq -r '.integrity_issues' <<<"$OUT")"
+ck  "崩れた harmful を別の件数で数える（#534）" "1" "$(jq -r '.items[] | select(.id == "'"$ULID1"'") | .observations_malformed_adverse' <<<"$OUT")"
+ck  "enum 外は adverse の件数に入れない（#534）" "0" "$(jq -r '.items[] | select(.id == "'"$ULID2"'") | .observations_malformed_adverse' <<<"$OUT")"
 run "$R28"
 ckc "human に invalid を出す"   "$OUT" "invalid:1"
 ckc "human に integrity 注記"   "$OUT" "integrity: 1 invalid record(s); run validate-knowledge"
+ckc "human の注記に崩れた harmful の件数を添える（#534）" "$OUT" "integrity: 1 invalid record(s), 1 with state harmful/contradicted; run validate-knowledge"
 ckc "footer に integrity 件数"  "$OUT" "integrity-issues: 2"
 echo "  → --strict でも exit 0（#273 の skipped>0 契約を広げない・スキーマ完全性は validate-knowledge）"
 run "$R28" --strict
 ck  "exit 0（--strict の契約不変）" "0" "$RC"
+
+echo "[28b] 崩れた記録のうち state が harmful / contradicted のものを数える（候補の条件は変えない・#534）"
+R28B="$_TMP_DIR/r28b"; mkdir -p "$R28B"; git_init "$R28B"
+# 1 件目: 崩れた adverse が 2 件（自由文の ref・note に改行）と、adverse でない崩れが 1 件。正しい adverse は無い
+write_item "$R28B/docs/knowledge/items/$ULID1.md" "$ULID1" active nl "崩れた adverse だけ。" 'observations:
+  - {date: 2026-07-25, ref: "PR #101 の再現手順", state: harmful}
+  - {date: 2026-07-25, ref: "#102", state: contradicted, note: "1行目\n2行目"}
+  - {date: 2026-07-25, ref: "#103", state: followed, author: child}'
+# 2 件目: 正しい harmful と、崩れた contradicted。候補の理由に入るのは正しい方だけ
+write_item "$R28B/docs/knowledge/items/$ULID2.md" "$ULID2" active nl "正しい adverse と混在。" 'observations:
+  - {date: 2026-07-25, ref: "#104", state: harmful}
+  - {date: 2026-07-25, ref: "", state: contradicted}'
+# 3 件目: object でない要素・state が文字列でない要素・state の無い要素・つづりの誤り。どれも数えず、落ちない
+write_item "$R28B/docs/knowledge/items/$ULID3.md" "$ULID3" active nl "state を読めない要素。" 'observations:
+  - harmful
+  - 42
+  - null
+  - [harmful]
+  - {date: 2026-07-25, ref: "#105", state: [harmful]}
+  - {date: 2026-07-25, ref: "#106", state: {harmful: 1}}
+  - {date: 2026-07-25, ref: "#107", state: null}
+  - {date: 2026-07-25, ref: "#108"}
+  - {date: 2026-07-25, ref: "#109", state: harmfull}'
+git_commit "$R28B"
+run "$R28B" --json
+ck  "exit 0" "0" "$RC"
+j28b() { jq -r --arg id "$1" '.items[] | select(.id == $id) | '"$2" <<<"$OUT"; }
+ck  "崩れた adverse は 2 件"             "2"     "$(j28b "$ULID1" '.observations_malformed_adverse')"
+ck  "invalid は 3 件のまま"              "3"     "$(j28b "$ULID1" '.observations_by_state.invalid')"
+ck  "崩れた adverse だけでは候補にしない" "false" "$(j28b "$ULID1" '.control_candidate')"
+ck  "候補の理由は空のまま"               "0"     "$(j28b "$ULID1" '.control_candidate_reasons | length')"
+ck  "正しい harmful は件数に入れない"    "1"     "$(j28b "$ULID2" '.observations_malformed_adverse')"
+ck  "候補の理由は正しい記録だけ"         "harmful" "$(j28b "$ULID2" '.control_candidate_reasons | join(",")')"
+ck  "state を読めない要素は 0 件"        "0"     "$(j28b "$ULID3" '.observations_malformed_adverse')"
+ck  "state を読めない要素も invalid には数える" "9" "$(j28b "$ULID3" '.observations_by_state.invalid')"
+run "$R28B"
+ckc "human: 件数を添える"                "$OUT" "integrity: 3 invalid record(s), 2 with state harmful/contradicted; run validate-knowledge"
+ckc "human: 候補の表示と並ぶ"            "$OUT" "control-candidate: harmful   integrity: 1 invalid record(s), 1 with state harmful/contradicted; run validate-knowledge"
+ckc "human: 0 件のときは今までの文のまま" "$OUT" "integrity: 9 invalid record(s); run validate-knowledge"
+run "$R28B" --strict
+ck  "--strict の exit は変わらない" "0" "$RC"
 
 echo "[29] observations が配列でない → human 行は必ず出す（黙殺しない）・count は null"
 R29="$_TMP_DIR/r29"; mkdir -p "$R29"; git_init "$R29"
@@ -405,6 +450,8 @@ run "$R29" --json
 ck  "count は null"          "null" "$(jq -r '.items[0].observations_count' <<<"$OUT")"
 ck  "malformed true"         "true" "$(jq -r '.items[0].observations_malformed' <<<"$OUT")"
 ck  "by_state は空"          "0" "$(jq -r '.items[0].observations_by_state | length' <<<"$OUT")"
+ck  "崩れた adverse の件数は null（キーはある・#534）" "true null" \
+    "$(jq -r '.items[0] | "\(has("observations_malformed_adverse")) \(.observations_malformed_adverse)"' <<<"$OUT")"
 ck  "skipped には数えない"    "0" "$(jq -r '.skipped' <<<"$OUT")"
 
 echo "[30] followed のみは候補外 / harmful+contradicted は reasons を宣言順で出す"
@@ -422,7 +469,7 @@ run "$R25" --json
 ck  "meta の既存キーが不変" "head items listed malformed schema_version skipped source" \
     "$(jq -r '. | keys - ["control_candidates","integrity_issues"] | sort | join(" ")' <<<"$OUT")"
 ck  "item の既存キーが不変" "date excerpt exclusions id item_ref landing prediction source_ref status trigger" \
-    "$(jq -r '.items[0] | keys - ["observations_count","observations_by_state","observations_malformed","control_candidate","control_candidate_reasons"] | sort | join(" ")' <<<"$OUT")"
+    "$(jq -r '.items[0] | keys - ["observations_count","observations_by_state","observations_malformed","observations_malformed_adverse","control_candidate","control_candidate_reasons"] | sort | join(" ")' <<<"$OUT")"
 ck  "既存キーの値も不変（trigger）" "trigger for $ULID1" "$(jq -r '.items[0].trigger' <<<"$OUT")"
 ck  "新キーが存在する"      "true" "$(jq -r '.items[0] | has("observations_count") and has("control_candidate")' <<<"$OUT")"
 
@@ -439,6 +486,7 @@ ck  "invalid に数える（4 件）"        "4" "$(jq -r '.items[0].observation
 ck  "adverse として集計しない"        "null" "$(jq -r '.items[0].observations_by_state.harmful' <<<"$OUT")"
 ck  "制御候補にしない"                "false" "$(jq -r '.items[0].control_candidate' <<<"$OUT")"
 ck  "malformed として surface する"   "true" "$(jq -r '.items[0].observations_malformed' <<<"$OUT")"
+ck  "崩れた adverse の件数に出る（#534）" "4" "$(jq -r '.items[0].observations_malformed_adverse' <<<"$OUT")"
 
 echo "[31c] note: null の harmful から制御候補を立てない（gate 4 実装SO 指摘・#274）"
 R31C="$_TMP_DIR/r31c"; mkdir -p "$R31C"; git_init "$R31C"

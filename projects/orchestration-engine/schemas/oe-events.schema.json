@@ -83,6 +83,11 @@
       "type": "string",
       "format": "date-time",
       "description": "report_received のみ: カバーする最終 message_sent の ts（frontier）。viewer は (ts,idx) 順で ts がこの値以下の件数と covers_count の小さい方 K を採り、先頭 K 件を received と投影する（rotation で古い行が落ちても新規未読を誤って received にしない）。"
+    },
+    "covers_since_ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "report_received のみ・任意（#485）: covers_count を数え始めた時刻（受領印を打ったときの tmux サーバの起動時刻）。covers_count は、この時刻より前の message_sent を含まない。ペイン番号はサーバを起動し直すと振り直されるので、2つ以上前のサーバの記録が残っていても、どの message をカバーするかが決まる。省略時（従来イベント・起動時刻が引けなかったとき）はログの先頭から数えたものとして読む。"
     }
   },
   "definitions": {

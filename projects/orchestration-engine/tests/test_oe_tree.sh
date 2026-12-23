@@ -153,7 +153,7 @@ ck() {
 }
 # ncc <label> <haystack> <needle> — 部分一致の否定（#327 で追加）
 ncc() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then
+  if grep -qF -- "$3" <<< "$2"; then
     echo "  FAIL: $1 (unexpected: $3)"; FAIL=$((FAIL + 1))
   else
     echo "  PASS: $1"; PASS=$((PASS + 1))
@@ -161,7 +161,7 @@ ncc() {
 }
 # ckc <label> <haystack> <needle> — 部分一致（#327 で追加。既存の ck は完全一致）
 ckc() {
-  if printf '%s' "$2" | grep -qF -- "$3"; then
+  if grep -qF -- "$3" <<< "$2"; then
     echo "  PASS: $1"; PASS=$((PASS + 1))
   else
     echo "  FAIL: $1"; FAIL=$((FAIL + 1))
@@ -275,7 +275,7 @@ reset_state
 mkentry %60 "standalone" "/w/one" ""
 err="$(env -u TMUX -u TMUX_PANE "$TREE" 2>&1 >/dev/null)"; rc=$?
 ck "tmux-less exit 2" "2" "$rc"
-ck "tmux-less note" "yes" "$(printf '%s' "$err" | grep -q 'not inside tmux' && echo yes || echo no)"
+ck "tmux-less note" "yes" "$(grep -q 'not inside tmux' <<< "$err" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 echo "[9] pane_title fallback: 空 label + alive のみ（pane-issue > registry > title の最後段）"
@@ -372,7 +372,7 @@ echo "[15] --watch 引数検証（#223）: interval 不正・--interval 単独�
 "$TREE" --watch --interval >/dev/null 2>&1;      ck "interval missing value exit 2" "2" "$?"
 err="$(env -u TMUX -u TMUX_PANE "$TREE" --watch </dev/null 2>&1 >/dev/null)"; rc=$?
 ck "watch tmux-less exit 2" "2" "$rc"
-ck "watch tmux-less note" "yes" "$(printf '%s' "$err" | grep -q 'not inside tmux' && echo yes || echo no)"
+ck "watch tmux-less note" "yes" "$(grep -q 'not inside tmux' <<< "$err" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 echo "[16] --watch 1 tick（#223）: 非 TTY background でヘッダ + ツリー内容 + 復元シーケンス"
@@ -481,7 +481,7 @@ ck "pick gone loops back then cancel→130 (旧: exit1)" "130" "$rc"
 ck "pick gone no zoom" "" "$(grep -F 'resize-pane' "$TMUX_CALL_LOG" || true)"
 rm -f "$_TMP_DIR/cf23b"
 err23="$(FZF_ONCE_PANE="%49" FZF_ONCE_CF="$_TMP_DIR/cf23b" "$TREE" --pick </dev/null 2>&1 >/dev/null)"
-ck "pick gone shows 戻ります on stderr" "yes" "$(printf '%s' "$err23" | grep -q 'picker に戻ります' && echo yes || echo no)"
+ck "pick gone shows 戻ります on stderr" "yes" "$(grep -q 'picker に戻ります' <<< "$err23" && echo yes || echo no)"
 unset TMUX_CALL_LOG
 
 # ----------------------------------------------------------------------------
@@ -518,7 +518,7 @@ ck "pick empty forest stdout empty" "" "$out"
 # exit 1 を拾い、grep が一致しても && 側に進めない）。
 err="$("$TREE" --pick </dev/null 2>&1 >/dev/null)"
 ck "pick empty forest msg on stderr" "yes" \
-  "$(printf '%s' "$err" | grep -q 'no spawn nodes to pick' && echo yes || echo no)"
+  "$(grep -q 'no spawn nodes to pick' <<< "$err" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 echo "[27] #327: 行末に拍動（モデル名とコンテキスト%）を足す"

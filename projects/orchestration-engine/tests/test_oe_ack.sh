@@ -39,13 +39,14 @@ STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "list-panes" ]]; then printf '%%59\n%%66\n'; exit 0; fi
+if [[ "${1:-}" == "display-message" ]]; then printf '%s\n' "${STUB_TMUX_START:-}"; exit 0; fi   # いまのサーバの起動時刻（#485）
 exit 0
 EOF
 chmod +x "$STUB_BIN/tmux"
 
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 last() { tail -n 1 "$EVENTS"; }
 nlines() { [[ -s "$EVENTS" ]] && wc -l < "$EVENTS" | tr -d '[:space:]' || echo 0; }
 run() { env PATH="$STUB_BIN:$PATH" TMUX="oe,${PID},0" TMUX_PANE="%59" bash "$OE_ACK" "$@"; }
@@ -160,7 +161,7 @@ mkdir -p "$_TMP_DIR/rawtag"
 printf '%s\n' '{"ts":"2026-07-03T09:00:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"#206A"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"<invoke name=\"Bash\">raw","delivery_signal":"none"}' > "$_TMP_DIR/rawtag/oe-events.jsonl"
 RTACK="$(env PATH="$STUB_BIN:$PATH" TMUX="oe,${PID},0" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/rawtag" bash "$OE_ACK" '%66' 2>&1)"
 ckc "ack echo: tag neutralized (< invoke)" "$RTACK" "< invoke"
-if printf '%s' "$RTACK" | grep -qF '<invoke'; then echo "  FAIL: ack echo に raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: ack echo の raw <invoke 除去"; PASS=$((PASS+1)); fi
+if grep -qF '<invoke' <<< "$RTACK"; then echo "  FAIL: ack echo に raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: ack echo の raw <invoke 除去"; PASS=$((PASS+1)); fi
 
 echo "[14] exit 帯（#309）: help=0 / 呼び方の誤り=2"
 rc=0; run --help >/dev/null 2>&1 || rc=$?
@@ -173,6 +174,54 @@ rc=0; run >/dev/null 2>&1 || rc=$?
 ck "target 欠落（--all も無し）は 2" "2" "$rc"
 rc=0; run '%66' '%77' >/dev/null 2>&1 || rc=$?
 ck "余分な位置引数は 2" "2" "$rc"
+
+echo "[15] #485: いまの tmux サーバが起動したあとの記録だけを数える（前のサーバの同じ番号のペインは別の相手）"
+# サーバの起動 = 2026-07-02T11:00:00Z。前の時代に %66→%59 が2件（うち1件に受領印）と %77→%59 が1件、起動と同じ秒に
+# %66→%59 が1件、起動のあとに1件。
+ERA_START=1782990000
+mkdir -p "$_TMP_DIR/era"; ERA="$_TMP_DIR/era/oe-events.jsonl"
+mkera() {
+  cat > "$ERA" <<'EOF'
+{"ts":"2026-07-02T10:01:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"old"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"OLD-1","delivery_signal":"none"}
+{"ts":"2026-07-02T10:02:00+00:00","type":"report_received","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"old"},"covers_count":1,"covers_last_ts":"2026-07-02T10:01:00+00:00"}
+{"ts":"2026-07-02T10:59:59+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"old"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"OLD-2","delivery_signal":"none"}
+{"ts":"2026-07-02T10:59:59+00:00","type":"message_sent","from":{"pane":"%77","role":"child","label":"gone"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"OLD-77","delivery_signal":"none"}
+EOF
+  [[ "${1:-}" == "oldonly" ]] || cat >> "$ERA" <<'EOF'
+{"ts":"2026-07-02T11:00:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"new"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"NEW-SAME-SEC","delivery_signal":"none"}
+{"ts":"2026-07-02T11:05:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"new"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"NEW-2","delivery_signal":"none"}
+EOF
+}
+# runera <起動時刻> <args...> — 偽の tmux に起動時刻を渡して oe-ack を打つ（ERA_BIN で打つ実体を差し替える）
+ERA_BIN="$OE_ACK"
+runera() { local st="$1"; shift; env PATH="$STUB_BIN:$PATH" STUB_TMUX_START="$st" TMUX="oe,${PID},0" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/era" bash "$ERA_BIN" "$@" 2>&1; }
+mkera; OUT="$(runera "$ERA_START" '%66')"
+ck  "covers_count はいまの時代の2件（起動と同じ秒を含む）" "2" "$(tail -n1 "$ERA" | jq -r .covers_count)"
+ck  "数え始めた時刻（いまのサーバの起動）を控える" "2026-07-02T11:00:00+00:00" "$(tail -n1 "$ERA" | jq -r .covers_since_ts)"
+ckc "echo: acked 2 件（累計 2）" "$OUT" "acked 2 件（累計 2"
+OUT="$(runera "$ERA_START" '%66')"
+ckc "もう一度打つと受領済み（累計 2 件）" "$OUT" "累計 2 件すべて受領済み"
+ckc "前の時代の件数を1行で知らせる" "$OUT" "前の tmux サーバの時代の 2 件"
+mkera; before="$(grep -c '' "$ERA")"; OUT="$(runera "$ERA_START" --all)"
+ck  "--all: 前の時代だけの送信元（%77）には打たない（足すのは %66 の1行）" "$((before+1))" "$(grep -c '' "$ERA")"
+ck  "--all: 打った相手は %66" "%66" "$(tail -n1 "$ERA" | jq -r .to.pane)"
+mkera oldonly; before="$(grep -c '' "$ERA")"
+OUT="$(runera "$ERA_START" '%66')"
+ckc "前の時代の報告しか無い相手: nothing to ack" "$OUT" "nothing to ack"
+ckc "前の時代の報告しか無い相手: 件数を知らせる" "$OUT" "前の tmux サーバの時代の 2 件"
+OUT="$(runera "$ERA_START" --all)"
+ckc "--all で前の時代しか無い: nothing to ack" "$OUT" "nothing to ack"
+ckc "--all で前の時代しか無い: 件数を知らせる" "$OUT" "前の tmux サーバの時代の 3 件"
+ck  "前の時代しか無いときは1行も足さない" "$before" "$(grep -c '' "$ERA")"
+for bad in "" "no server running" "0"; do
+  mkera; runera "$bad" '%66' >/dev/null
+  ck "起動時刻が引けない（[$bad]）ときは、いままでどおり全件（4件）を数える" "4" "$(tail -n1 "$ERA" | jq -r .covers_count)"
+  ck "起動時刻が引けない（[$bad]）ときは、数え始めた時刻を書かない" "false" "$(tail -n1 "$ERA" | jq 'has("covers_since_ts")')"
+done
+# lib が読めない配置でも、いままでどおり動く
+mkdir -p "$_TMP_DIR/nolib"; cp -R "$PROJECT_DIR/bin" "$PROJECT_DIR/lib" "$_TMP_DIR/nolib/"; rm -f "$_TMP_DIR/nolib/lib/tmux-era.sh"
+mkera; ERA_BIN="$_TMP_DIR/nolib/bin/oe-ack"; runera "$ERA_START" '%66' >/dev/null
+ck  "lib/tmux-era.sh が無くても動く（全件を数える）" "4" "$(tail -n1 "$ERA" | jq -r .covers_count)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

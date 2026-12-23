@@ -228,7 +228,7 @@ trap 'rm -f "$PROMPT_FILE"' EXIT
 } > "$PROMPT_FILE"
 
 # --- run ULID（output_dir 名と audit_id で共有・traceability） ---
-RUN_ID="$(oe_generate_session_id)"
+RUN_ID="$(oe_generate_session_id)" || { err "cannot generate a run id"; exit 2; }
 
 # --- 出力ディレクトリ（repo 相対 tmp/oe-review-<ULID>/・oe-refute と同型・gitignore 済） ---
 OUTPUT_DIR="${WORKSPACE}/tmp/oe-review-${RUN_ID}"
