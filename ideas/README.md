@@ -8,6 +8,15 @@
 
 ## インデックス
 
+### 2026-12-21
+
+- `discussion-logs/`: エージェント群の統治を DAO の決め方から考えた議論の記録。同じ問いを Claude と Codex に別々に投げ、2往復で突き合わせ、別系統のモデルに反論を頼んだ。突き合わせの結果は `projects/orchestration-engine/docs/discussions/2026-12-21-discussion-618-agent-governance-ledger.md`（台帳）にまとめた
+  - `agent-governance-claude.txt`: Claude 側の会話の記録（6つ目の問いまで。その先の統合と台帳づくりは入っていない）
+  - `agent-governance-codex.md`: Codex 側の会話の記録（2往復目の回答まで）
+  - `agent-governance-round1-prompt.txt` / `agent-governance-round1-codex.md`: 1往復目の問い（Q1〜Q10）と Codex の回答
+  - `agent-governance-round2-prompt.txt` / `agent-governance-round2-codex.md`: 2往復目の問いと Codex の回答（台帳との照合を含む）
+  - `agent-governance-rebuttal-prompt.txt` / `agent-governance-rebuttal-gemini.md`: 反論の依頼と Gemini の回答
+
 ### 2026-08-20
 
 - `human-readable-generation-discussion.md`: 生成文章の可読性 — 会話面・4層ドキュメント・AI エコシステムの境界。Claude Code (Opus 5) との壁打ち + 純粋SO（発散型・3レーン）反証の統合。読みづらさの3軸分解（内容選択/順序/表面の癖）、生成と読解の非対称（format tax・会話面と文書生成の二分）、電報体は「走査最適レジスタの精読文脈への誤適用」（同型論法は3レーン一致で取り下げ）、3層分割（transport=schema / 意味の層=自然言語が有力な既定 / モデル内部=latent・同一系列限定）、レジスタ選択軸の三つ巴（レンダラー分離/消費者別レジスタ/アクセスパターン）。証拠束は `docs/research/2026-08-20-human-readable-generation-literature.md`（安定側・v2）に分離
