@@ -148,6 +148,8 @@ knowledge-list
 #   observations: 4 (no_opportunity:1 followed:2 harmful:1)   control-candidate: harmful
 #   → status: active + harmful/contradicted の item に control-candidate が付く
 #   → 台帳が壊れている item には integrity 注記が付き、footer に integrity-issues: N が出る
+#   → 壊れた記録に state: harmful/contradicted のものがあれば、integrity 注記にその件数が付く
+#      integrity: 3 invalid record(s), 2 with state harmful/contradicted; run validate-knowledge
 
 # 機械可読（パイプ・将来の matcher 用）。追加フィールドは additive
 knowledge-list --json | jq '.control_candidates, .integrity_issues,
@@ -158,6 +160,7 @@ knowledge-list --strict && validate-knowledge projects/orchestration-engine/docs
 ```
 
 - **候補フラグの読み方**: 「adverse な観測が過去に一度でもあった印」であって未処理キューではない。誤観測を訂正する語彙が enum に無いため、**一度立った候補は消えない**（v0 の既知の制約）。候補の総数を運用指標にしない。
+- **壊れた記録の中の悪い観測**: 書式の崩れた記録からは候補を立てない。代わりに、そのうち `state` が `harmful` / `contradicted` のものの件数を、`--json` の各 item の `observations_malformed_adverse` と、人向けの integrity 注記に出す（#534）。件数が出たら、`validate-knowledge` で崩れた欄を確かめる。数えるのは `state` の文字列が一致するものだけで、`harmfull` のようなつづりの誤りや、`state` が文字列でない要素は入らない。したがって 0 は「悪い観測が無い」ことを保証しない。`observations` が配列でないときは null になる。
 - **`--strict` は広げていない**: exit 1 になるのは `skipped>0`（item を列挙できなかった）のときだけ。壊れた観測台帳は exit code に出ないので、**列挙のあとに検証を回す**（上の二段チェック）。
-- **`--json` の互換方針**: 追加は additive で、既存キーは変えない。`schema_version` は breaking change のときだけ上げる（#274 の観測フィールド追加では上げていない）。
+- **`--json` の互換方針**: 追加は additive で、既存キーは変えない。`schema_version` は breaking change のときだけ上げる（#274 の観測フィールドと #534 の件数の追加では上げていない）。
 - **status を動かす PR**: `status` を編集し、`observations` と `date` は触らない。supersede のときは後継 item の id を**本文 prose に1行** `superseded by <後継 ULID>` として書く（frontmatter は変えない）。後継チェーンを機械で辿る必要が出たら typed フィールド `superseded_by` へ昇格する。
