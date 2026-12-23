@@ -213,9 +213,11 @@ if [[ -n "$BRIEF" ]]; then
   BRIEF_ABS="${kdir}/$(basename "$BRIEF")"
 fi
 
+# sed は LC_ALL=C で走らせる（#446）。macOS の sed は UTF-8 のロケールで不正なバイトに当たると失敗し、
+# 引数が黙って '' に置き換わる。' は ASCII なので、バイト単位で置き換えても文字は壊れない。
 shell_quote() {
   printf "'"
-  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+  printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g"
   printf "'"
 }
 

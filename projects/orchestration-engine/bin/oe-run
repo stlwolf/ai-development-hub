@@ -113,7 +113,7 @@ oe_main() {
   mkdir -p "${OE_STATE_DIR}" "${OE_AUDIT_DIR}"
 
   # 4) セッションID確定
-  OE_CURRENT_SESSION_ID="$(oe_generate_session_id)"
+  OE_CURRENT_SESSION_ID="$(oe_generate_session_id)" || return 1
   local pane_id
 
   # 5) 盤面初期化（#175: wez layout で宣言的に board を構築）→ spawn 準備 → envelope 生成 → send

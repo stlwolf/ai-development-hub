@@ -200,9 +200,9 @@ reset_send_log
 feed_tty "1"            # 番号 1 → 1 行目（%5）を選択
 "$SEL" "go ahead" >/dev/null 2>&1
 log="$(send_log)"
-ck "oe-send 引数に -- 含む" "yes" "$(printf '%s\n' "$log" | grep -qxF -- '--' && echo yes || echo no)"
-ck "oe-send に %5 が渡る"   "yes" "$(printf '%s\n' "$log" | grep -qxF -- '%5' && echo yes || echo no)"
-ck "oe-send に message が渡る" "yes" "$(printf '%s\n' "$log" | grep -qxF -- 'go ahead' && echo yes || echo no)"
+ck "oe-send 引数に -- 含む" "yes" "$(grep -qxF -- '--' <<< "$log" && echo yes || echo no)"
+ck "oe-send に %5 が渡る"   "yes" "$(grep -qxF -- '%5' <<< "$log" && echo yes || echo no)"
+ck "oe-send に message が渡る" "yes" "$(grep -qxF -- 'go ahead' <<< "$log" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 # [4b] 空白ラベル行の first-token 抽出（純粋な抽出ロジック）を独立に確認する。
@@ -285,11 +285,11 @@ export FZF_PICK_PANE="%5"
 reset_send_log
 "$SEL" --no-enter --kickoff /tmp/k.md "task text" >/dev/null 2>&1
 log="$(send_log)"
-ck "oe-send に --no-enter" "yes" "$(printf '%s\n' "$log" | grep -qxF -- '--no-enter' && echo yes || echo no)"
-ck "oe-send に --kickoff"  "yes" "$(printf '%s\n' "$log" | grep -qxF -- '--kickoff' && echo yes || echo no)"
-ck "oe-send に kickoff path" "yes" "$(printf '%s\n' "$log" | grep -qxF -- '/tmp/k.md' && echo yes || echo no)"
-ck "oe-send に %5"         "yes" "$(printf '%s\n' "$log" | grep -qxF -- '%5' && echo yes || echo no)"
-ck "oe-send に task text"  "yes" "$(printf '%s\n' "$log" | grep -qxF -- 'task text' && echo yes || echo no)"
+ck "oe-send に --no-enter" "yes" "$(grep -qxF -- '--no-enter' <<< "$log" && echo yes || echo no)"
+ck "oe-send に --kickoff"  "yes" "$(grep -qxF -- '--kickoff' <<< "$log" && echo yes || echo no)"
+ck "oe-send に kickoff path" "yes" "$(grep -qxF -- '/tmp/k.md' <<< "$log" && echo yes || echo no)"
+ck "oe-send に %5"         "yes" "$(grep -qxF -- '%5' <<< "$log" && echo yes || echo no)"
+ck "oe-send に task text"  "yes" "$(grep -qxF -- 'task text' <<< "$log" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 # [10] message 空入力（ad-hoc/kickoff なし）→ exit 130、oe-send は呼ばれない

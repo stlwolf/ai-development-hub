@@ -65,7 +65,11 @@ Options:
 2. `WEZTERM_UNIX_SOCKET` 環境変数
 3. `~/.local/share/wezterm/gui-sock-*` からの自動検出
 
-明示指定（1, 2）が失敗した場合はフォールバックせず即エラー。自動検出（3）では複数ソケットがある場合に mtime 降順 + 接続確認のハイブリッド方式で最適なものを選択する。
+`--socket`（1）が失敗した場合はフォールバックせず即エラー。`WEZTERM_UNIX_SOCKET`（2）のソケットが無いか応答しない場合は、警告を stderr に出して自動検出（3）に戻る（WezTerm を起動し直すと、長く生きるシェルや tmux に古い値が残るため。#431・ADR-008）。
+
+**ペインの番号を使う操作は、古い変数から自動検出に戻らない。** `wez pane` の `split`・`send`・`capture`・`kill`・`activate`、`wez notify --pane-id`、`wez layout apply` は、exit 1 で止まり、原因の変数と直し方を stderr に出す。番号は WezTerm を起動し直すと 0 から振り直されるので、戻ると関係の無いペインに当たるためである。止まったら、`unset WEZTERM_UNIX_SOCKET WEZTERM_PANE` を打つか、`--socket <path>` で接続先を名指しし、`wez pane list` で番号を引き直す。`wez layout apply` は、起点のペインを `WEZTERM_PANE` からしか取らないので、`export WEZTERM_UNIX_SOCKET=<新しいソケット> WEZTERM_PANE=<引き直した番号>` のように両方を入れ直す。また、変数と違うソケットにつなぐとき（自動検出に戻ったとき・`--socket` で別の WezTerm を名指ししたとき）は、`WEZTERM_PANE` を使わない。
+
+自動検出（3）では複数ソケットがある場合に mtime 降順 + 接続確認のハイブリッド方式で最適なものを選択する。
 
 **JSON 出力スキーマ** (`--json`):
 

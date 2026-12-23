@@ -439,6 +439,7 @@ wez_cmd_layout() {
   local socket exit_code=0
   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
   if [[ $exit_code -ne 0 ]]; then
+    _wez_warn_stale_env_socket "layout: " "$opt_socket" ""
     case $exit_code in
       "${WEZ_EXIT_NO_WEZTERM}")
         wez_error "layout: wezterm is not installed"
@@ -458,11 +459,12 @@ wez_cmd_layout() {
   fi
 
   if ! wez_verify_connection "$socket" >/dev/null; then
+    _wez_warn_stale_env_socket "layout: " "$opt_socket" ""
     wez_error "layout: socket connection failed"
     return "${WEZ_EXIT_CONN_FAIL}"
   fi
 
-  export WEZTERM_UNIX_SOCKET="$socket"
+  _wez_use_socket "layout" "$opt_socket" "$socket" "layout apply" || return $?
 
   # Only 'apply' reaches here: 'list' returns early and unknown subcommands were
   # rejected by the pre-discovery whitelist above (W5).

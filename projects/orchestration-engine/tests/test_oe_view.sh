@@ -117,6 +117,8 @@ all_shims_on() { shim_on wez; shim_on ps; shim_on glow; shim_on open; shim_on ba
 export OE_VIEW_STATE_DIR="$_TMP_DIR/oe-view-state"
 export OE_VIEW_ROOTS="$_TMP_DIR/docroot"
 export WEZTERM_PANE="3"            # source pane（activate-back 検証）
+# 呼び出し元（WezTerm や tmux）の値を持ち込まない。接続先と違うと activate-back が飛ばされる。[1b] だけが値を渡す
+unset WEZTERM_UNIX_SOCKET
 export MOCK_PANE_LIST_JSON="[]"
 export MOCK_SPLIT_PANE_ID="9"
 
@@ -169,10 +171,10 @@ wez_log()  { cat "$_TMP_DIR/logs/wez.log"  2>/dev/null; }
 glow_log() { cat "$_TMP_DIR/logs/glow.log" 2>/dev/null; }
 open_log() { cat "$_TMP_DIR/logs/open.log" 2>/dev/null; }
 bat_log()  { cat "$_TMP_DIR/logs/bat.log"  2>/dev/null; }
-has_line() { printf '%s\n' "$1" | grep -qF -- "$2" && echo yes || echo no; }
+has_line() { grep -qF -- "$2" <<< "$1" && echo yes || echo no; }
 # has_sub <log> <sub と引数> — `wez pane [--socket <S>] <sub と引数>` の行があるか（#509 で
 # すべての pane の呼び出しに --socket が付くので、付いていても付いていなくても数える）。
-has_sub() { printf '%s\n' "$1" | grep -qE -- "^pane( --socket [^ ]+)? $2( |\$)" && echo yes || echo no; }
+has_sub() { grep -qE -- "^pane( --socket [^ ]+)? $2( |\$)" <<< "$1" && echo yes || echo no; }
 # pane_lines_without_socket <log> <S> — `--socket <S>` を付けずに呼んだ pane の行の数。
 pane_lines_without_socket() {
   printf '%s\n' "$1" | grep -E '^pane ' | grep -cvF -- "pane --socket $2 " || true
@@ -210,6 +212,20 @@ ck "記録に新 pane 9 が書かれる"          "9"   "$(rec_get pane_id)"
 ck "pane の呼び出しはすべて --socket <実体のパス>（初回）" "0" "$(pane_lines_without_socket "$log" "$S100")"
 
 # ----------------------------------------------------------------------------
+# [1b] 接続先が WEZTERM_UNIX_SOCKET と違うとき（古い変数から自動検出に戻ったとき・#431）は、
+#      WEZTERM_PANE が別の GUI の番号なので、activate しない。同じ GUI への symlink なら activate する。
+# ----------------------------------------------------------------------------
+echo "[1b] WEZTERM_UNIX_SOCKET と接続先の一致で、元のペインへ戻すかを決める（#431）"
+for c in "gui-sock-999:no:無いソケット" "gui-sock-200:no:別の GUI のソケット" "gui-sock-100:yes:同じソケット" "default-org:yes:同じソケットへの symlink"; do
+  IFS=: read -r name want label <<< "$c"
+  reset_state; reset_logs
+  rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/$name" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+  log="$(wez_log)"
+  ck "変数が${label}: rc=0" "0" "$rc"
+  ck "変数が${label}: source(3) への activate" "$want" "$(has_sub "$log" 'activate 3')"
+done
+
+# ----------------------------------------------------------------------------
 # [2] 注入: メタ文字名 'a$(whoami).md' が **argv 要素**として渡る（shell 非経由・%q 不要）。
 #     argv-spawn では送信文字列を一切組まないため、path は `wez pane split … -- glow -p --
 #     <path>` の引数としてリテラルに渡る。受信シェルで再トークナイズされないので注入面が無い。
@@ -226,7 +242,7 @@ ck "rc=0" "0" "$rc"
 split_line="$(printf '%s\n' "$log" | grep -E '^pane( --socket [^ ]+)? split ' || true)"
 # shellcheck disable=SC2016  # 単一引用は grep -F のリテラルパターン（展開させない）
 ck "split 行に 'a\$(whoami).md' が argv で渡る" "yes" \
-  "$(printf '%s\n' "$split_line" | grep -qF 'a$(whoami).md' && echo yes || echo no)"
+  "$(grep -qF 'a$(whoami).md' <<< "$split_line" && echo yes || echo no)"
 # 送信文字列を組む経路（pane send）が存在しないこと＝再トークナイズ面が無いことの証跡。
 ck "pane send は呼ばれない（注入面なし）" "no" "$(has_sub "$log" 'send')"
 
@@ -385,6 +401,17 @@ log="$(wez_log)"
 ck "呼び出し元: rc=0"          "0"   "$rc"
 ck "呼び出し元: kill されない" "no"  "$(has_sub "$log" 'kill')"
 ck "呼び出し元: 新しい viewer を開く" "yes" "$(has_sub "$log" 'split')"
+
+echo "[4h2] 番号は同じだが、WEZTERM_PANE が別の GUI の番号（古い変数）→ 呼び出し元ではないので kill する（#431）"
+all_shims_on; reset_state; reset_logs; reset_mocks
+write_rec "$(good_rec 3 "$S100" "$T1")"
+export MOCK_PANE_LIST_JSON='[{"pane_id":3,"is_active":true}]'
+export MOCK_SPLIT_PANE_ID="9"
+rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/gui-sock-999" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+log="$(wez_log)"
+ck "古い変数: rc=0"             "0"   "$rc"
+ck "古い変数: viewer 3 を kill" "yes" "$(has_sub "$log" 'kill 3')"
+ck "古い変数: activate しない"  "no"  "$(has_sub "$log" 'activate')"
 
 echo "[4i] wez discover が失敗する → kill も split もせず rc 2"
 all_shims_on; reset_state; reset_logs; reset_mocks

@@ -93,8 +93,8 @@ ck "verify-timeout 注記" "yes" "$("$OE_STATUS" 2>/dev/null | grep -E "^$VTO " 
 ck "multi-pane PANES=2"  "2"   "$("$OE_STATUS" 2>/dev/null | awk -v s="$MUL" '$1==s {print $3; exit}')"
 ck "success に outputs=2 補足" "yes" "$("$OE_STATUS" 2>/dev/null | grep -E "^$OK " | grep -q "outputs=2" && echo yes || echo no)"
 KVO_ROW="$("$OE_STATUS" 2>/dev/null | grep -E "^$KVO " || true)"
-ck "KVS-only 行に partial" "yes" "$(printf '%s' "$KVO_ROW" | grep -q "partial" && echo yes || echo no)"
-ck "KVS-only 行に kvs-only 注記" "yes" "$(printf '%s' "$KVO_ROW" | grep -q "kvs-only" && echo yes || echo no)"
+ck "KVS-only 行に partial" "yes" "$(grep -q "partial" <<< "$KVO_ROW" && echo yes || echo no)"
+ck "KVS-only 行に kvs-only 注記" "yes" "$(grep -q "kvs-only" <<< "$KVO_ROW" && echo yes || echo no)"
 
 echo "[3] DJ-4: oe-refute.jsonl（別スキーマ）は ENGINE 区画に出ない"
 # DELEGATE 区画は tmux 由来のラベルに 'refute' を含みうるため ENGINE 区画に限定して確認する
@@ -103,9 +103,9 @@ ck "ENGINE 区画に refute 行が無い" "" "$(printf '%s\n' "$ENGINE_SECTION" 
 
 echo "[4] timeline（受入2: start→end が追える）"
 TL="$("$OE_STATUS" "$OK" 2>/dev/null)"
-ck "derived state 行" "yes" "$(printf '%s\n' "$TL" | grep -q "derived state: success" && echo yes || echo no)"
-ck "session_start 行" "yes" "$(printf '%s\n' "$TL" | grep -q "session_start" && echo yes || echo no)"
-ck "session_end[success] 行" "yes" "$(printf '%s\n' "$TL" | grep -q "session_end  \[success\]" && echo yes || echo no)"
+ck "derived state 行" "yes" "$(grep -q "derived state: success" <<< "$TL" && echo yes || echo no)"
+ck "session_start 行" "yes" "$(grep -q "session_start" <<< "$TL" && echo yes || echo no)"
+ck "session_end[success] 行" "yes" "$(grep -q "session_end  \[success\]" <<< "$TL" && echo yes || echo no)"
 ck "timeout timeline に CB reason" "yes" "$("$OE_STATUS" "$TMO" 2>/dev/null | grep -q '"reason":"timeout"' && echo yes || echo no)"
 
 echo "[5] 引数ハンドリング"
@@ -127,9 +127,9 @@ for tool in jq awk sed sort basename dirname cat printf env bash grep; do
 done
 degrade_out="$(PATH="${PATHBIN}" "$OE_STATUS" 2>/dev/null)"; drc=$?
 ck "tmux 不在で exit 0" "0" "$drc"
-ck "ENGINE 区画は出る" "yes" "$(printf '%s\n' "$degrade_out" | grep -q "=== ENGINE" && echo yes || echo no)"
+ck "ENGINE 区画は出る" "yes" "$(grep -q "=== ENGINE" <<< "$degrade_out" && echo yes || echo no)"
 ck "ENGINE 行（timeout）は出る" "yes" "$(printf '%s\n' "$degrade_out" | grep -E "^$TMO " | grep -q "timeout" && echo yes || echo no)"
-ck "DELEGATE は degrade 注記" "yes" "$(printf '%s\n' "$degrade_out" | grep -q "tmux unavailable" && echo yes || echo no)"
+ck "DELEGATE は degrade 注記" "yes" "$(grep -q "tmux unavailable" <<< "$degrade_out" && echo yes || echo no)"
 
 echo ""
 echo "=== RESULT: pass=${pass} fail=${fail} ==="

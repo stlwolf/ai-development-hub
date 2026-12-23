@@ -607,12 +607,13 @@ if [[ "$NOTIFY" == "1" && "$MUTATE_OK" == "1" && "${#notify_hits[@]}" -gt 0 ]]; 
     case "$kind" in
       delivery) title="oe-confirm: 受領を確認できていない送信"
                 body="$(( WINDOW / 60 )) 分経っても受領を確認できていません（届かなかったとは限りません）: ${key#delivery|}" ;;
-      # 本文に | を入れない（#498）。wez notify は | を含む本文を送らずに終了コード64で断るので、キーの区切りを
-      # そのまま本文に出すと、lease や子を起こした時刻の付いたキーの知らせが1度も届かない。
-      pane)     title="oe-confirm: 子ペインが消えました"; body="${key#pane|}"; body="${body//|/ }" ;;
+      pane)     title="oe-confirm: 子ペインが消えました"; body="${key#pane|}" ;;
       report)   title="oe-confirm: 新しい report file"; body="${key#report|}"; body="${body%|*|*}" ;;
       *)        continue ;;
     esac
+    # 本文に | を入れない（#498・#826）。wez notify は | を含む本文を送らずに終了コード64で断るので、キーの区切りを
+    # そのまま本文に出すと、その知らせが1度も届かない。どの種類の本文にも当てる（report の path に | があるときも含む）。
+    body="${body//|/ }"
     # 通知できたときだけ seen へ焼く。失敗時に先へ焼くと、通知していないのに既読になり
     # owner ping が永久に抑止される（oe-undelivered / oe-vitals と同じ規律）。
     if notify_owner "$title" "$body"; then

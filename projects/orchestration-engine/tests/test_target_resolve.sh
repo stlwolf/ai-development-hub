@@ -77,7 +77,7 @@ export PATH="$STUB:$PATH"
 
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 
 lib() { ( set +e
   # shellcheck source=../lib/lease.sh
@@ -264,6 +264,15 @@ ck  "(7) from は子の lease・to は親の lease と generation・brief を持
     "$(jq -r 'select(.type=="delivery_held") | "\(.from.lease_id):\(.from.generation)>\(.to.lease_id):\(.to.generation):\(.brief)"' "$EVENTS" | tail -1)"
 ck  "(7) held_reason は決まった値のどれか" "1" "$(jq -r 'select(.type=="delivery_held") | .held_reason' "$EVENTS" | tail -1 | grep -cE '^(closed|no_lease_record|no_heartbeat|ambiguous_heartbeat|not_self|no_binding|unknown)$')"
 ckc "(7) 残したと言う" "$OUT" "delivery_held として残しました"
+# (7) #654: 書けなかったのに「残しました」と言わない。置き場をファイルにして、作れない・追記できない状態にする。
+: > "$_TMP_DIR/not-a-dir"
+set +e; OUT="$(OE_EVENT_DIR="$_TMP_DIR/not-a-dir" OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e
+ckc "(7) 記録を書けなければ、残せなかったと言う" "$OUT" "記録に残せませんでした"
+ck  "(7) 記録を書けなければ、残したとは言わない" "0" "$(grep -c 'として残しました' <<< "$OUT" || true)"
+ck  "(7) 記録を書けなくても、失敗の終了コードは変わらない" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+mkdir -p "$_TMP_DIR/ev-ro/oe-events.jsonl"   # 追記の先がディレクトリなので、置き場はあっても書けない
+set +e; OUT="$(OE_EVENT_DIR="$_TMP_DIR/ev-ro" OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; set -e
+ckc "(7) 追記だけが失敗しても、残せなかったと言う" "$OUT" "記録に残せませんでした"
 reset_proc
 # (7) #639: 宛先を引けなかった理由を3つに分けて残す（いままでは3つとも unresolved だった）
 last_held() { jq -r 'select(.type=="delivery_held") | .held_reason' "$EVENTS" | tail -1; }
