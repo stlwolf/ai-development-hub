@@ -597,6 +597,17 @@ ck "2回目の読み取りの失敗のとき最初の1行は送らない" "no" "
 ck "2回目の読み取りの失敗の案内を出す" "yes" "$(grep -q 'Enter のあと子のペイン' "$_TMP_DIR/stderr.log" && echo yes || echo no)"
 unset OE_DELEGATE_TRUST_WAIT_SEC
 
+echo "[A14] #486: claude の子の最初の画面に確認が出ていたら、最初の1行を送らずに 7 で止まり、案内を出す"
+reset_logs
+printf '%s\n' " Trust this folder?" "" " ❯ No, exit" "   Yes, I trust this folder" "" " enter to confirm · esc to cancel" > "$_TMP_DIR/scr-trust"
+rc=0
+OE_DELEGATE_TEST_CAPTURE_FILE="$_TMP_DIR/scr-trust" OE_SEND_READY_TIMEOUT=0 run_delegate -w "$_TMP_DIR/ws" --label "#486" --brief "$brief" "first line" || rc=$?
+ck "exit 7" "7" "$rc"
+ck "文字も Enter も送らない" "no" "$([[ -e "$_TMP_DIR/logs/send-keys.log" ]] && echo yes || echo no)"
+ck "子は起こしてあり、registry に残る" "yes" "$(grep -lq '#486' "$_TMP_DIR/state/"*.json && echo yes || echo no)"
+ck "送り直しの行を、brief も最初の1行も入れて案内する" "yes" "$(grep -qxF -- "    oe send '--brief' '${brief}' '--' '%9' 'first line'" "$_TMP_DIR/stderr.log" && echo yes || echo no)"
+ck "「送った」とは言わない" "no" "$(grep -q 'task injected' "$_TMP_DIR/stderr.log" && echo yes || echo no)"
+
 echo "[#446] 引数に UTF-8 として不正なバイトがあっても、引用した引数が空にならない"
 # macOS の sed は、UTF-8 のロケールで不正なバイトに当たると終了コード 1 で止まる。GNU の sed は止まらないので、
 # LC_ALL=C でないときだけ失敗する偽の sed で同じ止まり方を作る。

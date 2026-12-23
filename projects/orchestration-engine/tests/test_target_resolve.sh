@@ -66,6 +66,10 @@ case "\${1:-}" in
     if [[ "\$*" == *'#{pid}'* ]]; then printf '%%1 4242\n%%2 4242\n%%3 4242\n%%4 4242\n'
     else printf '%%1\n%%2\n%%3\n%%4\n'; fi; exit 0 ;;
   send-keys) printf '%s\n' "\$*" >> "$SENT"; exit 0 ;;
+  capture-pane)
+    [[ -n "\${FAKE_SCREEN:-}" ]] && cat "\$FAKE_SCREEN"
+    [[ -n "\${FAKE_AFTER_CAPTURE:-}" ]] && . "\$FAKE_AFTER_CAPTURE"   # 画面を1回読ませたあとに、宛先の側を変える
+    exit 0 ;;
   display-message)
     if [[ "\$*" == *'#{session_id}'* ]]; then printf '\$0 @0\n'; else printf '0\n'; fi; exit 0 ;;
   select-pane|select-window|switch-client) printf 'focus %s\n' "\$*" >> "$SENT"; exit 0 ;;
@@ -296,6 +300,79 @@ H1="$(held_n)"
 ck  "(8) 送れたときは delivery_held を残さない" "$H1" "$(held_n)"
 : > "$SENT"; set +e; OUT="$(PARENT_TMUX_PANE=%9 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e
 ck  "(8) OE_LEASE_ID の無い子は残さない（親の lease が無い）" "$H1" "$(held_n)"
+# (9) #486・#490: 宛先は引けたが、親の画面で問いが開いたまま・書きかけが残ったままなら、送らずに 7 で返して残す
+RULE='────────────────────────────────────────'
+printf '%s\n' "どちらにしますか?" "  ❯ 1. 案A" "    2. 案B" "  ↑/↓ to navigate · enter to select · esc to cancel" > "$_TMP_DIR/scr-dialog"
+printf '%s\n' "$RULE" "❯ 書きかけ" "$RULE" "  ? for shortcuts" > "$_TMP_DIR/scr-draft"
+for kind in dialog draft; do
+  H2="$(held_n)"
+  : > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-$kind" OE_SEND_READY_TIMEOUT=0 OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent --brief /ws/.oe/report-486.md 2>&1)"; RC=$?; set -e
+  ck  "(9) ${kind}: exit 7" "7" "$RC"
+  ck  "(9) ${kind}: 文字も Enter も送らない" "" "$(cat "$SENT")"
+  ck  "(9) ${kind}: delivery_held を1つ残す" "$((H2 + 1))" "$(held_n)"
+  ck  "(9) ${kind}: 理由・子の lease・親の lease と generation・brief" "screen_${kind}:${C2}:1>${SUP}:${SG}:/ws/.oe/report-486.md" \
+      "$(jq -r 'select(.type=="delivery_held") | "\(.held_reason):\(.from.lease_id):\(.from.generation)>\(.to.lease_id):\(.to.generation):\(.brief)"' "$EVENTS" | tail -1)"
+  ckc "(9) ${kind}: 送っていないと言う" "$OUT" "送っていません"
+done
+H2="$(held_n)"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) lease の agent が codex の宛先は、いままでどおり送る" "0" "$RC"
+jq '.agent = "claude"' "$codex_record" > "$codex_record.next"; mv "$codex_record.next" "$codex_record"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) claude の宛先なら、親→子の送信も同じに止まる（exit 7）" "7" "$RC"
+ck  "(9) --to-parent でなければ delivery_held は残さない" "$H2" "$(held_n)"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" --no-enter "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) --no-enter は待たずに投入だけする" "0:1" "$RC:$(grep -c -- '-l' "$SENT" || true)"
+# (10) #486: 相手の画面が空くのを待つあいだに宛先が替わったら、送らずに戻す（Codex の指摘・PR #852）。
+# 1回目の画面は書きかけで待ちに入り、そのあと宛先の側を変えて、2回目からは入力欄の無い画面（シェル）か空の入力欄を見せる。
+SCR="$_TMP_DIR/scr-now"; AFTER="$_TMP_DIR/after-capture"; NEXT="$_TMP_DIR/scr-next"
+printf '%s\n' "user@host ~ $ " > "$_TMP_DIR/scr-shell"
+printf '%s\n' "$RULE" "❯ " "$RULE" "  ? for shortcuts" > "$_TMP_DIR/scr-empty"
+# wait_send <2回目からの画面> <宛先の側を変えるコマンド> <oe-send の引数...> — 送り手は統括（--to-parent のときは子）
+wait_send() {
+  local next="$1" change="$2"; shift 2
+  cp "$_TMP_DIR/scr-draft" "$SCR"; cp "$_TMP_DIR/$next" "$NEXT"
+  printf '%s\n' '[[ -e "'"$NEXT"'" ]] || return 0' 'mv "'"$NEXT"'" "'"$SCR"'"' "$change" > "$AFTER"
+  local me="$SUP" gen="$SG" pane=%3
+  [[ "$1" == "--to-parent" ]] && { me="$C2"; gen=1; pane=%2; }
+  : > "$SENT"; set +e
+  OUT="$(FAKE_SCREEN="$SCR" FAKE_AFTER_CAPTURE="$AFTER" OE_SEND_READY_INTERVAL=0.01 OE_SEND_READY_TIMEOUT=1 \
+    OE_LEASE_ID="$me" OE_GENERATION="$gen" TMUX_PANE="$pane" "$BASH" "$BIN/oe-send" "$@" 2>&1)"; RC=$?; set -e
+}
+T="$FAKE_PROC_DIR/ps.table"
+to_shell() { printf "awk -F '|' '\$1!=%s' '%s' > '%s.next'; mv '%s.next' '%s'; printf '%%s\\n' '950|Sat Nov  7 12:00:00 2026|%s|%s|950' >> '%s'" "$1" "$T" "$T" "$T" "$T" "$3" "$2" "$T"; }
+wait_send scr-empty ':' "$C2" "追加の指示"
+ck  "(10) 待ったあとも宛先が同じなら送る" "0:%2" "$RC:$(sent_to)"
+wait_send scr-shell "$(to_shell 902 ttys002 zsh)" "$C2" "追加の指示"
+ck  "(10) 待つあいだに claude が終わってシェルに戻ったら 5" "5" "$RC"
+ck  "(10) 文字も Enter も送らない" "" "$(cat "$SENT")"
+ckc "(10) 待つあいだに替わったと言う" "$OUT" "待つあいだに"
+reset_proc
+H3="$(held_n)"
+wait_send scr-shell "$(to_shell 903 ttys003 zsh)" --to-parent --brief /ws/.oe/report-486.md
+ck  "(10) --to-parent でも 5 で、送らない" "5:" "$RC:$(cat "$SENT")"
+ck  "(10) 送れなかったことを not_self で残す" "$((H3 + 1)):not_self" "$(held_n):$(last_held)"
+reset_proc
+# 待つあいだに記録の側が替わった（ペインと画面は、どれも送れる形のまま）
+cp "$OE_LEASE_DIR/$C2.json" "$_TMP_DIR/c2.json"; cp "$OE_LEASE_DIR/$SUP.json" "$_TMP_DIR/sup.json"
+edit_lease() { printf "jq '%s' '%s' > '%s.next'; mv '%s.next' '%s'" "$2" "$1" "$1" "$1" "$1"; }
+wait_send scr-empty "$(to_shell 902 ttys002 claude); $(edit_lease "$OE_LEASE_DIR/$C2.json" '.epoch += 1 | .generations[0].binding.pid = 950 | .generations[0].binding.started = "Sat Nov  7 12:00:00 2026"')" "$C2" "追加の指示"
+ck  "(10) 同じペインで binding が別のプロセスに張り替わっていたら 5 で、送らない" "5:" "$RC:$(cat "$SENT")"
+cp "$_TMP_DIR/c2.json" "$OE_LEASE_DIR/$C2.json"; reset_proc
+G3=$((SG + 1)); cp "$OE_HEARTBEAT_DIR/sid-sup2.json" "$_TMP_DIR/away.json"
+wait_send scr-empty "$(edit_lease "$OE_LEASE_DIR/$SUP.json" ".epoch += 1 | .current_generation = $G3 | .generations += [.generations[-1] | .generation = $G3 | .session_ids = [\"sid-sup3\"] | .binding.pid = 904 | .binding.started = \"$S4\"]"); sed 's/%3/%4/' '$OE_HEARTBEAT_DIR/sid-sup2.json' > '$OE_HEARTBEAT_DIR/sid-sup3.json'" --to-parent "報告"
+ck  "(10) 待つあいだに統括が交代したら 5 で、前のペインにも後継のペインにも送らない" "5:" "$RC:$(cat "$SENT")"
+ck  "(10) 送れなかったことを target_changed で残す" "target_changed" "$(last_held)"
+ck  "(10) 残した宛先は交代のあとの generation" "${SUP}:${G3}" "$(jq -r 'select(.type=="delivery_held") | "\(.to.lease_id):\(.to.generation)"' "$EVENTS" | tail -1)"
+wait_send scr-empty ':' --to-parent "報告"
+ck  "(10) 打ち直せば後継のペインへ届く" "0:%4" "$RC:$(sent_to)"
+cp "$_TMP_DIR/sup.json" "$OE_LEASE_DIR/$SUP.json"; rm -f "${OE_HEARTBEAT_DIR:?}/sid-sup3.json"
+wait_send scr-empty "$(edit_lease "$OE_LEASE_DIR/$C2.json" '.epoch += 1 | .state = "closed"')" "$C2" "追加の指示"
+ck  "(10) 待つあいだに lease が閉じたら 1 で、送らない" "1:" "$RC:$(cat "$SENT")"
+cp "$_TMP_DIR/c2.json" "$OE_LEASE_DIR/$C2.json"
+wait_send scr-shell "$(to_shell 902 ttys002 zsh)" %2 "追加の指示"
+ck  "(10) 生のペイン番号は本人を確かめないので、いままでどおり送る" "0:%2" "$RC:$(sent_to)"
+reset_proc
 
 echo "=== (E) oe-jump ==="
 : > "$SENT"; set +e; OUT="$(OE_LEASE_ID="$SUP" "$BASH" "$BIN/oe-jump" '#900' 2>&1)"; RC=$?; set -e
