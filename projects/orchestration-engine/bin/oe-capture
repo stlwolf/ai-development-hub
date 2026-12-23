@@ -89,7 +89,9 @@ oe_capture_cli() {
 
   mkdir -p "${OE_STATE_DIR}" "${OE_AUDIT_DIR}"
 
-  session_id="${session_id:-$(oe_generate_session_id)}"
+  if [[ -z "$session_id" ]]; then
+    session_id="$(oe_generate_session_id)" || return 2
+  fi
 
   # 衝突拒否: 既存 state があると oe_capture_write_kvs の mv -f が verification map を黙って破壊するため拒否
   if [[ "$session_id_supplied" -eq 1 && -e "${OE_STATE_DIR}/${session_id}.state.json" ]]; then

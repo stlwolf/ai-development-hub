@@ -213,7 +213,7 @@ oe_lease_create() {
       return 11
     fi
   fi
-  id="$(oe_generate_session_id)"
+  id="$(oe_generate_session_id)" || return 2
   file="$(_oe_lease_file "$id")"
   [ ! -e "$file" ] || return 2
   now="$(_oe_lease_now_iso)"

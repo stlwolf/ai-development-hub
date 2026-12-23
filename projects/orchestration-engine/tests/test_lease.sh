@@ -855,6 +855,37 @@ ck "lib: stopped-rename を付けると、段 copying の記録では閉じな�
 ck "lib: 付けなければ、いままでどおり閉じる（打ち直しは verb が扱う）" "0:closed" "$(r=0; oe_lease_close "$F3" >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
 rm -f "$(fjp "$F3")"
 
+echo "=== (9g) #449: ID を作れないときは、欠けた ID を返さず、lease も作らない ==="
+# date は ID の時刻の部分を作る呼び方だけを落とす（ほかの呼び出しは本物に渡す）。head は落とすと /dev/urandom を読めない形になる。
+REAL_DATE="$(command -v date)"; export REAL_DATE
+NOID="$_TMP_DIR/noid"; mkdir -p "$NOID/date" "$NOID/date-empty" "$NOID/head"
+cat > "$NOID/date/date" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *+%Y%m%d%H%M%S*) exit 1 ;; esac
+exec "$REAL_DATE" "$@"
+EOF
+cat > "$NOID/date-empty/date" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *+%Y%m%d%H%M%S*) exit 0 ;; esac
+exec "$REAL_DATE" "$@"
+EOF
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$NOID/head/head"
+chmod +x "$NOID"/*/date "$NOID/head/head"
+gid="$(oe_generate_session_id)" && r=0 || r=$?
+ck "作れたとき: 0 で、26文字の ID" "0 ok" "$r $(_oe_lease_valid_id "$gid" && echo ok || echo ng)"
+n0="$(find "$OE_LEASE_DIR" -type f | grep -c . || true)"
+# shellcheck disable=SC2030,SC2031  # PATH を差し替えるのは、それぞれの $( ) の中だけでよい
+for how in date date-empty head; do
+  gid="$(PATH="$NOID/$how:$PATH"; oe_generate_session_id 2>"$_TMP_DIR/gid.err")" && r=0 || r=$?
+  ck "$how が使えない: 1 で、stdout は空" "1 []" "$r [$gid]"
+  ckc "$how が使えない: 理由を stderr に出す" "$(cat "$_TMP_DIR/gid.err")" "ID を作れませんでした"
+  out="$(PATH="$NOID/$how:$PATH"; oe_lease_create delegation '#449' "$_TMP_DIR/ws-449" "" 2>/dev/null)" && r=0 || r=$?
+  ck "$how が使えない: oe_lease_create は 2 で、ID を出さない" "2 []" "$r [$out]"
+  out="$(PATH="$NOID/$how:$PATH" "$OE_LEASE_BIN" create --kind delegation --label '#449' -w "$_TMP_DIR/ws-449" 2>/dev/null)" && r=0 || r=$?
+  ck "$how が使えない: oe-lease create も 2 で、ID を出さない" "2 []" "$r [$out]"
+done
+ck "lease のファイルは増えていない（名前の欠けたものも含めて）" "$n0" "$(find "$OE_LEASE_DIR" -type f | grep -c . || true)"
+
 echo "=== (10) 本物に届く経路が無い ==="
 ck "ps と tmux は偽物だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
 in_tmp=0; [ "${OE_LEASE_DIR#"$_TMP_DIR"/}" != "$OE_LEASE_DIR" ] && in_tmp=1
