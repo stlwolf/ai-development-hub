@@ -18,13 +18,18 @@
 #     current_generation, generations: [ { generation, state, started_at, retired_at, successor,
 #                                          session_ids: [...], binding: { pid, started, comm, bound_at } | null,
 #                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意）,
-#                                          retire_declaration: { declared_at, expires_at, pid, started, handoff }（任意） } ] }
+#                                          retire_declaration: { declared_at, expires_at, pid, started, handoff }（任意）,
+#                                          inherited_claim_sha256（任意） } ] }
 #   rebinds は、同じ generation の中で binding を別のプロセスに張り替えたときに、張り替える前の binding を
 #   張り替えと同じ1回の書き込みで足していく並びである（#355・復帰の verb が、張り替えたあとに止まっても
 #   前の binding を引けるようにするため）。張り替えが無ければ項目ごと無い。
 #   supervisor_name（任意・#671）は、統括の lease に付けた統括の名前である。名前の無い統括の lease は項目ごと無い。
 #   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
 #   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
+#   inherited_claim_sha256（任意・#495）は、その generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の
+#   sha256（小文字の16進64桁）である。後継の retire が、いまの節と同じなら前任が申告を書いていないと読む。空の文字列は、
+#   この仕組みの無い版で prepare を打ってあった generation で打ち直した印で、いまの節が引き継いだものか分からない。
+#   控え直さず、比べもしない。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
@@ -651,7 +656,36 @@ oe_lease_clear_retire() {
   if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$cur" | jq -r '.current_generation as $g
         | any(.generations[]; .generation == $g and has("retire_declaration"))')" = "true" ]; then
     _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c '.current_generation as $g
-      | .generations |= map(if .generation == $g then del(.retire_declaration) else . end)')" || rc=2
+      | .generations |= map(if .generation == $g then del(.retire_declaration) | .inherited_claim_sha256 //= "" else . end)')" || rc=2
+  fi
+  _oe_lease_unlock "$lock"
+  return "$rc"
+}
+
+# oe_lease_note_inherited_claim <lease_id> <pid> <started> <sha256>
+#   いまの generation に、引き継いだ自己申告の節の指紋（inherited_claim_sha256・#495）を控える。もう控えてあれば何もしない
+#   （前任が書いたあとの節で上書きすると、retire が前任の書いた申告を「書いていない」と読むため）。確かめは
+#   oe_lease_declare_retire と同じ（引き継ぎ文書の置き場は見ない）。epoch は増やさない。
+#   rc: 0 控えた・もう控えてある / 1 lease が無い / 2 呼び方の誤り・統括の lease でない / 4 ロック / 5 本人でない
+#       / 7 lease が閉じている・いまの generation が active でない / 13 付け替えが走っている
+oe_lease_note_inherited_claim() {
+  local id="${1:-}" pid="${2:-}" started="${3:-}" sha="${4:-}" file lock rc=0 cur
+  _oe_lease_valid_id "$id" || return 2
+  case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+  [ -n "$started" ] || return 2
+  case "$sha" in *[!0-9a-f]*) return 2 ;; esac
+  [ "${#sha}" -eq 64 ] || return 2
+  _oe_lease_ready || return 2
+  file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
+  lock="${file}.lock"
+  _oe_lease_lock "$lock" || return 4
+  cur="$(cat "$file")" || rc=2
+  [ "$rc" -ne 0 ] || _oe_lease_rename_guard "$id" "$cur" || rc=$?
+  [ "$rc" -ne 0 ] || rc="$(_oe_lease_decl_owner_rc "$cur" "$pid" "$started")"
+  if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$cur" | jq -r '.current_generation as $g
+        | any(.generations[]; .generation == $g and has("inherited_claim_sha256"))')" != "true" ]; then
+    _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c --arg s "$sha" '.current_generation as $g
+      | .generations |= map(if .generation == $g then .inherited_claim_sha256 = $s else . end)')" || rc=2
   fi
   _oe_lease_unlock "$lock"
   return "$rc"
