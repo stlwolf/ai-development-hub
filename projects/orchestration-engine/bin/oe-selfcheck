@@ -54,6 +54,7 @@ HOME_DIR=""; _oe_home_usable && HOME_DIR="$HOME"   # rc を漏らさない形（
 EVENT_DIR="$(_oe_state_dir OE_EVENT_DIR "/.claude/state")"
 EVENT_FILE="${EVENT_DIR}/oe-events.jsonl"
 BEAT_DIR="$(_oe_state_dir OE_HEARTBEAT_DIR "/.claude/state/oe-heartbeat")"
+LEASE_DIR="$(_oe_state_dir OE_LEASE_DIR "/.claude/state/oe-lease")"   # 読むだけ（lib/lease.sh は読み込まない）
 PROJ_DIR="$(_oe_state_dir OE_TRANSCRIPT_DIR "/.claude/projects")"
 SETTINGS="$(_oe_state_dir OE_CLAUDE_SETTINGS "/.claude/settings.json")"
 MARKER="${OE_SEND_PROC_MARKER:-esc to interrupt}"
@@ -199,6 +200,29 @@ check_marker_window() {
 # 検査器自身が「静かに嘘を吐く」側へ回るので、直近の窓で見る形へ直した。
 #
 # 猶予を置く理由: 送った直後は受領印がまだ来ていないのが正常なので、それを broken と読まない。
+#
+# 新しい側の並びも見る理由（#526）: 窓の中に印が1件でもあれば ok にしていたので、hook が途中で止まっても、
+# 止まる前の1件が窓（20件）から出ていくまで ok のままだった。猶予を過ぎた送信の新しい側から続けて5件
+# （OE_SELFCHECK_RECEIPT_MISS_STREAK）が無印なら broken にする。1件おきのようにまばらに欠けるだけなら ok のままで、
+# 5件に満たないときも、いままでどおり窓の全件が無印のときだけ broken にする。
+#
+# 宛先が codex の送信は数えない（#526）。この検査が見ているのは claude の settings.json の配線で、codex の受領印は
+# それとは別の配線（codex 側の hooks と信頼の登録）で出る。codex 宛てが続くだけで broken にも ok にもならないように、
+# 窓を切り出す前に外す。
+# 外すのは、宛先の lease の記録で codex だと確かめられた送信だけにする。確かめられない送信は数える。
+#
+# _lease_is_codex <lease_id> — 宛先の lease の記録のエージェントが codex なら 0。記録が無い・読めないなら 1。
+# agent の項目が無い古い記録は、いまの代の binding のコマンド名で見る（bin/oe-send と同じ読み方）。
+_lease_is_codex() {
+  local file agent
+  [[ -n "$LEASE_DIR" && "${1:-}" =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]] || return 1
+  file="${LEASE_DIR}/$1.json"
+  [[ -r "$file" ]] || return 1
+  agent="$(jq -r '.current_generation as $gen
+                  | .agent // (.generations[] | select(.generation == $gen) | .binding.comm) // ""' "$file" 2>/dev/null)" || return 1
+  [[ "$agent" == "codex" ]]
+}
+
 check_hook_contract() {
   # HOME_DIR が空なら "/.claude/..." を組み立てない（#322）。
   local wired=0 script=""
@@ -217,37 +241,55 @@ check_hook_contract() {
   if [[ ! -r "$EVENT_FILE" ]]; then
     add "hook-contract" "indeterminate" "活動ログを読めないので発火を確認できない: ${EVENT_FILE}"; return
   fi
-  local recent grace now_epoch stat
+  local recent grace now_epoch streak_max rows
   recent="${OE_SELFCHECK_RECENT_SENDS:-20}"
   grace="${OE_SELFCHECK_RECEIPT_GRACE_SEC:-60}"
   now_epoch="${OE_SELFCHECK_NOW_EPOCH:-$(date +%s)}"
+  streak_max="${OE_SELFCHECK_RECEIPT_MISS_STREAK:-5}"
   case "$recent" in ''|*[!0-9]*) recent=20 ;; esac
   case "$grace" in ''|*[!0-9]*) grace=60 ;; esac
   case "$now_epoch" in ''|*[!0-9]*) now_epoch="$(date +%s)" ;; esac
-  # 直近 N 件の nonce 付き送信のうち、猶予を過ぎたものを母集団にし、そのうち
-  # **宛先ペイン自身から**受領印が出ている件数を数える（nonce 一致だけでは取り違えを潰せない）。
-  stat="$(jq -R 'fromjson? // empty' "$EVENT_FILE" 2>/dev/null \
-    | jq -rs --argjson n "$recent" --argjson grace "$grace" --argjson now "$now_epoch" '
+  case "$streak_max" in ''|0*|*[!0-9]*) streak_max=5 ;; esac
+  recent=$((10#$recent))   # 下で bash の数として比べるので、先頭の 0 を8進数と読ませない
+  # nonce 付き送信を新しい順に「猶予を過ぎたか・**宛先ペイン自身から**受領印が出ているか・宛先の lease_id」で出す
+  # （nonce 一致だけでは取り違えを潰せない）。
+  rows="$(jq -R 'fromjson? // empty' "$EVENT_FILE" 2>/dev/null \
+    | jq -rs --argjson grace "$grace" --argjson now "$now_epoch" '
         def ts_epoch(t): ((t | sub("\\+00:00$"; "Z") | fromdateiso8601?) // null);
         ( reduce ( .[] | select(.type=="prompt_received") | select((.nonce // "") != "") ) as $r
             ({}; .[$r.nonce] = ((.[$r.nonce] // []) + [$r.from.pane // ""])) ) as $rcpt
         | [ .[] | select(.type=="message_sent") | select((.delivery_receipt.nonce // "") != "") ]
-        | .[-$n:]
-        | [ .[] | . as $m | ts_epoch($m.ts) as $t | select($t != null) | select(($now - $t) > $grace)
-            | { got: ((($rcpt[$m.delivery_receipt.nonce] // []) | index($m.to.pane // "")) != null) } ]
-        | [ (length|tostring), ([ .[] | select(.got) ] | length | tostring) ] | join(" ")
-      ' 2>/dev/null)" || stat=""
-  local total got
-  total="${stat%% *}"; got="${stat##* }"
-  case "$total" in ''|*[!0-9]*) add "hook-contract" "indeterminate" "直近の送信を集計できなかった"; return ;; esac
-  case "$got" in ''|*[!0-9]*) got=0 ;; esac
+        | reverse | .[] | . as $m | ts_epoch($m.ts) as $t
+        | [ (if $t != null and ($now - $t) > $grace then "1" else "0" end),
+            (if (($rcpt[$m.delivery_receipt.nonce] // []) | index($m.to.pane // "")) != null then "1" else "0" end),
+            ($m.to.lease_id // "" | tostring) ] | join("\u001f")
+      ' 2>/dev/null)" || { add "hook-contract" "indeterminate" "直近の送信を集計できなかった"; return; }
+  # 直近 N 件（codex 宛てを除いて数える）のうち、猶予を過ぎたものを母集団にする。
+  # lease の記録を読むのは窓が埋まるまでの送信の分だけで、同じ lease は1度しか読まない。
+  local aged marked lid seen=0 total=0 got=0 streak=0 codex=0 codex_ids=" " other_ids=" " note=""
+  while IFS=$'\037' read -r aged marked lid; do
+    [[ -n "$aged" ]] || continue
+    [[ "$recent" -eq 0 || "$seen" -lt "$recent" ]] || break
+    if [[ -n "$lid" && "${codex_ids}${other_ids}" != *" $lid "* ]]; then
+      if _lease_is_codex "$lid"; then codex_ids="${codex_ids}${lid} "; else other_ids="${other_ids}${lid} "; fi
+    fi
+    if [[ -n "$lid" && "$codex_ids" == *" $lid "* ]]; then codex=$((codex + 1)); continue; fi
+    seen=$((seen + 1))
+    [[ "$aged" == "1" ]] || continue
+    total=$((total + 1))
+    if [[ "$marked" == "1" ]]; then got=$((got + 1)); elif [[ "$got" -eq 0 ]]; then streak=$((streak + 1)); fi
+  done <<< "$rows"
+  if [[ "$codex" -gt 0 ]]; then note="。宛先が codex の送信 ${codex} 件は数えていない"; fi
   if [[ "$total" -eq 0 ]]; then
-    add "hook-contract" "indeterminate" "猶予（${grace}秒）を過ぎた nonce 付き送信が直近 ${recent} 件の中に無い（陽性対照が無いので受領印 0 件を異常と読めない）"; return
+    add "hook-contract" "indeterminate" "猶予（${grace}秒）を過ぎた nonce 付き送信が直近 ${recent} 件の中に無い（陽性対照が無いので受領印 0 件を異常と読めない）${note}"; return
   fi
   if [[ "$got" -eq 0 ]]; then
-    add "hook-contract" "broken" "直近の nonce 付き送信 ${total} 件すべてに宛先ペインからの受領印が無い（hook が発火していない）"; return
+    add "hook-contract" "broken" "直近の nonce 付き送信 ${total} 件すべてに宛先ペインからの受領印が無い（hook が発火していない）${note}"; return
   fi
-  add "hook-contract" "ok" "直近の nonce 付き送信 ${total} 件中 ${got} 件に宛先ペインからの受領印がある"
+  if [[ "$streak" -ge "$streak_max" ]]; then
+    add "hook-contract" "broken" "直近の nonce 付き送信 ${total} 件のうち、新しい側の ${streak} 件に続けて宛先ペインからの受領印が無い（印がある ${got} 件はどれもそれより古い。hook が途中から発火していない疑い）${note}"; return
+  fi
+  add "hook-contract" "ok" "直近の nonce 付き送信 ${total} 件中 ${got} 件に宛先ペインからの受領印がある${note}"
 }
 
 # transcript を 1 回だけ走査して最新と最古を求める（検査 3 と 5 が共有する）。
@@ -326,11 +368,18 @@ check_transcript_format() {
 #     書き手の環境に `$TMUX_PANE` が伝わったかどうかを示さない。
 # 窓に1件も無いときは indeterminate にする。セッションが動いていないのか、書き手が止まったのかを、sidecar だけ
 # では区別できない。
+#
+# 新しい側の並びも見る（hook-contract と同じ考え方・#526）。窓の中に pane を持つ sidecar が1件でもあれば ok に
+# していたので、伝播が止まっても、止まる前の1件が窓（1日）から出ていくまで ok のままだった。`ts` の新しい側から
+# 続けて5件（OE_SELFCHECK_BEAT_EMPTY_STREAK）の pane が空なら broken にする。5件に満たないときは、いままでどおり
+# 窓の全件の pane が空のときだけ broken にする。
 check_pane_bridge() {
   [[ -d "$BEAT_DIR" ]] || { add "pane-session-bridge" "indeterminate" "sidecar の置き場が無い: ${BEAT_DIR:-（決まらない: HOME 未設定・OE_HEARTBEAT_DIR も未指定）}"; return; }
-  local window now_epoch total=0 recent=0 withpane=0 f row ts floor pane
+  local window now_epoch streak_max total=0 recent=0 withpane=0 streak=0 order="" f row ts floor pane has
   window="${OE_SELFCHECK_BEAT_WINDOW_SEC:-86400}"
   case "$window" in ''|*[!0-9]*) window=86400 ;; esac
+  streak_max="${OE_SELFCHECK_BEAT_EMPTY_STREAK:-5}"
+  case "$streak_max" in ''|0*|*[!0-9]*) streak_max=5 ;; esac
   now_epoch="${OE_SELFCHECK_NOW_EPOCH:-$(date +%s)}"
   case "$now_epoch" in ''|*[!0-9]*) now_epoch="$(date +%s)" ;; esac
   while IFS= read -r f; do
@@ -347,7 +396,8 @@ check_pane_bridge() {
     [[ "$ts" -le "$now_epoch" ]] || continue
     [[ $((now_epoch - ts)) -le "$window" ]] || continue
     recent=$((recent + 1))
-    [[ -n "$pane" ]] && withpane=$((withpane + 1))
+    has=0; if [[ -n "$pane" ]]; then has=1; withpane=$((withpane + 1)); fi
+    order="${order}${ts} ${has}"$'\n'
   done < <(find "$BEAT_DIR" -name '*.json' -type f 2>/dev/null)
   if [[ "$total" -eq 0 ]]; then
     add "pane-session-bridge" "indeterminate" "sidecar が 0 件（statusLine が動いていない可能性と区別できない）"; return
@@ -357,6 +407,14 @@ check_pane_bridge() {
   fi
   if [[ "$withpane" -eq 0 ]]; then
     add "pane-session-bridge" "broken" "直近 ${window} 秒に書かれた sidecar ${recent} 件の pane がすべて空（\$TMUX_PANE が伝播していない）"; return
+  fi
+  # 新しい順に、pane を持つ sidecar に当たるまで空の件数を数える。同じ秒なら pane を持つほうを先に見る（broken に倒さない）。
+  while read -r ts has; do
+    [[ "$has" == "0" ]] || break
+    streak=$((streak + 1))
+  done <<< "$(printf '%s' "$order" | sort -k1,1nr -k2,2nr)"
+  if [[ "$streak" -ge "$streak_max" ]]; then
+    add "pane-session-bridge" "broken" "直近 ${window} 秒に書かれた sidecar ${recent} 件のうち、新しい側の ${streak} 件の pane が続けて空（pane を持つ ${withpane} 件はどれもそれより古い。\$TMUX_PANE の伝播が途中から止まった疑い）"; return
   fi
   add "pane-session-bridge" "ok" "直近 ${window} 秒に書かれた sidecar ${recent} 件中 ${withpane} 件が pane を持つ"
 }
