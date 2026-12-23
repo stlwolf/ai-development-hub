@@ -236,6 +236,9 @@ reg17() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r17.err
 }
 label_of() { jq -r '.label' "$OE_DELEGATE_STATE_DIR/$(keyfor "$1").json" 2>/dev/null || echo MISSING; }
 name_of_sid() { CLAUDE_CODE_SESSION_ID="$1" bash "$PROJECT_DIR/bin/oe-lease" whoami 2>/dev/null | jq -r '.supervisor_name // ""'; }
+# 偽の ps の表とペインの表を空にする。自分の行だけで始める節の頭で呼ぶ（前の節が残した同じ番号のペインの行を
+# 先に拾うと、別のプロセスを自分のペインのものと取り違える・#815 のテストを足したときに [21] で起きた）。
+reset_fake_proc() { : > "$FAKE_PROC_DIR/ps.table"; : > "$FAKE_PROC_DIR/panes"; }
 nopen17() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do [ -f "$f" ] && jq -e '.state=="open"' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
 reg17 707 sid-b %7 root --name beta -w "$WS17"
 ck "名前のある root は exit 0"               "0"            "$RC"
@@ -422,6 +425,7 @@ ck "入れ替えたあとの自分は root のまま"          ""    "$(ent_pare
 echo "[20] #510: link は lease の親子でも輪を作らない（登記の行が消えて、lease の親だけが残っているときも）"
 # 親（%11）と子（%12）がそれぞれ自分の lease を持ち、親が子を link した形から始める（[17] の偽の ps・tmux を使う）。
 S20='Sat Nov  7 12:00:00 2026'
+reset_fake_proc
 fake_proc_add 1111 "$S20" claude ttys011 1111; fake_proc_add 1212 "$S20" claude ttys012 1212
 fake_pane_add %11 /dev/ttys011; fake_pane_add %12 /dev/ttys012
 reset_state; export MOCK_LIVE_PANES="%11 %12"
@@ -478,6 +482,7 @@ ck "向きを入れ替えた lease（親の lease の親が子の lease）" "$C2
 
 echo "[21] #510: 案内どおりに向きを入れ替え、root を打ち直しても、登記と lease の親子が輪にならず、向きがそろう"
 # [20] と同じ偽の ps・tmux で、親 %21 と子 %22 から始める（第三者レビューの再現の手順）。
+reset_fake_proc
 fake_proc_add 2121 "$S20" claude ttys021 2121; fake_proc_add 2222 "$S20" claude ttys022 2222
 fake_pane_add %21 /dev/ttys021; fake_pane_add %22 /dev/ttys022
 reset_state; export MOCK_LIVE_PANES="%21 %22"
