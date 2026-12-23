@@ -78,7 +78,8 @@ _oe_send_has_content() {
 #     dialog   選択の問い（AskUserQuestion）や許可の確認が開いている
 #     unknown  どれとも言えない（❯ が無い・Claude Code でない画面など）
 #   見分け方（2.1.356 の画面で確かめた）:
-#     - 最後の ❯ の行を見る。過去の発話も ❯ で始まるが、入力欄と選択肢はそれより下に出る。
+#     - 最後の ❯ の行を見る。過去の発話も ❯ で始まるが、入力欄と選択肢はそれより下に出る。ただし、罫線のすぐ下の ❯ から
+#       次の罫線までに出る ❯ は、書きかけの続きの行として読む。
 #     - すぐ上が罫線なら入力欄である。中身は、次の罫線までの行から、薄い字（SGR 2）を除いて数える。候補の1文字目は
 #       カーソルと重なって反転（SGR 7）だけになるので、すぐあとに薄い字が続く反転の1文字も除く。
 #     - 下に「esc to cancel」があるか、罫線の下でない ❯ のあとが番号（`1.`）なら、選択肢である。
@@ -116,7 +117,7 @@ _oe_send_screen_state() {
       }
       solid = solid held
       line = trim(all); rule = (index(line, "──────────") == 1)
-      if (index(line, "❯") == 1) {
+      if (index(line, "❯") == 1 && !(hit && boxed && !closed)) {   # 入力欄が閉じるまでの ❯ は、書きかけの続きの行
         hit = 1; boxed = above; closed = 0; cancel = 0; more = ""
         body = trim(solid); sub(/^❯/, "", body); body = trim(body)
       } else if (hit) {

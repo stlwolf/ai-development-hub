@@ -529,7 +529,11 @@ send_rc=0
 "${BIN_DIR}/oe-send" "${SEND_ARGS[@]}" || send_rc=$?
 if [[ "$send_rc" -eq 7 ]]; then
   # 子の最初の画面にフォルダの信頼などの確認が出ている（#486）。engine は答えずに止まる（ペインと登録は残す）。
-  echo "oe-delegate: 子のペイン ${CHILD_PANE} は起きていますが、確認の画面が開いているか入力欄に書きかけがあるので、最初の1行を送っていません。owner が子のペインで答えてから、oe send${BRIEF_ABS:+ --brief ${BRIEF_ABS}} ${CHILD_PANE} で1行を送ってください（子を起こし直す必要はありません）" >&2
+  # 送れなかった1行を失わないように、同じ引数のコマンドをそのまま写せる形で出す。
+  resend="oe send"
+  for arg in "${SEND_ARGS[@]}"; do resend="${resend} $(shell_quote "$arg")"; done
+  echo "oe-delegate: 子のペイン ${CHILD_PANE} は起きていますが、確認の画面が開いているか入力欄に書きかけがあるので、最初の1行を送っていません。owner が子のペインで答えてから、次の行で送ってください（子を起こし直す必要はありません）" >&2
+  printf '    %s\n' "$resend" >&2
 fi
 [[ "$send_rc" -eq 0 ]] || exit "$send_rc"
 

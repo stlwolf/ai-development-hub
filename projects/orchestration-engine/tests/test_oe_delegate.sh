@@ -605,7 +605,7 @@ OE_DELEGATE_TEST_CAPTURE_FILE="$_TMP_DIR/scr-trust" OE_SEND_READY_TIMEOUT=0 run_
 ck "exit 7" "7" "$rc"
 ck "文字も Enter も送らない" "no" "$([[ -e "$_TMP_DIR/logs/send-keys.log" ]] && echo yes || echo no)"
 ck "子は起こしてあり、registry に残る" "yes" "$(grep -lq '#486' "$_TMP_DIR/state/"*.json && echo yes || echo no)"
-ck "送り直しの行を案内する" "yes" "$(grep -qF -- "oe send --brief ${brief} %9 で1行を送ってください" "$_TMP_DIR/stderr.log" && echo yes || echo no)"
+ck "送り直しの行を、brief も最初の1行も入れて案内する" "yes" "$(grep -qxF -- "    oe send '--brief' '${brief}' '--' '%9' 'first line'" "$_TMP_DIR/stderr.log" && echo yes || echo no)"
 ck "「送った」とは言わない" "no" "$(grep -q 'task injected' "$_TMP_DIR/stderr.log" && echo yes || echo no)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
