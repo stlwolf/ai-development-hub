@@ -13,6 +13,7 @@
 #   oe-lease resolve <lease_id|label>
 #   oe-lease show <lease_id>
 #   oe-lease close <lease_id>
+#   oe-lease finish [--check] <lease_id>
 #   oe-lease gc [--days <N>] [--dry-run]
 #   oe-lease adopt [--dry-run]
 #
@@ -34,6 +35,10 @@
 #   close          統括の lease の付け替えの記録があれば（#727・DJ-3）、記録の横のロックを待たずに試してから、lease のロックの
 #                  中で記録を確かめる。付け替えが走っているか、途中で止まっていれば閉じずに exit 13 で止まる。段が closed なら
 #                  閉じたあとで記録を消す（閉じた lease の表示は要らない）。
+#   finish         作業を終えた子を、親が閉じる（#821）。打ったのが親・孫が無い・issue が閉じている・その issue の開いた PR が
+#                  無い・worktree に残りが無い・プロセスの本人を確かめられる、をすべて検証し、通ればペインと lease を閉じる。
+#                  1つでも外れるか検証できなければ、何も変えずに exit 10。--check は検証の結果だけを出す。閉じていれば exit 7、
+#                  閉じる途中で失敗すれば lease を開いたまま exit 1。ラベルの先頭が #番号 でない子は検証できない。
 #   gc             閉じた lease と、古い heartbeat の sidecar を消す（.hb.* は触らない）。既定 30 日。
 #   adopt          一度だけの取り込み（#577 PR-2・DJ-11）。いまの tmux server の registry の記録ごとに、ペインの
 #                  フォアグラウンドのプロセスをキーにして lease を作り binding を書き、registry の親子から親を書く。
@@ -52,6 +57,8 @@ set -euo pipefail
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../lib/lease.sh
 . "${BIN_DIR}/../lib/lease.sh"
+# shellcheck source=../lib/lease-finish.sh
+. "${BIN_DIR}/../lib/lease-finish.sh"
 # shellcheck source=../lib/delegate-registry.sh
 . "${BIN_DIR}/../lib/delegate-registry.sh"
 # shellcheck source=../lib/event-bus.sh
@@ -299,6 +306,28 @@ case "$cmd" in
       fi
     fi
     oe_rename_jlock_release
+    ;;
+  finish)
+    # 作業を終えた子を、機械で検証してから閉じる（#821）。条件は lib/lease-finish.sh が持つ。
+    id=""; check=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --check) check=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -*) err "unknown option: $1"; exit 2 ;;
+        *) [ -z "$id" ] || { err "finish takes one lease_id"; exit 2; }; id="$1"; shift ;;
+      esac
+    done
+    [ -n "$id" ] || { err "finish requires a lease_id"; exit 2; }
+    _oe_lease_valid_id "$id" || { err "lease_id の形ではありません: ${id}"; exit 2; }
+    rc=0
+    if [ "$check" -eq 1 ]; then oe_lease_finish_check "$id" || rc=$?; else oe_lease_finish "$id" || rc=$?; fi
+    case "$rc" in
+      7)  err "lease ${id} はもう閉じています" ;;
+      10) err "閉じてよいと検証できないので、lease ${id} を閉じていません。通らなかった条件を片付けてから打ち直してください" ;;
+      1)  oe_lease_get "$id" >/dev/null 2>&1 || err "lease ${id} がありません" ;;
+    esac
+    exit "$rc"
     ;;
   gc)
     days=30; dry=""
