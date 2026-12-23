@@ -536,7 +536,7 @@ E-C3 sections[0].cards[0].recommend: 推奨 "ok" が選択肢（go, fix）に無
 | E-U1 | 状況の部品の中身の誤り（行の `state` が `waiting`・`running`・`trigger`・`done` のどれでもない・状態に要る項目が無いか空・状態に無い項目がある・`who` にペインの番号・日付が `YYYY-MM-DD` の実在する日付でない）。形の誤り（配列でない・型の違い）は E-F2・E-F3 |
 | E-U2 | 見取り図の中での状況の部品の置き場の誤り（2つ以上・部品の先頭でない・タブのあるページで最初のタブでないか、状況のタブにほかの部品がある）。見取り図でない種別に置いたら E-K2、本文に状況のタブのパネルがあれば E-N3 だけを出す |
 | E-B1 | 完成した HTML に、Google Fonts 以外の外部の読み込みがある（`--body` の本文から入ったものを含む）。`build` のときだけ見る |
-| E-B2 | `--body` の本文の CSS（`style` 要素と `style` 属性）の `font-weight` と `font` に、読み込まない太さがある（本文のフォントは 400 と 700、`font-family: var(--font-mono)` を同じ規則に書いた等幅は 400 と 500 だけ）か、規則から決まらない太さ（`bolder`・`lighter`・`var()` など）がある。ほかのフォントを同じ規則で名指した太さと、script で付ける太さと、SVG の `font-weight` 属性は見ない |
+| E-B2 | `--body` の本文の CSS（`style` 要素と `style` 属性）の `font-weight` と `font` に、読み込まない太さがある（本文のフォントは 400 と 700、`font-family: var(--font-mono)` を同じ規則に書いた等幅は 400 と 500 だけ）か、規則から決まらない太さ（`bolder`・`lighter`・`var()` など）がある。ほかのフォントを同じ規則で名指した太さと、ほかの規則から受け継ぐ太さと、script で付ける太さと、SVG の `font-weight` 属性は見ない |
 
 ## 公開と回収（claude.ai の artifact）
 

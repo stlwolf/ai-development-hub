@@ -4035,6 +4035,25 @@ class BodyWeights(unittest.TestCase):
             ("等幅のあとで受け継ぎに戻す", "<style>.x { font-family: var(--font-mono); font: inherit; font-weight: 500; }</style>",
              ".x の規則の font-weight: 500"),
             ("SVG の中の style", "<svg><style>text { font-weight: 500 }</style></svg>", "text の規則の font-weight: 500"),
+            # Copilot のレビューの反例と、同じ種類のもの
+            ("符号の付いた数", "<style>.x { font: +500 16px var(--font-body); }</style>", ".x の規則の font: +500"),
+            ("指数で書いた数", "<style>.x { font: 5e2 16px var(--font-body); }</style>", ".x の規則の font: 5e2"),
+            ("閉じていない規則", "<style>.x { font-weight: 500</style>", ".x の規則の font-weight: 500"),
+            ("幅の条件の中の閉じていない規則", "<style>@media print { .x { color: red; font-weight: 500;</style>",
+             "@media print .x の規則の font-weight: 500"),
+            ("閉じていない引用符は、行の終わりで閉じる", '<style>.x::before { content: "a;\n} .y { font-weight: 500 }</style>',
+             ".y の規則の font-weight: 500"),
+            ("太さのあとに var() が続く", "<style>.x { font: 500 var(--a) var(--b) var(--font-body); }</style>", ".x の規則の font: 500"),
+            ("!important のフォントは、あとの宣言に負けない",
+             "<style>.x { font-family: var(--font-body) !important; font-family: var(--font-mono); font-weight: 500; }</style>",
+             ".x の規則の font-weight: 500"),
+            ("同じ要素を選ぶ入れ子の規則の !important",
+             "<style>.x { &.y { font-family: var(--font-body) !important } font-family: var(--font-mono); font-weight: 500 }</style>",
+             ".x の規則の font-weight: 500"),
+            ("同じ要素を選ぶ入れ子の規則", "<style>.x { font-family: var(--font-mono); font-weight: 500; .dark & { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 500"),
+            ("入れ子の幅の条件", "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { font-family: var(--font-body) } }</style>",
+             ".x の規則の font-weight: 500"),
         ]
         for name, body, at in cases:
             with self.subTest(name):
@@ -4045,7 +4064,11 @@ class BodyWeights(unittest.TestCase):
 
     def test_stops_weights_that_the_rule_does_not_decide(self):
         for value in ("font-weight: var(--w)", "font-weight: bolder", "font-weight: lighter", "font-weight: calc(300 + 200)",
-                      "font: var(--w) 16px var(--font-body)", "font: var(--f)"):
+                      "font: var(--w) 16px var(--font-body)", "font: var(--f)",
+                      # 太さと大きさのどちらの var() か決まらないもの、単位の無い calc()（Copilot のレビューの反例と、同じ種類のもの）
+                      "font: var(--w) var(--fs) var(--font-body)", "font: var(--w) var(--fs)/1.5 var(--font-body), sans-serif",
+                      'font: var(--w) var(--fs) "BIZ UDPGothic"', "font: calc(500) 16px var(--font-body)",
+                      "font: calc(500) var(--fs) var(--font-body)", "font: italic var(--rest)"):
             with self.subTest(value):
                 got = self.got("<style>.x { %s; }</style>" % value)
                 self.assertEqual(len(got), 1, got)
@@ -4066,6 +4089,17 @@ class BodyWeights(unittest.TestCase):
             '<style>/* font-weight: 500 */ .x::after { content: "font-weight: 500;" }</style>',
             '<p>font-weight: 500</p><template><style>.x { font-weight: 500 }</style></template><script>var s = "font-weight: 500";</script>',
             '<svg><text font-weight="500">x</text></svg>',
+            # Copilot のレビューの反例と、同じ種類のもの
+            "<style>.x { font-weight: +700 } .y { font: +700 16px var(--font-body) } .z { font-weight: 7e2 }</style>",
+            "<style>.x { font: var(--fs) var(--font-body) } .y { font: 700 var(--v) var(--fs) var(--font-body) }</style>",
+            "<style>.x { font: 700 var(--rest) } .y { font: oblique calc(5deg * 2) 700 calc(var(--u) * 2px) var(--font-body) }</style>",
+            "<style>.x { font: 700 min(10vw, max(calc(var(--u) * 1px), 16px)) var(--font-body) } .y { font: 0/0 var(--font-body) }</style>",
+            "<style>.x { font-family: var(--font-mono) !important; font-family: var(--font-body); font-weight: 500 }</style>",
+            # 別の要素を選ぶ入れ子の規則のフォントは、外側の規則の等幅を変えない
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; & span { font-family: var(--font-body); font-weight: 700 } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; > b, &:hover + b { font: 700 1em var(--font-body) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; &::before { font: 400 1em var(--font-body) } }</style>",
+            "<style>.x { font-family: var(--font-mono); font-weight: 500; @media print { b { font: 400 1em var(--font-body) } } }</style>",
         ]
         for body in cases:
             with self.subTest(body):
