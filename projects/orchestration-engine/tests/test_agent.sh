@@ -11,7 +11,9 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$PROJECT_DIR/lib/agent.sh"
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 PASS=0; FAIL=0
 ck() {
@@ -329,4 +331,5 @@ ck "codex: 一覧に無い引数を1行1つで出す" $'-c notify=["sh"]\n--prof
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

@@ -17,7 +17,9 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 unset OE_SANITIZE_MAX_CP
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"; mkdir -p "$OE_EVENT_DIR"
 EVENTS="$OE_EVENT_DIR/oe-events.jsonl"
 
@@ -502,4 +504,5 @@ rc=0; run --all-eras --bogus >/dev/null 2>&1 || rc=$?
 ck "--all-eras のあとの知らない引数は 2" "2" "$rc"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

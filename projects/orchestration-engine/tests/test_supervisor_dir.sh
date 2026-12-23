@@ -78,7 +78,10 @@ ck "合わないときは理由を1行出す" "1" "$(oe_supervisor_board_matches
 ck "席の宣言が空なら rc 2" "2" "$(rc_of oe_supervisor_board_matches "" beta)"
 
 echo "=== (5) symlink を含むパスと、ワークスペースの照合（Copilot の指摘・PR #700） ==="
-TD="$(mktemp -d)"; trap 'rm -rf "$TD"' EXIT
+TD="$(mktemp -d)"
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$TD"; oe_test_exit' EXIT
 mkdir -p "$TD/w/.oe/supervisors/gamma/sub" "$TD/w/.oe/supervisors/beta" "$TD/v/.oe/supervisors/beta"
 ln -s ../gamma/sub "$TD/w/.oe/supervisors/beta/link"
 ck "symlink をたどってから名前を決める（beta/link/.. は gamma）" "gamma" "$(oe_supervisor_name_of_board "$TD/w/.oe/supervisors/beta/link/../board.md")"
@@ -353,4 +356,5 @@ ck "作業層のほかの場所（.oe/tmp/）の . で始まる名前は通る" 
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

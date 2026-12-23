@@ -15,7 +15,9 @@ export OE_LEASE_DIR="${_TMP_DIR}/lease"
 # #562: 拍動の床（oe-delegate が lease の名前で書く sidecar）も本物の置き場へ書かない。
 export OE_HEARTBEAT_DIR="${_TMP_DIR}/hb"
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OE_LEASE_ID OE_GENERATION CODEX_HOME 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/logs" "$_TMP_DIR/state" "$_TMP_DIR/pane-issue" "$_TMP_DIR/ws/.oe"
 
 cat > "$_TMP_DIR/bin/tmux" <<'EOF'
@@ -701,4 +703,5 @@ bad_show --agent-arg "--Settings=${bad_arg}" task
 ck "不正なバイトのある --settings も bypassPermissions と読む" "0:yes" "$bad_rc:$(bad_has '要求権限モード  : bypassPermissions')"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

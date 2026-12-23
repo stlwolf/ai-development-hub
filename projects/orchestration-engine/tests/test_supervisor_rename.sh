@@ -33,7 +33,9 @@ _TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oe-rename-test.XXXXXX")"
 _TMP_DIR="$(cd -P "$_TMP_DIR" && pwd -P)"
 BGPIDS=""
 cleanup() { local p; for p in $BGPIDS; do kill "$p" 2>/dev/null || true; done; rm -rf "$_TMP_DIR"; }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION PARENT_TMUX_PANE OE_VITALS_LEASE_ID OE_BOARD_FILE OE_HANDOFF_FILE 2>/dev/null || true
 unset OE_SUPERVISOR_RENAME_FAIL_AT OE_SUPERVISOR_RENAME_CRASH_AT OE_SUPERVISOR_RENAME_PAUSE_AT OE_SUPERVISOR_RENAME_PAUSE_FILE 2>/dev/null || true
@@ -1189,4 +1191,5 @@ ckc "閉じた置き場: 渡されたパスから作業層を決めて、新し�
 
 echo ""
 echo "=== Results: PASS=${PASS} FAIL=${FAIL} ==="
+oe_test_reached_end
 [ "$FAIL" -eq 0 ]

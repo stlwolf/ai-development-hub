@@ -40,7 +40,9 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 REAL_HOME="${HOME:-}"
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
@@ -638,4 +640,5 @@ fi
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

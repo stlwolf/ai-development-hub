@@ -20,7 +20,9 @@ _TMP_DIR="$(mktemp -d)"
 # 指す）を読まないよう、一時ディレクトリへ向け、セッションの lease の環境も外す。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset OE_LEASE_ID OE_GENERATION CLAUDE_PID CLAUDE_CODE_SESSION_ID 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"
 export OE_DELEGATE_STATE_DIR="$_TMP_DIR/oe-delegate"
 export OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
@@ -224,4 +226,5 @@ mkera; ERA_BIN="$_TMP_DIR/nolib/bin/oe-ack"; runera "$ERA_START" '%66' >/dev/nul
 ck  "lib/tmux-era.sh が無くても動く（全件を数える）" "4" "$(tail -n1 "$ERA" | jq -r .covers_count)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

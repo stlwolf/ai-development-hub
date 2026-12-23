@@ -46,7 +46,9 @@ echo "=== C1: oe_board_apply partial(rc=5) で rollback_failed を cleanup 登�
 # mock 用の split マーカー（oe_spawn_prepare_pane は $(wez pane split ...) を subshell で呼ぶため、
 # 変数フラグは親に伝播しない。観測はファイル経由にする）。
 _SPLIT_MARKER="$(mktemp)"
-trap 'rm -f "$_SPLIT_MARKER"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -f "$_SPLIT_MARKER"; oe_test_exit' EXIT
 : > "$_SPLIT_MARKER"
 
 # mock: wez layout apply が realistic な partial 失敗を返す
@@ -168,6 +170,7 @@ assert_eq "数値 timeout は従来どおり return 0" "0" "$wait_rc3"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

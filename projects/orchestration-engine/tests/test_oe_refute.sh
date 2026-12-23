@@ -41,7 +41,9 @@ cleanup() {
   fi
   rm -rf "$_TMP_DIR"
 }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 
 # --- mock so-compare（PATH 先頭スタブ） ---
 # 実 so-compare の I/F のうち本テストが使う部分だけ再現する: --with / -w / -f / -o。
@@ -514,4 +516,5 @@ ck "ID を作れない: 理由を stderr に出す" "yes" "$(grep -qF 'cannot ge
 ck "ID を作れない: so-compare を呼んでいない" "$before" "$(wc -l < "$OE_REFUTE_DIRS_LOG")"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

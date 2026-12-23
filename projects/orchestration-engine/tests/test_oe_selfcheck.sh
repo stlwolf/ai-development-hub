@@ -16,7 +16,9 @@ OE_SELFCHECK="$PROJECT_DIR/bin/oe-selfcheck"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
@@ -263,4 +265,5 @@ ck  "ts が無い・文字列でない記録は数えずに ok" "ok" "$(hcv)"
 ckc "時刻を読める送信だけを数える" "$(hc | jq -r .detail)" "送信 3 件中 3 件"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

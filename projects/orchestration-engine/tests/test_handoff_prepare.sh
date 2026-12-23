@@ -30,7 +30,9 @@ _TMP_DIR="$(mktemp -d)"
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 # 引き継ぎ文書の置き場の env も外す（シェルの設定で export されていると、--out の無い prepare が本物の文書に書く・実装SO の指摘）
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION OE_HANDOFF_FILE 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 # --- stub: tmux（%10 と %11 だけ alive）/ gh（open PR なし）---
 STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
@@ -872,4 +874,5 @@ lib oe_lease_close "$L54"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
+oe_test_reached_end
 [ "$FAIL" -eq 0 ] || exit 1

@@ -17,7 +17,9 @@ _TMP_DIR="$(mktemp -d)"
 # 指す）を読まないよう、一時ディレクトリへ向け、セッションの lease の環境も外す。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset OE_LEASE_ID OE_GENERATION CLAUDE_PID CLAUDE_CODE_SESSION_ID 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 export OE_EVENT_DIR="$_TMP_DIR/events"
 export OE_DELEGATE_STATE_DIR="$_TMP_DIR/oe-delegate"
 export OE_PANE_ISSUE_DIR="$_TMP_DIR/pane-issue"
@@ -79,7 +81,7 @@ echo "[5b] #577 PR-6: /tmp/oe-parent-<自 pane> のファイルがあっても�
 # 本物のペインの番号と重ならないよう、数字でない接頭辞を付ける。途中で止まっても消すよう EXIT の trap に足す。
 _fb_pane="oe577test-$$-${RANDOM}"
 _fb_file="/tmp/oe-parent-${_fb_pane}"
-trap 'rm -rf "$_TMP_DIR"; rm -f -- "$_fb_file"' EXIT
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; rm -f -- "$_fb_file"; oe_test_exit' EXIT
 printf '%%1\n' > "$_fb_file"
 before="$(nlines)"
 rc=0; env -u PARENT_TMUX_PANE PATH="$STUB_BIN:$PATH" TMUX="oe,9999,0" TMUX_PANE="%${_fb_pane}" \
@@ -103,4 +105,5 @@ ck "余分な位置引数は 2（切り詰めて送らない）" "2" "$rc"
 ck "その場合 emit されない" "$before" "$(nlines)"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

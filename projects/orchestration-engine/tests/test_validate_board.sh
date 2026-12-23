@@ -16,7 +16,9 @@ VALIDATOR="$PROJECT_DIR/scripts/validate-board.sh"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
 _TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 
 # 固定 now = 2026-07-12（UTC）。鮮度 2026-07-10 → age 2（fresh）、2026-06-01 → age 41（stale）。
 NOW="$(jq -n '"2026-07-12" | strptime("%Y-%m-%d") | mktime')"
@@ -190,6 +192,7 @@ ncc "missing key の二重 WARN を出さない" "$RUN_OUT" "missing required fr
 # --- サマリ ---
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
+oe_test_reached_end
 if [[ "$FAIL" -gt 0 ]]; then
   exit 1
 fi

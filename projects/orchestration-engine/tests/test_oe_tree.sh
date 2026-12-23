@@ -24,7 +24,9 @@ _TMP_DIR="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 # 指す）を読まないよう、一時ディレクトリへ向け、セッションの lease の環境も外す。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset OE_LEASE_ID OE_GENERATION CLAUDE_PID CLAUDE_CODE_SESSION_ID 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/lib" "$_TMP_DIR/pathbin"
 
 cp "$PROJECT_DIR/bin/oe-tree" "$_TMP_DIR/bin/oe-tree"
@@ -752,5 +754,6 @@ ckc "名前の無い統括は cockpit のまま"       "$(printf '%s\n' "$OUT" |
 
 echo
 echo "PASS=${PASS} FAIL=${FAIL}"
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]] || exit 1
 exit 0

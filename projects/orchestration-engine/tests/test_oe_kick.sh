@@ -16,7 +16,9 @@ _TMP_DIR="$(mktemp -d)"
 # （外さないと oe-register root などが本物の置き場に lease を作る）。
 export OE_LEASE_DIR="${_TMP_DIR}/lease"
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION 2>/dev/null || true
-trap 'rm -rf "$_TMP_DIR"' EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 mkdir -p "$_TMP_DIR/bin" "$_TMP_DIR/ws"
 
 # モック oe-delegate: 受け取った argv を 1 引数 1 行で記録して即終了。
@@ -174,4 +176,5 @@ run_kick -w "$WS" "#000"
 ck "all-zeros -> #0 (最低1桁)" "#0" "$(argv | sed -n '4p')"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]

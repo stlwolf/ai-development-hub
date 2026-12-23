@@ -23,7 +23,9 @@ _TMP_DIR="$(mktemp -d)"
 mkdir -p "$_TMP_DIR/pathbin" "$_TMP_DIR/audit"
 
 cleanup() { rm -rf "$_TMP_DIR"; }
-trap cleanup EXIT
+# shellcheck source=lib/exit-guard.sh
+source "$SCRIPT_DIR/lib/exit-guard.sh"
+trap 'oe_test_save_rc "$?"; cleanup; oe_test_exit' EXIT
 
 # --- mock so-compare（PATH 先頭スタブ） ---
 cat > "$_TMP_DIR/pathbin/so-compare" <<'EOF'
@@ -560,4 +562,5 @@ ck "showUntrackedFiles=no・未追跡のディレクトリ: worktree_dirty=true"
 rm -rf "$NOUNTR/newdir"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
+oe_test_reached_end
 [[ "$FAIL" -eq 0 ]]
