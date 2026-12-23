@@ -134,16 +134,17 @@ expected_cmd="PARENT_TMUX_PANE='%1' claude '--permission-mode' 'auto' --add-dir 
 ck "brief add-dir follows claude args" "$expected_cmd" "$(split_cmd)"
 ck "brief path sent" "yes" "$(grep -qF -- "$brief を読んで進めて。 brief task" "$_TMP_DIR/logs/send-keys.log" && echo yes || echo no)"
 
+# [4] と [5] は引用だけを見る。裸の語（claude の位置引数）は安全な引数の一覧に無く承認が要るので（#493）、--append-system-prompt の値で渡す。
 echo "[4] --claude-arg shell-quotes single quotes"
 reset_logs
-run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg "foo'bar" "quote task"
-ck "single quote escaped in child command" "PARENT_TMUX_PANE='%1' claude 'foo'\\''bar'" "$(split_cmd)"
+run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg --append-system-prompt --claude-arg "foo'bar" "quote task"
+ck "single quote escaped in child command" "PARENT_TMUX_PANE='%1' claude '--append-system-prompt' 'foo'\\''bar'" "$(split_cmd)"
 
 echo "[5] --claude-arg preserves spaces and shell metacharacters"
 reset_logs
 meta_arg="a b;"'$'"(x)"
-run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg "$meta_arg" "meta task"
-ck "spaces/metacharacters quoted in child command" "PARENT_TMUX_PANE='%1' claude 'a b;\$(x)'" "$(split_cmd)"
+run_delegate -w "$_TMP_DIR/ws" --label "#152" --claude-arg --append-system-prompt --claude-arg "$meta_arg" "meta task"
+ck "spaces/metacharacters quoted in child command" "PARENT_TMUX_PANE='%1' claude '--append-system-prompt' 'a b;\$(x)'" "$(split_cmd)"
 
 echo "[6] --claude-arg requires a value"
 reset_logs
@@ -298,6 +299,40 @@ reset_logs
 run_delegate -w "$_TMP_DIR/ws" --claude-arg --model --claude-arg opus --claude-arg --permission-mode --claude-arg auto "m493"
 ck "--model と --permission-mode auto は承認なしで起こす" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' '--permission-mode' 'auto'" "$(split_cmd)"
 
+echo "[23c] #493: 安全と分かっている引数の一覧に無い引数は、承認なしに起こさない"
+for spec in "--allowedTools|Bash" "--plugin-dir|./p" "--mcp-config|./m.json" "--setting-sources|project" "--safe-mode" "--add-dir|/tmp/x" \
+  "--no-such-flag-yet" "--model" "mcp"; do
+  IFS='|' read -r -a _parts <<<"$spec"
+  _cargs=(); for _p in "${_parts[@]}"; do _cargs+=(--agent-arg "$_p"); done
+  reset_logs
+  rc=0
+  bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" "${_cargs[@]}" "t" >/dev/null 2>"${_TMP_DIR}/stderr.log" || rc=$?
+  ck "[$spec] no-digest rc=3" "3" "$rc"
+  ck "[$spec] no-digest no spawn" "no" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+  ck "[$spec] の案内に理由の引数が出る" "yes" "$(grep -qF -- "    ${spec/|/ }" "${_TMP_DIR}/stderr.log" && echo yes || echo no)"
+done
+# 空の引数も「一覧に無い引数」として数える（空文字の出力を「何も無い」と取り違えない）
+reset_logs
+rc=0; bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent-arg "" "t" >/dev/null 2>&1 || rc=$?
+ck "空の引数は rc=3" "3" "$rc"
+pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent-arg --model --agent-arg opus --agent-arg --allowedTools --agent-arg Bash --agent-arg --safe-mode --print-approval "u493" 2>/dev/null)"
+ck "承認パッケージの elevated は yes（一覧に無い引数）" "yes" "$(grep -q 'elevated 宣言   : yes' <<<"$pkg" && echo yes || echo no)"
+ck "承認パッケージに理由の引数が1行1つで出る" $'  承認が要る引数  : --allowedTools Bash\n                    --safe-mode' "$(grep -A1 '承認が要る引数' <<<"$pkg")"
+udig="$(printf '%s\n' "$pkg" | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
+reset_logs
+OE_EVENT_LOG=1 OE_EVENT_DIR="$_TMP_DIR/ev493" run_delegate -w "$_TMP_DIR/ws" --agent-arg --model --agent-arg opus --agent-arg --allowedTools --agent-arg Bash --agent-arg --safe-mode --approved-digest "$udig" "u493"
+ck "承認を取れば一覧に無い引数の子を起こせる" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' '--allowedTools' 'Bash' '--safe-mode'" "$(split_cmd)"
+ck "活動ログの elevated は true" "true" "$(jq -r 'select(.type=="child_spawned") | .elevated' "$_TMP_DIR/ev493/oe-events.jsonl" 2>/dev/null)"
+pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --claude-arg --effort --claude-arg high --claude-arg --permission-mode --claude-arg auto --print-approval "u493" 2>/dev/null)"
+ck "一覧の引数だけのパッケージに「承認が要る引数」の行は無い" "no" "$(grep -q '承認が要る引数' <<<"$pkg" && echo yes || echo no)"
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --effort --claude-arg high --claude-arg --permission-mode --claude-arg auto "e493"
+ck "--effort high と --permission-mode auto は承認なしで起こす" "PARENT_TMUX_PANE='%1' claude '--effort' 'high' '--permission-mode' 'auto'" "$(split_cmd)"
+# engine が brief のために足す --add-dir は対象にしない（利用者の引数だけを見る）
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --claude-arg --model --claude-arg opus --brief "$brief" "b493"
+ck "--brief の --add-dir は承認の理由にしない" "PARENT_TMUX_PANE='%1' claude '--model' 'opus' --add-dir '${_TMP_DIR}/ws/.oe'" "$(split_cmd)"
+
 echo "[24] --elevated with matching digest spawns (#262 D3 positive)"
 edig="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --elevated --claude-arg --permission-mode --claude-arg auto --print-approval "el task" 2>/dev/null | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
 reset_logs
@@ -437,6 +472,13 @@ ck "codex -s danger-full-access は elevated → rc=3" "3" "$rc"
 reset_logs
 run_delegate -w "$_TMP_DIR/ws" --agent codex --agent-arg -a --agent-arg never "a6"
 ck "codex -a never は elevated でない（spawn する）" "yes" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+reset_logs
+run_delegate -w "$_TMP_DIR/ws" --agent codex --agent-arg -c --agent-arg model_reasoning_effort=high "a6"
+ck "codex -c model_reasoning_effort=… は elevated でない（spawn する・#493）" "yes" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
+reset_logs
+rc=0; bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent codex --agent-arg -c --agent-arg 'notify=["sh"]' "a6" >/dev/null 2>"${_TMP_DIR}/stderr.log" || rc=$?
+ck "codex の一覧に無い -c の鍵は承認が要る → rc=3（#493）" "3" "$rc"
+ck "codex の案内に理由の引数が出る" "yes" "$(grep -qF -- '    -c notify=["sh"]' "${_TMP_DIR}/stderr.log" && echo yes || echo no)"
 
 echo "[A7] #562 DJ-14: codex の規則のファイルが無ければ1行知らせて続ける。利用者の developer_instructions があれば1行知らせる"
 reset_logs

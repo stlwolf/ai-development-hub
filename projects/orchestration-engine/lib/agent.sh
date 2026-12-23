@@ -7,7 +7,8 @@
 #   - lease の binding で許すコマンド名（oe_agent_comm_allowed・basename の完全一致）
 #   - 起こすときの既定の引数（oe_agent_default_args）と、利用者の引数が承認のモードを指定しているか
 #     （oe_agent_has_mode_override・指定があれば既定の承認の引数を外す）
-#   - 権限のモードの読み方と elevated の判定（oe_agent_permission_mode / oe_agent_mode_is_elevated）
+#   - 権限のモードの読み方と elevated の判定（oe_agent_permission_mode / oe_agent_mode_is_elevated）と、
+#     承認なしで渡してよい利用者の引数の一覧（oe_agent_unlisted_args）
 #   - Codex に持ち込む developer の指示の本文（OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS）
 #   - Codex の子の sandbox に渡す書ける場所と tmux のソケット（oe_agent_codex_sandbox_args）
 #   - 起動の直後に出る確認の画面の文言（OE_AGENT_CODEX_TRUST_PROMPT）
@@ -148,6 +149,15 @@ _oe_agent_kv_key() {
   printf '%s' "$k"
 }
 
+# _oe_agent_kv_val <KEY=V> — -c の値から値を出す。前後の空白と、TOML の文字列の引用符（"…" / '…'）を外す。
+_oe_agent_kv_val() {
+  local v="${1#*=}"
+  while :; do case "$v" in [[:space:]]*) v="${v#?}" ;; *) break ;; esac; done
+  while :; do case "$v" in *[[:space:]]) v="${v%?}" ;; *) break ;; esac; done
+  v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"
+  printf '%s' "$v"
+}
+
 # oe_agent_has_mode_override <agent> <args...> — 利用者の引数が承認のモードを指定しているか（0 なら指定あり）。
 #   codex: -a / --ask-for-approval / -s / --sandbox / --approve-for-me / --dangerously-bypass-approvals-and-sandbox / --yolo
 #   claude: --permission-mode / --dangerously-skip-permissions
@@ -279,10 +289,7 @@ oe_agent_permission_mode() {
           *) if [ "$prev" = "-c" ] || [ "$prev" = "--config" ]; then kv="$a"; fi ;;
         esac
         if [ -n "$kv" ]; then
-          key="$(_oe_agent_kv_key "$kv")"; val="${kv#*=}"
-          while :; do case "$val" in [[:space:]]*) val="${val#?}" ;; *) break ;; esac; done
-          while :; do case "$val" in *[[:space:]]) val="${val%?}" ;; *) break ;; esac; done
-          val="${val#\"}"; val="${val%\"}"; val="${val#\'}"; val="${val%\'}"
+          key="$(_oe_agent_kv_key "$kv")"; val="$(_oe_agent_kv_val "$kv")"
           case "$key" in
             sandbox_mode)
               if [ "$val" = "danger-full-access" ]; then mode="bypassPermissions"; elif [ "$mode" != "bypassPermissions" ]; then mode="sandbox:${val}"; fi ;;
@@ -334,6 +341,93 @@ oe_agent_permission_mode() {
 
 # oe_agent_mode_is_elevated <mode> — Claude の bypassPermissions に当たるモードか。
 oe_agent_mode_is_elevated() { [ "${1:-}" = "bypassPermissions" ]; }
+
+# --- 承認なしで渡してよい引数の一覧（#493）---
+# 危ない引数を数え上げる形だと、数え漏れた引数と、CLI があとから足した引数が承認なしで通る。向きを逆にして、
+# 権限・hook・設定・実行するコマンドを変えないと確かめた引数だけを挙げ、それ以外は全部 elevated にする。
+# 一覧に足すときは、その引数がこの条件を満たすことを CLI の文書か実機で確かめる。
+#
+# _oe_agent_claude_safe_len <残りの個数> <引数> <次の引数> — 一覧の引数なら、値を含めた語の数（1 か 2）を、
+#   一覧に無ければ 0 を _OE_AGENT_SAFE_LEN に入れる（Claude Code 2.1.356 の --help で確かめた）。
+#   値を取る引数で、値が無い・値が - で始まるときは、値か別の引数か決められないので 0 にする。値の無い引数が最後にあると、
+#   engine が後ろに足す --add-dir を値に取る。
+#   一覧に入れない主なもの:
+#     --add-dir — 足したディレクトリの .claude/ から skill・command・subagent と、settings の enabledPlugins を読む
+#                 （https://code.claude.com/docs/en/permissions の「Additional directories grant file access, not configuration」）。
+#                 plugin は hook を持てる。engine が brief のために足す分は、ここには渡ってこない。
+#     裸の語 — 最初の指示になるほか、mcp や plugin などのサブコマンドにもなる。
+_OE_AGENT_SAFE_LEN=0
+_oe_agent_claude_safe_len() {
+  local mode=""
+  _OE_AGENT_SAFE_LEN=0
+  case "$2" in
+    --model=*|--effort=*|--append-system-prompt=*|--name=*) _OE_AGENT_SAFE_LEN=1 ;;
+    --model|--effort|--append-system-prompt|--name|-n)
+      [ "$1" -ge 2 ] || return 0
+      case "$3" in -*) ;; *) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
+    --permission-mode=*) mode="${2#*=}"; _OE_AGENT_SAFE_LEN=1 ;;
+    --permission-mode) mode="$3"; _OE_AGENT_SAFE_LEN=2 ;;
+  esac
+  case "$2" in
+    --permission-mode|--permission-mode=*)
+      # default は manual の前の名前で、CLI は今も受け付ける。知らない値は 0 にする。
+      case "$mode" in default|manual|plan|acceptEdits|auto|dontAsk) ;; *) _OE_AGENT_SAFE_LEN=0 ;; esac ;;
+  esac
+}
+
+# _oe_agent_codex_safe_len <残りの個数> <引数> <次の引数> — 上と同じことを codex の引数で見る。引数は _oe_agent_codex_norm を通したもの。
+#   -c / --config は鍵と値の組で見る。鍵の中には notify・mcp_servers・hooks のように、コマンドを走らせるものがある。
+#   features.network_proxy.enabled は false だけを通す（engine がネットワークの指定を出さなくなり、sandbox は外へ通信しないまま）。
+_oe_agent_codex_safe_len() {
+  local val
+  _OE_AGENT_SAFE_LEN=0
+  case "$2" in
+    --approve-for-me|--model=*|-m?*) _OE_AGENT_SAFE_LEN=1; return 0 ;;
+  esac
+  [ "$1" -ge 2 ] || return 0
+  case "$3" in -*) return 0 ;; esac
+  case "$2" in
+    -m|--model) _OE_AGENT_SAFE_LEN=2 ;;
+    -a|--ask-for-approval) case "$3" in on-request|never) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
+    -s|--sandbox) case "$3" in read-only|workspace-write) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
+    -c|--config)
+      case "$3" in *=*) ;; *) return 0 ;; esac
+      val="$(_oe_agent_kv_val "$3")"
+      case "$(_oe_agent_kv_key "$3")" in
+        model|model_reasoning_effort) _OE_AGENT_SAFE_LEN=2 ;;
+        approval_policy) case "$val" in on-request|never) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
+        sandbox_mode) case "$val" in read-only|workspace-write) _OE_AGENT_SAFE_LEN=2 ;; esac ;;
+        features.network_proxy.enabled) [ "$val" != "false" ] || _OE_AGENT_SAFE_LEN=2 ;;
+      esac ;;
+  esac
+}
+
+# oe_agent_unlisted_args <agent> <利用者の引数...> — 一覧に無い引数を1行1つで出す（何も出さなければ全部が一覧の引数）。
+#   利用者の引数だけを渡す（engine が自分で足す引数は対象にしない）。一覧に無い引数のあとに続く - で始まらない語は、値のことが
+#   多いので同じ行に並べる。空の引数は、出力が空にならないように '' と書く。
+oe_agent_unlisted_args() {
+  local agent="${1:-}" line="" cur
+  if [ "$#" -gt 0 ]; then shift; fi
+  if [ "$agent" = "codex" ]; then _oe_agent_codex_norm "$@"; set -- ${_OE_AGENT_CODEX_NARGS[@]+"${_OE_AGENT_CODEX_NARGS[@]}"}; fi
+  while [ "$#" -gt 0 ]; do
+    case "$agent" in
+      codex) _oe_agent_codex_safe_len "$#" "$1" "${2:-}" ;;
+      *) _oe_agent_claude_safe_len "$#" "$1" "${2:-}" ;;
+    esac
+    if [ "$_OE_AGENT_SAFE_LEN" -gt 0 ]; then
+      [ -z "$line" ] || printf '%s\n' "$line"
+      line=""; shift "$_OE_AGENT_SAFE_LEN"; continue
+    fi
+    cur="$1"; shift
+    [ -n "$cur" ] || cur="''"
+    case "$cur" in
+      -*) [ -z "$line" ] || printf '%s\n' "$line"
+          line="$cur" ;;
+      *) line="${line:+$line }$cur" ;;
+    esac
+  done
+  [ -z "$line" ] || printf '%s\n' "$line"
+}
 
 # --- 画面 ---
 # oe_agent_prompt_chars <agent> — 入力欄の行頭の記号（連結した文字列・正規表現の [] の中に置く）。

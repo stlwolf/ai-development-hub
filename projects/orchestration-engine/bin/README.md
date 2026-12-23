@@ -114,7 +114,14 @@ oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent <claude
 - `--label <#N|name>` … registry 登録ラベル（後で `oe-send <label>` で指す）
 - `--agent <name>` … 子として起こすエージェント（既定 `claude`）。`claude` の1行は `--agent` が無いときと同じ（受入 A-1）。`codex` は `codex --no-daemon -c check_for_update_on_startup=false --approve-for-me -c developer_instructions="…"` に、sandbox の権限（下の段落）を足して起こす（既定の引数は `lib/agent.sh`）
 - `--agent-arg <arg>` … 子の起動時に追加引数を渡す（repeatable）。`--claude-arg` は同じ意味の alias。codex で `-a`・`-s`・`--approve-for-me`・bypass・`--yolo` を渡すと既定の `--approve-for-me` は外れる（同時に指定できないため）
-- elevated の判定（承認ダイジェストが必須になる）: claude は `bypassPermissions`（`--dangerously-skip-permissions`・`--allow-dangerously-skip-permissions`・`--settings`（JSON の文字列もファイルのパスも、値を読まずに）・`--permission-mode bypassPermissions` のどれかがあれば、並びの順と大文字小文字によらず・#493）、codex は `--dangerously-bypass-approvals-and-sandbox`・`--yolo`・`-s danger-full-access`
+- elevated の判定（承認ダイジェストが必須になる）: `--elevated` の宣言があるか、`--agent-arg` で渡した引数に、下の表の「承認なしで渡せる引数」に無いものが1つでもあれば elevated にする（#493）。表の引数は、権限・hook・設定・実行するコマンドを変えないと確かめたものだけで、CLI があとから足した引数も、表に足すまでは承認を求める。どの引数が理由かは、`--print-approval` の「承認が要る引数」と exit 3 の案内に出る。engine が自分で足す引数（codex の既定の引数と sandbox の引数・`--brief` の `--add-dir`）は対象にしない。一覧の正本は `lib/agent.sh` の `oe_agent_unlisted_args`
+
+  | エージェント | 承認なしで渡せる引数 |
+  |---|---|
+  | claude | `--model`・`--effort`・`--name`（`-n`）・`--append-system-prompt`、値が `default`・`manual`・`plan`・`acceptEdits`・`auto`・`dontAsk` の `--permission-mode` |
+  | codex | `-m`・`--approve-for-me`、値が `on-request`・`never` の `-a`、値が `read-only`・`workspace-write` の `-s`、`-c` の `model`・`model_reasoning_effort`・`approval_policy`（値は `-a` と同じ）・`sandbox_mode`（値は `-s` と同じ）・`features.network_proxy.enabled=false` |
+
+- 承認が要る引数の例（claude）: `--allowedTools`・`--mcp-config`・`--plugin-dir`・`--settings`・`--setting-sources`・`--safe-mode`・`--dangerously-skip-permissions`・`--add-dir`（足したディレクトリの `.claude/` から skill・subagent・有効な plugin を読むため）・裸の語（サブコマンドにもなるため）。値を取る引数に値が無いか、値が `-` で始まるときも承認を求める
 - 承認ダイジェストは `agent` と `agent_args` を含む（claude の承認で codex を起こす差し替えは不一致で止まる）
 - tmux 内必須（`TMUX_PANE` から親ペイン取得、`PARENT_TMUX_PANE` を子へ継承）
 - 子ペインは**親ペイン基準で split** する（`tmux split-window -t "$TMUX_PANE"`）。親が別ウィンドウを active にしている間に委譲しても、子は親のウィンドウに生える（`-d` は focus 移動の抑止のみ・#203）

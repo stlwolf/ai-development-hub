@@ -57,10 +57,16 @@ usage: oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent 
                       承認のモードを指定したときは外す）・-c developer_instructions=… を付けて起こす
   --agent-arg <arg>   子の起動時に渡す追加引数（repeatable）。--claude-arg は同じ意味の alias。
                       例: --agent-arg --permission-mode --agent-arg auto
+                      安全と分かっている引数の一覧に無いものを1つでも渡すと elevated 扱い（#493）。一覧は
+                      claude が --model・--effort・--name（-n）・--append-system-prompt・--permission-mode（bypassPermissions 以外）、
+                      codex が -m・-a（on-request / never）・-s（read-only / workspace-write）・--approve-for-me と、
+                      -c の model・model_reasoning_effort・approval_policy・sandbox_mode（値は -a・-s と同じ）・
+                      features.network_proxy.enabled=false
   --reason <text>     承認パッケージに載せる理由（1行・#262 elevated 承認ハンドシェイク用）。
   --elevated          この子を elevated（本番 / 機微アクセス等）と宣言する。宣言すると実 spawn は
                       owner 承認済みダイジェスト（--approved-digest）を必須にする（無ければ exit 3）。
-                      bypassPermissions 子は宣言せずとも elevated 扱い。通常のローカル auto 委譲は対象外。
+                      bypassPermissions の子と、一覧に無い引数を渡した子は、宣言せずとも elevated 扱い。
+                      通常のローカル auto 委譲は対象外。
   --print-approval    spawn せず、正規化 argv のダイジェスト + owner 向け承認パッケージを印字。
                       elevated 子の spawn 前に owner 承認を取るのに使う（print は子を作らないので block されない）。
   --approved-digest <digest>
@@ -329,7 +335,7 @@ print_approval_package() {
   local digest pm task_summary is_elev="no" s_label s_task s_reason
   digest="$(compute_spawn_digest)" || { echo "oe-delegate: failed to compute the approval digest" >&2; exit 2; }
   pm="$(extract_permission_mode)"
-  { [[ -n "$ELEVATED" ]] || [[ "$pm" == "bypassPermissions" ]]; } && is_elev="yes"
+  { [[ -n "$ELEVATED" ]] || [[ "$pm" == "bypassPermissions" ]] || [[ -n "$UNLISTED_ARGS" ]]; } && is_elev="yes"
   task_summary="$TASK"
   [[ -n "$task_summary" ]] || task_summary="(brief 参照: ${BRIEF_ABS:-none})"
   s_label="$(_strip_cntrl "${LABEL:-(ラベル無し)}")"
@@ -339,6 +345,15 @@ print_approval_package() {
   local agent_line=""
   [[ "$AGENT" != "$OE_AGENT_DEFAULT" ]] && agent_line="  エージェント    : ${AGENT}
 "
+  # 一覧に無い引数の行も、あるときだけ出す（#493）。1行に1つ、値らしい語と一緒に並べる。
+  local unlisted_lines="" ua ua_head="  承認が要る引数  : "
+  if [[ -n "$UNLISTED_ARGS" ]]; then
+    while IFS= read -r ua; do
+      unlisted_lines="${unlisted_lines}${ua_head}$(_strip_cntrl "$ua")
+"
+      ua_head="                    "
+    done <<<"$UNLISTED_ARGS"
+  fi
   cat <<EOF
 ========================================================================
 [spawn 承認要求] elevated な子セッションを起動します。owner の承認をお願いします。
@@ -346,7 +361,7 @@ print_approval_package() {
   対象の子        : ${s_label}
 ${agent_line}  要求権限モード  : ${pm}
   elevated 宣言   : ${is_elev}
-  作業ディレクトリ: ${WORKSPACE}
+${unlisted_lines}  作業ディレクトリ: ${WORKSPACE}
   brief           : ${BRIEF_ABS:-(なし)}
   タスク          : ${s_task}
   理由            : ${s_reason}
@@ -366,18 +381,22 @@ ${agent_line}  要求権限モード  : ${pm}
 EOF
 }
 
+# 利用者の引数のうち、安全と分かっている引数の一覧に無いもの（1行1つ・#493）。engine が自分で足す引数は含めない。
+UNLISTED_ARGS="$(oe_agent_unlisted_args "$AGENT" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"})"
+
 # --print-approval: spawn せず承認パッケージを印字して終了（enforcement より前＝承認取得のため）。
 if [[ -n "$PRINT_APPROVAL" ]]; then
   print_approval_package
   exit 0
 fi
 
-# elevated 判定: 明示 --elevated、または権限無効化モード（bypassPermissions）。通常のローカル
-# auto 委譲は elevated ではない（owner: 通常委譲は不変）。auto + 本番アクセスは engine から
-# 検知できないため呼び出し側が --elevated を宣言する（skill が指示・分類器が二重ゲート）。
+# elevated 判定: 明示 --elevated、権限無効化モード（bypassPermissions）、または安全と分かっている引数の
+# 一覧に無い引数（#493・一覧は lib/agent.sh の oe_agent_unlisted_args）。通常のローカル auto 委譲は
+# elevated ではない（owner: 通常委譲は不変）。auto + 本番アクセスは engine から検知できないため
+# 呼び出し側が --elevated を宣言する（skill が指示・分類器が二重ゲート）。
 PERM_MODE="$(extract_permission_mode)"
 IS_ELEVATED=""
-{ [[ -n "$ELEVATED" ]] || oe_agent_mode_is_elevated "$PERM_MODE"; } && IS_ELEVATED=1
+{ [[ -n "$ELEVATED" ]] || oe_agent_mode_is_elevated "$PERM_MODE" || [[ -n "$UNLISTED_ARGS" ]]; } && IS_ELEVATED=1
 
 # codex の子は、報告の送信（oe send）を承認なしで sandbox の外へ出す実行ポリシーの規則に頼る（#562 DJ-3）。
 # 規則の無い環境でも起こすが、報告のたびに承認の要求に回ることを1行で知らせる（PR-2 の配布物が無い状態の制限）。
@@ -394,6 +413,10 @@ fi
 # elevated spawn は owner 承認済みダイジェストを必須にする（承認を経ず到達する迂回を塞ぐ・実装SO D3）。
 if [[ -n "$IS_ELEVATED" && -z "$APPROVED_DIGEST_SET" ]]; then
   echo "oe-delegate: elevated spawn には owner 承認済みダイジェストが必須 — 先に --print-approval で承認を取り、その --approved-digest を渡すこと" >&2
+  if [[ -n "$UNLISTED_ARGS" ]]; then
+    echo "oe-delegate: 次の引数は安全と分かっている引数の一覧に無いので、承認が要ります（一覧は oe-delegate --help）" >&2
+    while IFS= read -r _ua; do echo "    $(_strip_cntrl "$_ua")" >&2; done <<<"$UNLISTED_ARGS"
+  fi
   exit 3
 fi
 

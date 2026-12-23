@@ -235,8 +235,13 @@ printf '%s\n' '{"type":"session_meta","payload":{"id":"thread-test","source":"ex
 ck "複数の読み取れるログで source が一致しなければ拒む" "4" "$(rc_of source_without_zstd)"
 
 echo "[#493] claude: bypass に届く別の書き方も bypassPermissions と読み、elevated にする"
-# claude_elev <args...> — claude の子のモードを読み、elevated なら yes を出す
-claude_elev() { if oe_agent_mode_is_elevated "$(oe_agent_permission_mode claude "$@")"; then echo yes; else echo no; fi; }
+# agent_elev <agent> <args...> — oe-delegate と同じ2つの見方（モードが bypassPermissions か、安全な引数の一覧に無い引数があるか）で、
+#   elevated なら yes を出す
+agent_elev() {
+  if oe_agent_mode_is_elevated "$(oe_agent_permission_mode "$@")" || [ -n "$(oe_agent_unlisted_args "$@")" ]; then echo yes; else echo no; fi
+}
+claude_elev() { agent_elev claude "$@"; }
+codex_elev() { agent_elev codex "$@"; }
 BYPASS_JSON='{"permissions":{"defaultMode":"bypassPermissions"}}'
 printf '%s\n' "$BYPASS_JSON" > "$_TMP_DIR/bypass-settings.json"
 # 塞ぐ側: --settings は JSON の文字列でもファイルのパスでも、= でつないでも、中身を読まずに在るだけで elevated
@@ -265,9 +270,62 @@ ck "引数なしは default のまま" default "$(oe_agent_permission_mode claud
 ck "--model と --effort は default のまま" default "$(oe_agent_permission_mode claude --model opus --effort high)"
 ck "--permission-mode auto --add-dir は auto のまま" auto "$(oe_agent_permission_mode claude --permission-mode auto --add-dir /tmp/x)"
 ck "--permission-mode acceptEdits の表示は渡した値のまま" acceptEdits "$(oe_agent_permission_mode claude --permission-mode acceptEdits)"
-ck "--setting-sources は --settings と読まない" no "$(claude_elev --setting-sources user,project)"
+# 期待を no から yes に変えた（#493）: モードは bypassPermissions と読まないままだが、--setting-sources は利用者の「止める hook」を
+# 読ませない形で起こせるので、安全な引数の一覧に入れず承認を求める。
+ck "--setting-sources のモードは default のまま（--settings と読まない）" default "$(oe_agent_permission_mode claude --setting-sources user,project)"
+ck "--setting-sources は elevated" yes "$(claude_elev --setting-sources user,project)"
 ck "ほかの引数の値の中の文字（--settings・bypassPermissions）は読まない" no "$(claude_elev --append-system-prompt 'see --settings and bypassPermissions' --model bypassPermissions)"
 ck "--permission-mode plan は elevated でない" no "$(claude_elev --permission-mode plan)"
+
+echo "[#493] claude: 安全と分かっている引数の一覧に無い引数は elevated にする"
+# 確認なしで道具を走らせる・設定のコマンドを走らせる・止める hook を外す・読む設定を変える引数
+for a in "--allowedTools Bash" "--allowed-tools Bash" "--allowedTools=Bash" "--plugin-dir ./p" "--plugin-url https://example.invalid/p.zip" \
+  "--mcp-config ./m.json" "--permission-prompt-tool x" "--managed-settings {}" "--safe-mode" "--bare" "--agent x" "--agents {}" \
+  "--add-dir /tmp/x" "--add-dir=/tmp/x" "--tools default" "--system-prompt x" "--resume" "-r abc" "-c" "-p" "--remote-control" \
+  "--no-such-flag-yet" "--" "mcp" "plugin install x"; do
+  # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
+  ck "[$a] は elevated" yes "$(claude_elev $a)"
+done
+# 一覧の引数は、値を次の語で渡す形・= でつなぐ形・短い形のどれでも elevated にしない
+for a in "" "--model opus" "--model=opus" "--effort high" "--effort=high" "--name child" "--name=child" "-n child" \
+  "--append-system-prompt x" "--append-system-prompt=--settings" \
+  "--permission-mode default" "--permission-mode manual" "--permission-mode plan" "--permission-mode acceptEdits" "--permission-mode auto" \
+  "--permission-mode dontAsk" "--permission-mode=auto" "--effort high --permission-mode auto --model opus"; do
+  # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
+  ck "[$a] は elevated でない" no "$(claude_elev $a)"
+done
+ck "値は1つだけ読み飛ばす（--model opus の次の --allowedTools は見る）" yes "$(claude_elev --model opus --allowedTools Bash)"
+ck "値は1つだけ読み飛ばす（--model opus の次の位置引数は見る）" yes "$(claude_elev --model opus Bash)"
+ck "値が無い引数は elevated（engine が後ろに足す --add-dir を値に取るため）" yes "$(claude_elev --permission-mode auto --model)"
+ck "値が - で始まれば elevated（値か別の引数か分からないため）" yes "$(claude_elev --name --allowedTools)"
+ck "--permission-mode の知らない値は elevated" yes "$(claude_elev --permission-mode someNewMode)"
+ck "--permission-mode の値が無ければ elevated" yes "$(claude_elev --permission-mode)"
+ck "一覧の引数の名前の大文字小文字が違えば elevated（CLI の知らない引数）" yes "$(claude_elev --Model opus)"
+ck "-n に値をつなげた形は一覧に入れない" yes "$(claude_elev -nchild)"
+ck "空の引数は elevated" yes "$(claude_elev "")"
+ck "空の引数は '' と出す" "''" "$(oe_agent_unlisted_args claude --model opus "")"
+ck "一覧に無い引数を、値らしい語と一緒に1行1つで出す" $'--allowedTools Bash Edit\n--permission-mode bypassPermissions\n--mcp-config=./m.json' \
+  "$(oe_agent_unlisted_args claude --model opus --allowedTools Bash Edit --permission-mode bypassPermissions --effort high --mcp-config=./m.json)"
+ck "一覧の引数だけなら何も出さない" "" "$(oe_agent_unlisted_args claude --model opus --permission-mode auto)"
+
+echo "[#493] codex: 安全と分かっている引数の一覧に無い引数は elevated にする"
+for a in "--yolo" "--dangerously-bypass-approvals-and-sandbox" "--dangerously-bypass-hook-trust" "-s danger-full-access" "-sdanger-full-access" \
+  "-c sandbox_mode=danger-full-access" "-c mcp_servers.x.command=sh" "-c notify=[x]" "-c hooks.x=1" "-cnotify=[x]" "--config=notify=[x]" \
+  "-c sandbox_workspace_write.network_access=true" "-c features.network_proxy.enabled=true" "-c developer_instructions=x" "-c model" "-c" "-m" \
+  "-c approval_policy=other" "-a other" "--profile x" "-p x" "--enable x" "--add-dir /tmp/x" "--remote ws://127.0.0.1:1" "--no-such-flag-yet" "exec"; do
+  # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
+  ck "codex [$a] は elevated" yes "$(codex_elev $a)"
+done
+for a in "" "-m gpt-5" "-mgpt-5" "-m=gpt-5" "--model gpt-5" "--model=gpt-5" "-c model=gpt-5" "-cmodel=gpt-5" "--config=model=gpt-5" \
+  "-c model_reasoning_effort=high" "--config model_reasoning_effort=high" \
+  "-a never" "-anever" "-a on-request" "--ask-for-approval=on-request" "-s read-only" "-sworkspace-write" "--sandbox=workspace-write" \
+  "--approve-for-me" "-c approval_policy=never" "-c features.network_proxy.enabled=false"; do
+  # shellcheck disable=SC2086  # 利用者の引数を語に分けて渡す
+  ck "codex [$a] は elevated でない" no "$(codex_elev $a)"
+done
+ck "codex: TOML の引用符つきの値も同じに読む（一覧の値）" no "$(codex_elev -c 'model_reasoning_effort="high"' -c 'sandbox_mode = "workspace-write"')"
+ck "codex: TOML の引用符つきの値も同じに読む（danger-full-access）" yes "$(codex_elev -c 'sandbox_mode = "danger-full-access"')"
+ck "codex: 一覧に無い引数を1行1つで出す" $'-c notify=["sh"]\n--profile x' "$(oe_agent_unlisted_args codex -m gpt-5 '-cnotify=["sh"]' -a never --profile x)"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
