@@ -597,5 +597,25 @@ ck "2回目の読み取りの失敗のとき最初の1行は送らない" "no" "
 ck "2回目の読み取りの失敗の案内を出す" "yes" "$(grep -q 'Enter のあと子のペイン' "$_TMP_DIR/stderr.log" && echo yes || echo no)"
 unset OE_DELEGATE_TRUST_WAIT_SEC
 
+echo "[#446] 引数に UTF-8 として不正なバイトがあっても、引用した引数が空にならない"
+# macOS の sed は、UTF-8 のロケールで不正なバイトに当たると終了コード 1 で止まる。GNU の sed は止まらないので、
+# LC_ALL=C でないときだけ失敗する偽の sed で同じ止まり方を作る。
+real_sed="$(command -v sed)"
+mkdir -p "$_TMP_DIR/bsd-sed"
+cat > "$_TMP_DIR/bsd-sed/sed" <<EOF
+#!/usr/bin/env bash
+if [[ "\${LC_ALL:-}" != "C" && "\$*" == "s/'/"* ]]; then
+  cat > /dev/null
+  echo "sed: RE error: illegal byte sequence" >&2
+  exit 1
+fi
+exec "$real_sed" "\$@"
+EOF
+chmod +x "$_TMP_DIR/bsd-sed/sed"
+bad_task="$(printf "it's a\\377b")"
+bad_out="$(env -u LC_ALL PATH="$_TMP_DIR/bsd-sed:$PATH" bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "$bad_task" 2>/dev/null || true)"
+bad_want="$(printf " -- 'it'\\\\''s a\\377b'")"
+ck "不正なバイトと ' を含む task が、そのまま引用されて出る" "yes" "$(LC_ALL=C grep -aqF -- "$bad_want" <<< "$bad_out" && echo yes || echo no)"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]

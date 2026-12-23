@@ -16,17 +16,37 @@
 # 戻り値を返す（lib/envelope.sh と同じ global-return 規約）。呼び出し側は set -euo pipefail
 # 前提（各抽出は grep 不一致を `|| true` で吸収する）。
 
+# ファイルが UTF-8 として妥当なら 0 を返す。scripts/so-compare.sh の is_valid_utf8_file と同じ判定で、
+# macOS の iconv は妥当なファイルを不正と判定することがあるので使わない（理由は同じ関数の説明にある）。
+# perl が無い環境では、いままでどおり呼び出し元のロケールで読む（妥当とみなす）。
+_so_verdict_is_utf8() {
+  command -v perl >/dev/null 2>&1 || return 0
+  # shellcheck disable=SC2016  # perl の変数で、シェルに展開させない
+  perl -e 'open my $fh, "<:raw", $ARGV[0] or exit 0; local $/; my $d = <$fh> // ""; exit(utf8::decode($d) ? 0 : 1)' "$1"
+}
+
 # #515: 有効なVERDICTが1件の場合だけ、その判定と続く最初のREASONを採る。
 # 認識するtokenは従来のgrepと同じ。awk -vには行番号だけを渡すことで、
 # 理由のバックスラッシュ等をawkに再解釈させない。placeholderは件数に含めず、
 # 次のVERDICTラベル（未記入の例も含む）が出たら理由を読む範囲を閉じる。
+#
+# #446: 出力に UTF-8 として不正なバイトが混じると、UTF-8 のロケールでは grep がファイル全体をバイナリと
+# みなすか、cut と awk が止まり、書いてある判定を数えられない。そのファイルだけ LC_ALL=C で読み直す。
+# C ではバイト列をそのまま扱うので、日本語の文字も単語の区切りと数えてしまい、`survivedではない` を survived と
+# 読む。持ちこたえた側へ誤るのを避けるため、このときの survived は、直後が行末・空白・ASCII の記号のときだけ数える。
 _so_verdict_extract() {
   local f="$1" field="$2" numbers result
+  local token='(refuted|survived)\b'
+  local -a c_locale=()
   numbers=""
   if [[ -s "$f" ]]; then
-    numbers="$(grep -niE '^[[:space:]]*VERDICT:[[:space:]]*(refuted|survived)\b' "$f" | cut -d: -f1 | tr '\n' ' ' || true)"
+    if ! _so_verdict_is_utf8 "$f"; then
+      c_locale=(env LC_ALL=C)
+      token='(refuted\b|survived([[:space:]]|[[:punct:]]|$))'
+    fi
+    numbers="$(${c_locale[@]+"${c_locale[@]}"} grep -a -niE "^[[:space:]]*VERDICT:[[:space:]]*${token}" "$f" | LC_ALL=C cut -d: -f1 | tr '\n' ' ' || true)"
   fi
-  if [[ -s "$f" ]] && result="$(awk -v lines="$numbers" -v field="$field" '
+  if [[ -s "$f" ]] && result="$(${c_locale[@]+"${c_locale[@]}"} awk -v lines="$numbers" -v field="$field" '
       BEGIN {
         count = lines ~ /^ *$/ ? 0 : split(lines, positions, " ")
         target = positions[1] + 0
@@ -119,15 +139,16 @@ so_verdict_collect_lanes() {
     # #448: metaの劣化を本文のVERDICTで上書きしない。新しい観測キーだけを
     # 消費し、キーの無い旧metaの一般的な判定は変えない。
     # #516: 同じ理由で、終了コードとタイムアウト状態も本文より先に見る。
+    # LC_ALL=C で読む（#446）。macOS の sed は不正なバイトの行で止まり、その先のキーを「無い」と読ませる。
     tool_status=""
     timeout_status=""
     exit_code=""
     attempt_state=""
     if [[ -f "$meta_file" ]]; then
-      tool_status="$(sed -n 's/^tool_status=//p' "$meta_file")"
-      timeout_status="$(sed -n 's/^timeout_status=//p' "$meta_file")"
-      exit_code="$(sed -n 's/^exit_code=//p' "$meta_file")"
-      attempt_state="$(sed -n 's/^attempt_state=//p' "$meta_file")"
+      tool_status="$(LC_ALL=C sed -n 's/^tool_status=//p' "$meta_file")"
+      timeout_status="$(LC_ALL=C sed -n 's/^timeout_status=//p' "$meta_file")"
+      exit_code="$(LC_ALL=C sed -n 's/^exit_code=//p' "$meta_file")"
+      attempt_state="$(LC_ALL=C sed -n 's/^attempt_state=//p' "$meta_file")"
     fi
     if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
       abnormal="道具の障害または観測不能のため通常SOには数えません"

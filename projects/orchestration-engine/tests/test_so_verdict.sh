@@ -73,5 +73,29 @@ check_meta_lane attempt-finished $'tool=codex\nattempt=1\nattempt_state=finished
 check_meta_lane before-aggregate $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\n' $'VERDICT: survived\nREASON: fine\n' error 'timeout_partial'
 so_verdict_aggregate refuted survived
 ck '#516 abnormal lane cannot survive' refuted "$SO_VERDICT_VERDICT"
+# #446: 不正な UTF-8 のバイトがあっても、書いてある判定を数える。UTF-8 のロケールでだけ起きるので、在るものを探して使う。
+UTF8_LOCALE="$(locale -a 2>/dev/null | LC_ALL=C grep -iE '^(C|en_US|ja_JP)\.utf-?8$' | head -1 || true)"
+check_bytes() {
+  local label="$1" body="$2" verdict="$3" loc
+  # shellcheck disable=SC2059  # body は \377 などの書式を展開させる固定の文字列
+  printf "$body" > "$FILE"
+  for loc in C ${UTF8_LOCALE:+"$UTF8_LOCALE"}; do
+    ck "#446 $label verdict ($loc)" "$verdict" "$(LC_ALL="$loc" so_verdict_extract_verdict "$FILE")"
+  done
+}
+if [[ -n "$UTF8_LOCALE" ]]; then
+  check_bytes 'invalid byte right after refuted' 'VERDICT: refuted\377\nREASON: defect\n' refuted
+  check_bytes 'invalid byte in the reason'       'VERDICT: refuted\nREASON: de\377fect\n' refuted
+  check_bytes 'invalid byte before the verdict'  'log \377\nVERDICT: survived\nREASON: fine\n' survived
+  check_bytes 'invalid byte right after survived' 'VERDICT: survived\377\nREASON: fine\n' unknown
+  check_bytes 'negated survived with an invalid byte' 'log \377\nVERDICT: survivedではない\nREASON: x\n' unknown
+  check_bytes 'survived with a trailing note and an invalid byte' 'log \377\nVERDICT: survived (partial)\nREASON: x\n' survived
+  # 妥当な UTF-8 のファイルの読み方は変えない。
+  printf 'VERDICT: refuted。\nREASON: 理由の文\n' > "$FILE"
+  ck '#446 valid UTF-8 verdict' refuted "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_verdict "$FILE")"
+  ck '#446 valid UTF-8 reason' '理由の文' "$(LC_ALL="$UTF8_LOCALE" so_verdict_extract_reason "$FILE")"
+else
+  echo 'SKIP: #446 の検査は UTF-8 のロケールが無いので飛ばした'
+fi
 echo "=== so_verdict: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]
