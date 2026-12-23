@@ -235,6 +235,7 @@ wez_cmd_notify() {
   local socket exit_code=0
   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
   if [[ $exit_code -ne 0 ]]; then
+    _wez_warn_stale_env_socket "notify: " "$opt_socket" ""
     case $exit_code in
       "${WEZ_EXIT_NO_WEZTERM}")
         wez_error "notify: wezterm is not installed" ;;
@@ -252,11 +253,12 @@ wez_cmd_notify() {
   fi
 
   if ! wez_verify_connection "$socket" >/dev/null; then
+    _wez_warn_stale_env_socket "notify: " "$opt_socket" ""
     wez_error "notify: socket connection failed"
     return "${WEZ_EXIT_CONN_FAIL}"
   fi
 
-  export WEZTERM_UNIX_SOCKET="$socket"
+  _wez_use_socket "notify" "$opt_socket" "$socket" "${opt_pane_id:+notify --pane-id}" || return $?
 
   # --- Resolve pane ---
 

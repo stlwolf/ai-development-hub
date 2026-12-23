@@ -210,6 +210,20 @@ ck "記録に新 pane 9 が書かれる"          "9"   "$(rec_get pane_id)"
 ck "pane の呼び出しはすべて --socket <実体のパス>（初回）" "0" "$(pane_lines_without_socket "$log" "$S100")"
 
 # ----------------------------------------------------------------------------
+# [1b] 接続先が WEZTERM_UNIX_SOCKET と違うとき（古い変数から自動検出に戻ったとき・#431）は、
+#      WEZTERM_PANE が別の GUI の番号なので、activate しない。同じ GUI への symlink なら activate する。
+# ----------------------------------------------------------------------------
+echo "[1b] WEZTERM_UNIX_SOCKET と接続先の一致で、元のペインへ戻すかを決める（#431）"
+for c in "gui-sock-999:no:無いソケット" "gui-sock-200:no:別の GUI のソケット" "gui-sock-100:yes:同じソケット" "default-org:yes:同じソケットへの symlink"; do
+  IFS=: read -r name want label <<< "$c"
+  reset_state; reset_logs
+  rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/$name" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+  log="$(wez_log)"
+  ck "変数が${label}: rc=0" "0" "$rc"
+  ck "変数が${label}: source(3) への activate" "$want" "$(has_sub "$log" 'activate 3')"
+done
+
+# ----------------------------------------------------------------------------
 # [2] 注入: メタ文字名 'a$(whoami).md' が **argv 要素**として渡る（shell 非経由・%q 不要）。
 #     argv-spawn では送信文字列を一切組まないため、path は `wez pane split … -- glow -p --
 #     <path>` の引数としてリテラルに渡る。受信シェルで再トークナイズされないので注入面が無い。

@@ -824,6 +824,7 @@ wez_cmd_pane() {
   local socket exit_code=0
   socket=$(wez_discover_socket "$opt_socket") || exit_code=$?
   if [[ $exit_code -ne 0 ]]; then
+    _wez_warn_stale_env_socket "pane: " "$opt_socket" ""
     case $exit_code in
       "${WEZ_EXIT_NO_WEZTERM}")
         wez_error "pane: wezterm is not installed"
@@ -843,11 +844,16 @@ wez_cmd_pane() {
   fi
 
   if ! wez_verify_connection "$socket" >/dev/null; then
+    _wez_warn_stale_env_socket "pane: " "$opt_socket" ""
     wez_error "pane: socket connection failed"
     return "${WEZ_EXIT_CONN_FAIL}"
   fi
 
-  export WEZTERM_UNIX_SOCKET="$socket"
+  local pane_op=""
+  case "$subcmd" in
+    split|send|capture|kill|activate) pane_op="pane ${subcmd}" ;;
+  esac
+  _wez_use_socket "pane" "$opt_socket" "$socket" "$pane_op" || return $?
 
   # Stage 2: dispatch to subcommand
   case "$subcmd" in

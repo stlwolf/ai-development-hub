@@ -162,6 +162,11 @@ _oe_viewer_spawn() {
     return 2
   fi
   # #111: split は新ペインへ focus を奪うため、作業ペインへ focus を戻す（best-effort）。
+  # WEZTERM_PANE は WEZTERM_UNIX_SOCKET と同じ GUI の番号なので、接続先がそれと違うときは使わない
+  # （起動し直した WezTerm の、関係の無いペインへ focus を移さない・#431）。
+  if [[ -n "${WEZTERM_UNIX_SOCKET:-}" && "$socket" != "$WEZTERM_UNIX_SOCKET" && ! "$socket" -ef "$WEZTERM_UNIX_SOCKET" ]]; then
+    source_pane=""
+  fi
   if [[ -n "$source_pane" && "$source_pane" =~ ^[0-9]+$ ]]; then
     wez pane --socket "$socket" activate "$source_pane" 2>/dev/null || true
   fi
