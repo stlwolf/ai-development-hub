@@ -414,7 +414,7 @@ rubric: exploration
 rc=0; err_out="$("$REFUTE" --claim "$DOC_NOCLOSE" 2>&1 >/dev/null)" || rc=$?
 ck "閉じ --- 欠落 → exit 2" "2" "$rc"
 ck "エラーメッセージに closing '---' 欠落" "yes" \
-  "$(printf '%s' "$err_out" | grep -qF "no closing '---'" && echo yes || echo no)"
+  "$(grep -qF "no closing '---'" <<< "$err_out" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
 # [17] Fix 3: lane stdout 末尾にプロンプト例プレースホルダを含んでも実 verdict を拾う

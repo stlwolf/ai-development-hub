@@ -71,8 +71,8 @@ export PATH="$STUB:$PATH" OE_HANDOFF_TMUX="$STUB/tmux" GH_PRS=""
 
 PASS=0; FAIL=0
 ck()  { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; printf '%s\n' "$2" | head -8 | sed 's/^/      got| /'; FAIL=$((FAIL+1)); fi; }
-nck() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; printf '%s\n' "$2" | head -8 | sed 's/^/      got| /'; FAIL=$((FAIL+1)); fi; }
+nck() { if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 
 lib() { ( set +e
   # shellcheck source=../lib/lease.sh
@@ -304,7 +304,7 @@ for at in 2 3w 3c 3 4 5; do
 done
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
 rn as_c "$W2" delta "$C_BOARD"
-ck  "別の名前の打ち直しも戻して止まる" "1:yes" "$RC:$(printf '%s' "$OUT" | grep -qF 'もとの名前に戻しました' && echo yes || echo no)"
+ck  "別の名前の打ち直しも戻して止まる" "1:yes" "$RC:$(grep -qF 'もとの名前に戻しました' <<< "$OUT" && echo yes || echo no)"
 ck  "別の名前の打ち直しのあとも前の写しと同じ" "$S2" "$(snap "$W2/.oe" "$LC" %30 sid-c)"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=rb as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?

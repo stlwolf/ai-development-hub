@@ -23,7 +23,7 @@ export CODEX_HOME="$_TMP/codex-home"
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 
 # 拒否経路を1つ走らせ、exit code と stderr を返す
 run_reject() {
@@ -56,7 +56,7 @@ run_reject "$SO" --codex-only -o "$_TMP/o6" -c "$OK_CTX" "問い"
 ck  "exit 4" "4" "$RC"
 ckc "型" "$OUT" "invalid:ambiguous-args -c"
 ncc_msg="プロンプトが指定されていません"
-if printf '%s' "$OUT" | grep -qF -- "$ncc_msg"; then
+if grep -qF -- "$ncc_msg" <<< "$OUT"; then
   echo "  FAIL: 原因の分からないメッセージで終わっている"; FAIL=$((FAIL+1))
 else
   echo "  PASS: なぜそうなったかを名指ししている"; PASS=$((PASS+1))

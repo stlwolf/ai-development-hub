@@ -42,7 +42,7 @@ EOF
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
 ckc() { # contains: <desc> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+  if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 ckn() { # not contains: <desc> <haystack> <needle>
   if grep -qF -- "$3" <<< "$2"; then echo "  FAIL: $1 (unexpected [$3])"; FAIL=$((FAIL+1)); else echo "  PASS: $1"; PASS=$((PASS+1)); fi; }
 run() { env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" bash "$OE_ACTIVITY" "$@"; }
@@ -279,7 +279,7 @@ mkdir -p "$_TMP_DIR/rawtag"
 } > "$_TMP_DIR/rawtag/oe-events.jsonl"
 RT="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/rawtag" bash "$OE_ACTIVITY" --timeline)"
 ckc "read: tag neutralized (< invoke)" "$RT" "< invoke"
-if printf '%s' "$RT" | grep -qF '<invoke'; then echo "  FAIL: raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: raw <invoke 除去"; PASS=$((PASS+1)); fi
+if grep -qF '<invoke' <<< "$RT"; then echo "  FAIL: raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: raw <invoke 除去"; PASS=$((PASS+1)); fi
 _BOXC="$(printf '\342\224\200')"
 if printf '%s' "$RT" | LC_ALL=C grep -qF "$_BOXC"; then echo "  FAIL: box-drawing 残存"; FAIL=$((FAIL+1)); else echo "  PASS: box-drawing 除去"; PASS=$((PASS+1)); fi
 ckc "read: 周辺テキスト BOX 残存" "$RT" "BOX"
@@ -318,7 +318,7 @@ for _view in overview inbox timeline; do
     fi
   done
   ckc "$_view: label の tag を無害化（< invoke）" "$LC_OUT" "< invoke"
-  if printf '%s' "$LC_OUT" | grep -qF '<invoke'; then echo "  FAIL: $_view: label の raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: $_view: label の raw <invoke 除去"; PASS=$((PASS+1)); fi
+  if grep -qF '<invoke' <<< "$LC_OUT"; then echo "  FAIL: $_view: label の raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: $_view: label の raw <invoke 除去"; PASS=$((PASS+1)); fi
   ckc "$_view: 子 label の周辺テキスト kid 残存" "$LC_OUT" "kid"
   ckc "$_view: preview が残る" "$LC_OUT" "LBL-REPORT"
 done

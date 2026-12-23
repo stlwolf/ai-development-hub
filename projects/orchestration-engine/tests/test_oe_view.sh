@@ -169,10 +169,10 @@ wez_log()  { cat "$_TMP_DIR/logs/wez.log"  2>/dev/null; }
 glow_log() { cat "$_TMP_DIR/logs/glow.log" 2>/dev/null; }
 open_log() { cat "$_TMP_DIR/logs/open.log" 2>/dev/null; }
 bat_log()  { cat "$_TMP_DIR/logs/bat.log"  2>/dev/null; }
-has_line() { printf '%s\n' "$1" | grep -qF -- "$2" && echo yes || echo no; }
+has_line() { grep -qF -- "$2" <<< "$1" && echo yes || echo no; }
 # has_sub <log> <sub と引数> — `wez pane [--socket <S>] <sub と引数>` の行があるか（#509 で
 # すべての pane の呼び出しに --socket が付くので、付いていても付いていなくても数える）。
-has_sub() { printf '%s\n' "$1" | grep -qE -- "^pane( --socket [^ ]+)? $2( |\$)" && echo yes || echo no; }
+has_sub() { grep -qE -- "^pane( --socket [^ ]+)? $2( |\$)" <<< "$1" && echo yes || echo no; }
 # pane_lines_without_socket <log> <S> — `--socket <S>` を付けずに呼んだ pane の行の数。
 pane_lines_without_socket() {
   printf '%s\n' "$1" | grep -E '^pane ' | grep -cvF -- "pane --socket $2 " || true
@@ -226,7 +226,7 @@ ck "rc=0" "0" "$rc"
 split_line="$(printf '%s\n' "$log" | grep -E '^pane( --socket [^ ]+)? split ' || true)"
 # shellcheck disable=SC2016  # 単一引用は grep -F のリテラルパターン（展開させない）
 ck "split 行に 'a\$(whoami).md' が argv で渡る" "yes" \
-  "$(printf '%s\n' "$split_line" | grep -qF 'a$(whoami).md' && echo yes || echo no)"
+  "$(grep -qF 'a$(whoami).md' <<< "$split_line" && echo yes || echo no)"
 # 送信文字列を組む経路（pane send）が存在しないこと＝再トークナイズ面が無いことの証跡。
 ck "pane send は呼ばれない（注入面なし）" "no" "$(has_sub "$log" 'send')"
 

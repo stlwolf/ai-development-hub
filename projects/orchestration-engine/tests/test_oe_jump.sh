@@ -103,7 +103,7 @@ ck() {
 reset_logs() { rm -f "$_TMP_DIR/logs/tmux.log"; }
 reset_record() { rm -rf "$OE_JUMP_STATE_DIR"; }
 tmux_log() { cat "$_TMP_DIR/logs/tmux.log" 2>/dev/null; }
-has_line() { printf '%s\n' "$1" | grep -qF -- "$2" && echo yes || echo no; }
+has_line() { grep -qF -- "$2" <<< "$1" && echo yes || echo no; }
 fixture_142() { printf '{"name":"#142"}\n' > "${OE_PANE_ISSUE_DIR}/12345__5"; }  # key 12345_%5
 rm_fixture_142() { rm -f "${OE_PANE_ISSUE_DIR}/12345__5"; }
 
