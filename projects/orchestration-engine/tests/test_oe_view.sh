@@ -402,6 +402,17 @@ ck "呼び出し元: rc=0"          "0"   "$rc"
 ck "呼び出し元: kill されない" "no"  "$(has_sub "$log" 'kill')"
 ck "呼び出し元: 新しい viewer を開く" "yes" "$(has_sub "$log" 'split')"
 
+echo "[4h2] 番号は同じだが、WEZTERM_PANE が別の GUI の番号（古い変数）→ 呼び出し元ではないので kill する（#431）"
+all_shims_on; reset_state; reset_logs; reset_mocks
+write_rec "$(good_rec 3 "$S100" "$T1")"
+export MOCK_PANE_LIST_JSON='[{"pane_id":3,"is_active":true}]'
+export MOCK_SPLIT_PANE_ID="9"
+rc=0; WEZTERM_UNIX_SOCKET="$SOCK_DIR/gui-sock-999" "$VIEW" -- "$MD_IN_ROOT" >/dev/null 2>&1 || rc=$?
+log="$(wez_log)"
+ck "古い変数: rc=0"             "0"   "$rc"
+ck "古い変数: viewer 3 を kill" "yes" "$(has_sub "$log" 'kill 3')"
+ck "古い変数: activate しない"  "no"  "$(has_sub "$log" 'activate')"
+
 echo "[4i] wez discover が失敗する → kill も split もせず rc 2"
 all_shims_on; reset_state; reset_logs; reset_mocks
 write_rec "$(good_rec 7 "$S100" "$T1")"

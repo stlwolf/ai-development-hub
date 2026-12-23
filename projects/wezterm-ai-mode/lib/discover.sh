@@ -107,12 +107,21 @@ _wez_use_socket() {
   local pane_op="$4"
 
   if _wez_env_socket_differs "$resolved"; then
+    local hint="Run 'unset WEZTERM_UNIX_SOCKET WEZTERM_PANE' or pass --socket ${resolved}, then look up the pane id with 'wez pane list'."
+    if [[ "$pane_op" == "layout apply" ]]; then
+      # The root pane comes only from WEZTERM_PANE, so clearing it is not enough.
+      hint="Look up the root pane id with 'wez pane --socket ${resolved} list', then run 'export WEZTERM_UNIX_SOCKET=${resolved} WEZTERM_PANE=<id>' and retry."
+    fi
     if [[ -z "$explicit_socket" && -n "$pane_op" ]]; then
       wez_error "${pane_op}: WEZTERM_UNIX_SOCKET is stale or unusable (${WEZTERM_UNIX_SOCKET}); not falling back to ${resolved}, because pane ids from another WezTerm would hit an unrelated pane"
-      printf '%s\n' "Run 'unset WEZTERM_UNIX_SOCKET WEZTERM_PANE' or pass --socket ${resolved}, then look up the pane id with 'wez pane list'." >&2
+      printf '%s\n' "$hint" >&2
       return "${WEZ_EXIT_NOT_FOUND}"
     fi
     _wez_warn_stale_env_socket "${name}: " "$explicit_socket" "$resolved"
+    if [[ "$pane_op" == "layout apply" && -n "${WEZTERM_PANE:-}" ]]; then
+      wez_warn "${pane_op}: ignoring WEZTERM_PANE=${WEZTERM_PANE}, because it belongs to WEZTERM_UNIX_SOCKET (${WEZTERM_UNIX_SOCKET}), not to ${resolved}"
+      printf '%s\n' "$hint" >&2
+    fi
     unset WEZTERM_PANE
   fi
   export WEZTERM_UNIX_SOCKET="$resolved"

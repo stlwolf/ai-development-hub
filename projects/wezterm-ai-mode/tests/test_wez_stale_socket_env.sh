@@ -215,9 +215,11 @@ expect_fallback "dead socket file in socket dir: wez pane list picks the live so
 # ============================================================
 # expect_refused <name> <古い値> <見つかったソケット>
 # 直前の run_wez が exit 1 で止まり、mock に操作が1つも届かず、stderr に変数の名前・古い値・
-# 見つかったソケット・直し方（unset）が出ていることを見る。
+# 見つかったソケット・直し方が出ていることを見る。直し方は、起点のペインを WEZTERM_PANE からしか
+# 取らない layout apply だけ、両方の変数を入れ直す形である。
 expect_refused() {
-  local name="$1" stale="$2" found="$3"
+  local name="$1" stale="$2" found="$3" recover="unset WEZTERM_UNIX_SOCKET WEZTERM_PANE"
+  [[ "$name" != *"layout apply"* ]] || recover="export WEZTERM_UNIX_SOCKET=$found WEZTERM_PANE="
   if [[ "$RC" -ne 1 ]]; then
     fail "$name: expected exit 1 (refused), got $RC (stderr: $ERR)"
     return
@@ -226,7 +228,7 @@ expect_refused() {
     fail "$name: an operation reached another GUI: $(cat "$OPS_LOG")"
     return
   fi
-  if [[ "$ERR" != *"$stale"* || "$ERR" != *"$found"* || "$ERR" != *"unset WEZTERM_UNIX_SOCKET WEZTERM_PANE"* ]]; then
+  if [[ "$ERR" != *"$stale"* || "$ERR" != *"$found"* || "$ERR" != *"$recover"* ]]; then
     fail "$name: stderr must name the stale path, the found socket and how to recover (stderr: $ERR)"
     return
   fi
@@ -261,6 +263,23 @@ if [[ "$RC" -eq 0 && "$(cat "$OPS_LOG")" == "kill-pane --pane-id 1 "* ]]; then
   ok "explicit --socket: kill with an explicit pane id is allowed"
 else
   fail "explicit --socket: kill expected to reach the named GUI (rc=$RC ops: $(cat "$OPS_LOG") stderr: $ERR)"
+fi
+
+# layout apply は、--socket だけでは起点のペインが決まらず exit 3 で止まる。直し方が出て、
+# そのとおりに両方の変数を入れ直すと通る
+if command -v jq >/dev/null 2>&1; then
+  run_wez "$STALE" layout --socket "$LIVE" apply parent-children
+  if [[ "$RC" -eq 3 && ! -s "$OPS_LOG" && "$ERR" == *"export WEZTERM_UNIX_SOCKET=$LIVE WEZTERM_PANE="* ]]; then
+    ok "explicit --socket: layout apply tells how to name the root pane"
+  else
+    fail "explicit --socket: layout apply expected exit 3 and how to recover (rc=$RC ops: $(cat "$OPS_LOG") stderr: $ERR)"
+  fi
+  run_wez "$LIVE" layout apply parent-children
+  if [[ "$RC" -eq 0 && "$(cat "$OPS_LOG")" == *"split-pane"*"--pane-id 1 "* ]]; then
+    ok "recovered variables: layout apply starts from the named root pane"
+  else
+    fail "recovered variables: layout apply expected to split pane 1 (rc=$RC ops: $(cat "$OPS_LOG") stderr: $ERR)"
+  fi
 fi
 
 # 2d) --socket が、変数のソケットへの symlink のとき（WezTerm は gui-sock-<番号> への symlink を置く）は

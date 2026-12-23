@@ -30,7 +30,7 @@ Accepted（2026-12-23 に owner が、#431 のコメントに並べた3案から
 | `wez discover`・`wez pane list`・`wez notify`（`--pane-id` なし） | 警告を stderr に出して、自動検出に戻る |
 | `wez pane split`・`send`・`capture`・`kill`・`activate`、`wez notify --pane-id`、`wez layout apply` | 自動検出に戻らず、exit 1 で止まる。原因の変数・見つかったソケット・直し方を stderr に出す |
 
-- `--socket` の明示は変えない。失敗したら、自動検出に戻らずに即エラーにする。名指しした接続先では、番号を使う操作も通る。
+- `--socket` の明示は変えない。失敗したら、自動検出に戻らずに即エラーにする。名指しした接続先では、番号を使う操作も通る。ただし `layout apply` は、起点のペインを `WEZTERM_PANE` からしか取らないので、2つの変数を両方入れ直す必要がある（止まるときに、その形を出す）。
 - つなぐソケットが変数と違うときは、`WEZTERM_PANE` を捨てる（自動検出に戻ったときと、`--socket` で別の WezTerm を名指ししたとき）。
 
 ## コンテキスト
@@ -53,6 +53,6 @@ ADR-002 は、`--socket` と `WEZTERM_UNIX_SOCKET` を同じ「明示の指定�
 
 - 変数のソケットが応答するときは、`wezterm cli list` を1回多く呼ぶ（応答を見てから使うため）。
 - `wez_discover_socket` は黙ったままにする（discover の「ライブラリの関数は stderr に出さない」決まり）。警告と、番号を使う操作を止める判定は、CLI の側の `_wez_use_socket` と `_wez_warn_stale_env_socket` が持つ。`wez discover --quiet` と `--json` では警告を出さない。
-- `wez discover` が古い変数でも成功するようになるので、その結果を `--socket` で渡す `oe-view` も動くようになる。`oe-view` が最後に元のペインへ focus を戻すところは、接続先が変数と違うときは飛ばす（番号が古いため）。
+- `wez discover` が古い変数でも成功するようになるので、その結果を `--socket` で渡す `oe-view` も動くようになる。`oe-view` は、接続先が変数と違うときは `WEZTERM_PANE` を呼び出し元のペインとみなさない（番号が古いため）。最後に元のペインへ focus を戻すところは飛ばし、前の viewer を閉じるかの判定でも使わない。
 - WezTerm が2つ以上動いているときは、自動検出が新しいほうを選ぶ。`notify` の通知は、そちらに出る。選んだソケットは警告に出る。
 - 検証は `tests/test_wez_stale_socket_env.sh`（mock の `wezterm` と、本物の Unix ソケットのファイルを使う）。実物の WezTerm では、この文書を書いた時点では確かめていない。
