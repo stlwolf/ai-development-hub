@@ -52,8 +52,11 @@ _oe_send_inputline() {
 #   入力欄行にプレースホルダでない既存内容があれば 0。空 or 補完の文（claude: `Try "..."` / codex:
 #   `Ask Codex to do anything`）は 1。plain capture では色が落ちるためプレースホルダ判定はヒューリスティック（best-effort）。
 _oe_send_has_content() {
-  local line="$1" chars ph
+  local line="$1" chars ph nbsp=$'\302\240'
   chars="$(_oe_send_prompt_chars)"
+  # Claude Code の空の入力欄は、記号のあとが半角の空白でなく U+00A0 である（#490）。GNU の sed の [[:space:]] は
+  # U+00A0 を含まないので、先に半角の空白へ替える（替えないと、空の入力欄を「内容あり」と読んで finalize が働かない）。
+  line="${line//$nbsp/ }"
   # 行頭の空白と入力欄の記号を外す（記号は宛先のエージェントの集合のどれか1文字）。
   line="$(printf '%s' "$line" | sed "s/^[[:space:]]*[${chars}]//; s/^[[:space:]]*//; s/[[:space:]]*$//")"
   [[ -n "$line" ]] || return 1
@@ -66,6 +69,98 @@ _oe_send_has_content() {
     case "$line" in 'Try "'*) return 1 ;; esac
   fi
   return 0
+}
+
+# _oe_send_screen_state <色つきの capture（capture-pane -p -e）>
+#   宛先の Claude Code の画面が、いま1行を受け取れる形かを見分けて、次のどれかを stdout に返す（#486・#490）。
+#     empty    入力欄が空（薄い字の候補や補完の文だけのときも空）
+#     draft    入力欄に書きかけがある
+#     dialog   選択の問い（AskUserQuestion）や許可の確認が開いている
+#     unknown  どれとも言えない（❯ が無い・Claude Code でない画面など）
+#   見分け方（2.1.356 の画面で確かめた）:
+#     - 最後の ❯ の行を見る。過去の発話も ❯ で始まるが、入力欄と選択肢はそれより下に出る。
+#     - すぐ上が罫線なら入力欄である。中身は、次の罫線までの行から、薄い字（SGR 2）を除いて数える。候補の1文字目は
+#       カーソルと重なって反転（SGR 7）だけになるので、すぐあとに薄い字が続く反転の1文字も除く。
+#     - 下に「esc to cancel」があるか、罫線の下でない ❯ のあとが番号（`1.`）なら、選択肢である。
+#   言い切れる根拠があるときだけ dialog・draft にする。画面の形が変わったときは unknown になり、いままでどおり送る。
+_oe_send_screen_state() {
+  # 色の指定は次の行へ続くことがあるので、行ごとに切らず awk 1つで画面を通して読む。
+  printf '%s\n' "$1" | LC_ALL=C awk -v nbsp=$'\302\240' '
+    function trim(s) { gsub(nbsp, " ", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function sgr(params,   p, n, i) {
+      n = split(params, p, ";")
+      if (n == 0) { dim = 0; rev = 0 }
+      for (i = 1; i <= n; i++) {
+        if (p[i] == 38 || p[i] == 48 || p[i] == 58) i += (p[i+1] == 2) ? 4 : 2   # 色の番号（引数の 2 や 7）を読み飛ばす
+        else if (p[i] == "" || p[i] == 0) { dim = 0; rev = 0 }
+        else if (p[i] == 2) dim = 1
+        else if (p[i] == 22) dim = 0
+        else if (p[i] == 7) rev = 1
+        else if (p[i] == 27) rev = 0
+      }
+    }
+    function add(s) {
+      if (s == "") return
+      all = all s
+      if (dim) { held = ""; return }
+      solid = solid held; held = ""
+      if (rev) held = s; else solid = solid s
+    }
+    {
+      all = ""; solid = ""; held = ""
+      n = split($0, seg, "\033")
+      add(seg[1])
+      for (k = 2; k <= n; k++) {
+        if (match(seg[k], /^\[[0-9;:]*m/)) { sgr(substr(seg[k], 2, RLENGTH - 2)); add(substr(seg[k], RLENGTH + 1)) }
+        else if (index(seg[k], "\\") == 1) add(substr(seg[k], 2))   # ハイパーリンク（ESC ]8;…）の終わりのあとの文字
+      }
+      solid = solid held
+      line = trim(all); rule = (index(line, "──────────") == 1)
+      if (index(line, "❯") == 1) {
+        hit = 1; boxed = above; closed = 0; cancel = 0; more = ""
+        body = trim(solid); sub(/^❯/, "", body); body = trim(body)
+      } else if (hit) {
+        if (rule) closed = 1
+        else if (!closed) more = more trim(solid)
+        if (index(tolower(line), "esc to cancel") > 0) cancel = 1
+      }
+      above = rule
+    }
+    END {
+      if (!hit) print "unknown"
+      else if (cancel) print "dialog"
+      else if (boxed) {
+        if (closed) body = body more
+        if (body == "") print "empty"; else print "draft"
+      }
+      else if (body ~ /^[0-9]+\./) print "dialog"
+      else print "unknown"
+    }'
+}
+
+# _oe_send_wait_ready <pane>
+#   相手の画面で選択の問い・許可の確認が開いているか、入力欄に書きかけがあるあいだ、間隔を空けて見直す。空いたら 0。
+#   上限（OE_SEND_READY_TIMEOUT 秒）まで空かなければ 7 を返し、理由を OE_SEND_HELD_WHY に入れる。呼ぶ側は送らない。
+#   開いている問いに文字と Enter を送ると、人が選んでいない答えが確定する（#486）。書きかけに送ると、つながった
+#   1つの発話として送信される（#490）。画面を読めないとき・見分けられないときは待たない（いままでどおり送る）。
+_oe_send_wait_ready() {
+  local pane="$1" interval="${OE_SEND_READY_INTERVAL:-0.5}" timeout="${OE_SEND_READY_TIMEOUT:-10}" max i=0 cap st what
+  # 見直す回数 = ceil(timeout/interval)。0 なら待たずに1回だけ見て決める。
+  max="$(awk -v t="$timeout" -v i="$interval" 'BEGIN{ if(i+0<=0) i=0.5; n=int((t+0)/(i+0)); if(n*(i+0) < (t+0)) n++; if(n<0) n=0; print n }')" || max=0
+  while :; do
+    cap="$(tmux capture-pane -p -e -t "$pane" 2>/dev/null)" || return 0
+    st="$(_oe_send_screen_state "$cap")" || st=""
+    case "$st" in
+      dialog) OE_SEND_HELD_WHY="screen_dialog"; what="選択の問いか許可の確認が開いた" ;;
+      draft)  OE_SEND_HELD_WHY="screen_draft";  what="入力欄に書きかけがある" ;;
+      *)      OE_SEND_HELD_WHY=""; return 0 ;;
+    esac
+    [[ "$i" -lt "$max" ]] || break
+    i=$((i+1))
+    sleep "$interval"
+  done
+  echo "oe_send_line: ${pane} は${what}ままなので、送りませんでした（${timeout} 秒待った・rc=7）" >&2
+  return 7
 }
 
 # _oe_send_finalize <pane> <payload> <base_proc> <base_staged>
@@ -180,6 +275,8 @@ _oe_send_nonce() {
 #   <text> に改行（LF / CR）が含まれていれば送信せず非 0 で失敗する（途中送信の根本封じ）。
 #   対象ペインが存在しなければ非 0 で失敗する（死んだペインへの無言送信を防ぐ）。
 #   send_enter（既定 "1"）が "0" のときは Enter を発火せずテキスト投入のみ（ステージ）。
+#   自動送信で宛先が Claude Code なら、送る前に相手の画面が空くのを待つ。選択の問い・許可の確認が開いたままか、
+#   入力欄に書きかけが残ったままなら、送らずに 7 を返す（#486・#490。`OE_SEND_READY=0` で待たない）。
 #   送信前に受け手が copy-mode なら解除する（copy-mode 吸収による不達の防止・#154）。
 #   成功時は tmux send-keys -l でリテラル注入し、既定では続けて Enter を発火する。
 #   自動送信時は送信後に観測ベース finalize（Enter 吸収の after-the-fact 回復）を走らせる
@@ -218,6 +315,16 @@ oe_send_line() {
   if ! printf '%s\n' "$live" | grep -qxF "$pane"; then
     echo "oe_send_line: target pane not found: ${pane}" >&2
     return 1
+  fi
+
+  # 相手の画面が空くのを待つ（#486・#490）。Enter を撃たない投入（--no-enter）は、人が画面を見て送るためのもので
+  # 答えも発話も確定しないので待たない。Codex の画面は確かめていないので、見分けずにいままでどおり送る。
+  # copy-mode の解除より前に置く（capture は copy-mode の中でも元の画面を返すので判定に影響せず、送らないときに
+  # 相手のスクロールを動かさない）。
+  # shellcheck disable=SC2034  # 呼ぶ側（bin/oe-send）が、7 のときに delivery_held の理由として読む
+  OE_SEND_HELD_WHY=""
+  if [[ "$send_enter" != "0" && "${OE_SEND_READY:-1}" != "0" && "${OE_SEND_TARGET_AGENT:-claude}" == "claude" ]]; then
+    _oe_send_wait_ready "$pane" || return $?
   fi
 
   # 受け手ペインが copy-mode（trackpad スクロール等で意図せず混入）だと、send-keys -l /

@@ -66,6 +66,7 @@ case "\${1:-}" in
     if [[ "\$*" == *'#{pid}'* ]]; then printf '%%1 4242\n%%2 4242\n%%3 4242\n%%4 4242\n'
     else printf '%%1\n%%2\n%%3\n%%4\n'; fi; exit 0 ;;
   send-keys) printf '%s\n' "\$*" >> "$SENT"; exit 0 ;;
+  capture-pane) [[ -n "\${FAKE_SCREEN:-}" ]] && cat "\$FAKE_SCREEN"; exit 0 ;;
   display-message)
     if [[ "\$*" == *'#{session_id}'* ]]; then printf '\$0 @0\n'; else printf '0\n'; fi; exit 0 ;;
   select-pane|select-window|switch-client) printf 'focus %s\n' "\$*" >> "$SENT"; exit 0 ;;
@@ -287,6 +288,29 @@ H1="$(held_n)"
 ck  "(8) 送れたときは delivery_held を残さない" "$H1" "$(held_n)"
 : > "$SENT"; set +e; OUT="$(PARENT_TMUX_PANE=%9 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent "report" 2>&1)"; RC=$?; set -e
 ck  "(8) OE_LEASE_ID の無い子は残さない（親の lease が無い）" "$H1" "$(held_n)"
+# (9) #486・#490: 宛先は引けたが、親の画面で問いが開いたまま・書きかけが残ったままなら、送らずに 7 で返して残す
+RULE='────────────────────────────────────────'
+printf '%s\n' "どちらにしますか?" "  ❯ 1. 案A" "    2. 案B" "  ↑/↓ to navigate · enter to select · esc to cancel" > "$_TMP_DIR/scr-dialog"
+printf '%s\n' "$RULE" "❯ 書きかけ" "$RULE" "  ? for shortcuts" > "$_TMP_DIR/scr-draft"
+for kind in dialog draft; do
+  H2="$(held_n)"
+  : > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-$kind" OE_SEND_READY_TIMEOUT=0 OE_LEASE_ID="$C2" OE_GENERATION=1 TMUX_PANE=%2 "$BASH" "$BIN/oe-send" --to-parent --brief /ws/.oe/report-486.md 2>&1)"; RC=$?; set -e
+  ck  "(9) ${kind}: exit 7" "7" "$RC"
+  ck  "(9) ${kind}: 文字も Enter も送らない" "" "$(cat "$SENT")"
+  ck  "(9) ${kind}: delivery_held を1つ残す" "$((H2 + 1))" "$(held_n)"
+  ck  "(9) ${kind}: 理由・子の lease・親の lease と generation・brief" "screen_${kind}:${C2}:1>${SUP}:${SG}:/ws/.oe/report-486.md" \
+      "$(jq -r 'select(.type=="delivery_held") | "\(.held_reason):\(.from.lease_id):\(.from.generation)>\(.to.lease_id):\(.to.generation):\(.brief)"' "$EVENTS" | tail -1)"
+  ckc "(9) ${kind}: 送っていないと言う" "$OUT" "送っていません"
+done
+H2="$(held_n)"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) lease の agent が codex の宛先は、いままでどおり送る" "0" "$RC"
+jq '.agent = "claude"' "$codex_record" > "$codex_record.next"; mv "$codex_record.next" "$codex_record"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) claude の宛先なら、親→子の送信も同じに止まる（exit 7）" "7" "$RC"
+ck  "(9) --to-parent でなければ delivery_held は残さない" "$H2" "$(held_n)"
+: > "$SENT"; set +e; OUT="$(FAKE_SCREEN="$_TMP_DIR/scr-dialog" OE_SEND_READY_TIMEOUT=0 "$BASH" "$BIN/oe-send" --no-enter "$C2" "追加の指示" 2>&1)"; RC=$?; set -e
+ck  "(9) --no-enter は待たずに投入だけする" "0:1" "$RC:$(grep -c -- '-l' "$SENT" || true)"
 
 echo "=== (E) oe-jump ==="
 : > "$SENT"; set +e; OUT="$(OE_LEASE_ID="$SUP" "$BASH" "$BIN/oe-jump" '#900' 2>&1)"; RC=$?; set -e
