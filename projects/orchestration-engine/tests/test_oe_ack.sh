@@ -45,7 +45,7 @@ chmod +x "$STUB_BIN/tmux"
 
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qF -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qF -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 last() { tail -n 1 "$EVENTS"; }
 nlines() { [[ -s "$EVENTS" ]] && wc -l < "$EVENTS" | tr -d '[:space:]' || echo 0; }
 run() { env PATH="$STUB_BIN:$PATH" TMUX="oe,${PID},0" TMUX_PANE="%59" bash "$OE_ACK" "$@"; }
@@ -160,7 +160,7 @@ mkdir -p "$_TMP_DIR/rawtag"
 printf '%s\n' '{"ts":"2026-07-03T09:00:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"#206A"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"<invoke name=\"Bash\">raw","delivery_signal":"none"}' > "$_TMP_DIR/rawtag/oe-events.jsonl"
 RTACK="$(env PATH="$STUB_BIN:$PATH" TMUX="oe,${PID},0" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/rawtag" bash "$OE_ACK" '%66' 2>&1)"
 ckc "ack echo: tag neutralized (< invoke)" "$RTACK" "< invoke"
-if printf '%s' "$RTACK" | grep -qF '<invoke'; then echo "  FAIL: ack echo に raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: ack echo の raw <invoke 除去"; PASS=$((PASS+1)); fi
+if grep -qF '<invoke' <<< "$RTACK"; then echo "  FAIL: ack echo に raw <invoke 残存"; FAIL=$((FAIL+1)); else echo "  PASS: ack echo の raw <invoke 除去"; PASS=$((PASS+1)); fi
 
 echo "[14] exit 帯（#309）: help=0 / 呼び方の誤り=2"
 rc=0; run --help >/dev/null 2>&1 || rc=$?

@@ -108,7 +108,7 @@ _err="$(env -u HOME bash -c '
   set -uo pipefail; source "'"$LIB_DIR"'/delegate-registry.sh"
   oe_reg_record "%9" "x" "/ws" "%1"' 2>&1 >/dev/null)"
 ck "oe_reg_record は理由を名乗る（abort と区別）" "yes" \
-  "$( printf '%s' "$_err" | grep -q '置き場が決まりません' && echo yes || echo no )"
+  "$( grep -q '置き場が決まりません' <<< "$_err" && echo yes || echo no )"
 _rc=0; env -u HOME bash -c '
   set -uo pipefail; source "'"$LIB_DIR"'/event-bus.sh"
   oe_event_child_spawned "%1" "%9" "x"' >/dev/null 2>&1 || _rc=$?

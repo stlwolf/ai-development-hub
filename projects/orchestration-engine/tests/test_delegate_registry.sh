@@ -101,8 +101,8 @@ rm -f "${OE_PANE_ISSUE_DIR}/${keyB}"
 
 echo "[5] list: source 列"
 LIST="$(oe_reg_list 2>/dev/null)"
-ck "list shows %5 pane-issue" "yes" "$(echo "$LIST" | grep -q "%5 .*pane-issue .*#142" && echo yes || echo no)"
-ck "list shows %7 spawn"      "yes" "$(echo "$LIST" | grep -q "%7 .*spawn-registry .*my-task" && echo yes || echo no)"
+ck "list shows %5 pane-issue" "yes" "$(grep -q "%5 .*pane-issue .*#142" <<< "$LIST" && echo yes || echo no)"
+ck "list shows %7 spawn"      "yes" "$(grep -q "%7 .*spawn-registry .*my-task" <<< "$LIST" && echo yes || echo no)"
 
 echo "[6] gc: 別サーバ pid の stale entry を掃除、生存 %7 は残す"
 printf '{"pane":"%%9","label":"stale","parent_pane":"%%1","role":"child"}\n' > "${OE_DELEGATE_STATE_DIR}/00000001__9.json"
@@ -145,7 +145,7 @@ MOCK_PANE_TITLE=$'safe\n%99 forged-injection'
 LIST="$(oe_reg_list 2>/dev/null)"
 ck "pane-title: 偽 %99 行が無い" "0" "$(printf '%s\n' "$LIST" | grep -c '^%99')"
 ck "pane-title: 改行を空白へ畳み 1 行化" "yes" \
-  "$(printf '%s\n' "$LIST" | grep -q '^%8 .*pane-title .*safe %99 forged-injection' && echo yes || echo no)"
+  "$(grep -q '^%8 .*pane-title .*safe %99 forged-injection' <<< "$LIST" && echo yes || echo no)"
 unset MOCK_PANE_TITLE
 # (b) pane-issue .name 由来（jq デコードで実改行になるデータ経路）
 MOCK_LIVE_PANES="%8"
@@ -154,7 +154,7 @@ printf '{"name":"#142 redesign\\n%%99 evil"}\n' > "${OE_PANE_ISSUE_DIR}/${key8}"
 LIST="$(oe_reg_list 2>/dev/null)"
 ck "pane-issue: 偽 %99 行が無い" "0" "$(printf '%s\n' "$LIST" | grep -c '^%99')"
 ck "pane-issue: sanitize 後も #142 を保持" "yes" \
-  "$(printf '%s\n' "$LIST" | grep -q '^%8 .*pane-issue .*#142 redesign' && echo yes || echo no)"
+  "$(grep -q '^%8 .*pane-issue .*#142 redesign' <<< "$LIST" && echo yes || echo no)"
 rm -f "${OE_PANE_ISSUE_DIR}/${key8}"
 
 # --- #270: 壊れた身元で GC が全 entry を消す事故の回帰 ---------------------------

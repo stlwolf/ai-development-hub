@@ -29,7 +29,7 @@ LATEST="$EV/oe-vitals/latest.json"
 
 PASS=0; FAIL=0
 ck()  { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (want=[$2] got=[$3])"; FAIL=$((FAIL+1)); fi; }
-ckc() { if printf '%s' "$2" | grep -qE -- "$3"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
+ckc() { if grep -qE -- "$3" <<< "$2"; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (missing [$3])"; FAIL=$((FAIL+1)); fi; }
 
 # sc <now> [args...] — 状態の置き場を一時ディレクトリにして oe-selfcheck を回す（broken があれば 1 を返すので終了コードは見ない）
 sc() { local now="$1"; shift; env PATH="$STUB_BIN:$PATH" HOME="$FH" OE_EVENT_DIR="$EV" OE_SELFCHECK_NOW_EPOCH="$now" bash "$OE_SELFCHECK" "$@" 2>/dev/null || true; }

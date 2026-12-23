@@ -29,7 +29,7 @@ check_reply refuted $'VERDICT: refuted\nREASON: actual defect' refuted 'actual d
 check_reply mixed $'VERDICT: refuted\nREASON: actual defect\nIf fixed:\nVERDICT: survived' unknown ''
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck 'duplicate lane becomes error' error "${SO_VERDICT_LANE_VERDICTS[0]}"
-ck 'duplicate lane explains ambiguity' yes "$(printf '%s' "${SO_VERDICT_LANE_NOTES[0]}" | grep -q '複数' && echo yes || echo no)"
+ck 'duplicate lane explains ambiguity' yes "$(grep -q '複数' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
 so_verdict_aggregate refuted survived
 ck 'duplicate lane cannot survive' refuted "$SO_VERDICT_VERDICT"
 check_reply reversed $'VERDICT: survived\nREASON: example\nVERDICT: refuted\nREASON: actual defect' unknown ''
@@ -47,7 +47,7 @@ printf 'VERDICT: survived\nREASON: fine\n' > "$FILE"
 printf 'tool_status=degraded\n' > "$TMP_ROOT/codex-meta.txt"
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck '#448 remains authoritative' error "${SO_VERDICT_LANE_VERDICTS[0]}"
-ck '#448 diagnostic preserved' yes "$(printf '%s' "${SO_VERDICT_LANE_NOTES[0]}" | grep -q '道具の障害' && echo yes || echo no)"
+ck '#448 diagnostic preserved' yes "$(grep -q '道具の障害' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
 # #516: metaの終了コードとタイムアウト状態が正常終了を示さないレーンは、本文にVERDICTが残っていても数えない。
 check_meta_lane() {
   local label="$1" meta="$2" body="$3" verdict="$4" note_pattern="$5"

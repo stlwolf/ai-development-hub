@@ -248,7 +248,7 @@ echo "[20] relative --workspace is normalized to absolute in the package (#262 D
 reset_logs
 expected_ws="$(cd "$_TMP_DIR/ws" && pwd)"
 absout="$(cd "$_TMP_DIR/ws" && bash "$PROJECT_DIR/bin/oe-delegate" -w . --print-approval "abs task" 2>/dev/null)"
-ck "relative -w shown as absolute" "yes" "$(printf '%s\n' "$absout" | grep -qF "作業ディレクトリ: ${expected_ws}" && echo yes || echo no)"
+ck "relative -w shown as absolute" "yes" "$(grep -qF "作業ディレクトリ: ${expected_ws}" <<< "$absout" && echo yes || echo no)"
 
 echo "[21] empty --approved-digest still verifies (no skip) -> refuse (#262 D2)"
 reset_logs
@@ -411,13 +411,13 @@ d_cl="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "
 d_cx="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent codex --print-approval "a5" 2>/dev/null | sed -n 's/.*承認ダイジェスト: //p' | tr -d ' ')"
 ck "claude と codex でダイジェストが違う" "yes" "$( [[ -n "$d_cl" && -n "$d_cx" && "$d_cl" != "$d_cx" ]] && echo yes || echo no )"
 pkg="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --agent codex --agent-arg -m --agent-arg gpt-5 --print-approval "a5" 2>/dev/null)"
-ck "パッケージにエージェントの行" "yes" "$(printf '%s\n' "$pkg" | grep -q '^  エージェント    : codex$' && echo yes || echo no)"
+ck "パッケージにエージェントの行" "yes" "$(grep -q '^  エージェント    : codex$' <<< "$pkg" && echo yes || echo no)"
 pkg_cl="$(bash "$PROJECT_DIR/bin/oe-delegate" -w "$_TMP_DIR/ws" --print-approval "a5" 2>/dev/null)"
-ck "claude のパッケージにはエージェントの行が無い（表示は変更前と同じ・A-1）" "no" "$(printf '%s\n' "$pkg_cl" | grep -q 'エージェント' && echo yes || echo no)"
-ck "claude のパッケージの再構成に --agent は無い" "no" "$(printf '%s\n' "$pkg_cl" | grep -q -- '--agent ' && echo yes || echo no)"
-ck "再構成したコマンドに --agent codex" "yes" "$(printf '%s\n' "$pkg" | grep -q -- "--agent 'codex'" && echo yes || echo no)"
-ck "再構成したコマンドに --agent-arg" "yes" "$(printf '%s\n' "$pkg" | grep -q -- "--agent-arg '-m' --agent-arg 'gpt-5'" && echo yes || echo no)"
-ck "codex の既定の権限のモードは approve-for-me" "yes" "$(printf '%s\n' "$pkg" | grep -q '要求権限モード  : approve-for-me' && echo yes || echo no)"
+ck "claude のパッケージにはエージェントの行が無い（表示は変更前と同じ・A-1）" "no" "$(grep -q 'エージェント' <<< "$pkg_cl" && echo yes || echo no)"
+ck "claude のパッケージの再構成に --agent は無い" "no" "$(grep -q -- '--agent ' <<< "$pkg_cl" && echo yes || echo no)"
+ck "再構成したコマンドに --agent codex" "yes" "$(grep -q -- "--agent 'codex'" <<< "$pkg" && echo yes || echo no)"
+ck "再構成したコマンドに --agent-arg" "yes" "$(grep -q -- "--agent-arg '-m' --agent-arg 'gpt-5'" <<< "$pkg" && echo yes || echo no)"
+ck "codex の既定の権限のモードは approve-for-me" "yes" "$(grep -q '要求権限モード  : approve-for-me' <<< "$pkg" && echo yes || echo no)"
 reset_logs
 run_delegate -w "$_TMP_DIR/ws" --agent codex --approved-digest "$d_cx" "a5"
 ck "codex の承認ダイジェストが一致すれば spawn" "yes" "$( [[ -e "$_TMP_DIR/logs/split-command.log" ]] && echo yes || echo no )"
