@@ -88,6 +88,18 @@ t() {
   fi
 }
 
+# guide <名前> <文>: 直前の t が出した拒否の理由に、次の手を案内する文が入っていることを見る（F の件数に入れる）
+guide() {
+  local gi; gi="$(gidx F)"
+  if grep -qF -- "$2" "$_TMP_DIR/stderr"; then
+    PASS=$((PASS + 1)); GP[gi]=$((GP[gi] + 1))
+    echo "  PASS [F] $1"
+  else
+    FAIL=$((FAIL + 1)); GF[gi]=$((GF[gi] + 1))
+    echo "  FAIL [F] $1  -- $(cut -c1-200 "$_TMP_DIR/stderr")"
+  fi
+}
+
 NL=$'\n'
 TAB=$'\t'
 
@@ -508,7 +520,11 @@ t F deny bd rm-destructive 'rm -rf "$(mktemp -d /tmp/build.XXXXXX)"'
 # 既知の名前を含まない行は長くても走査しないので通る
 pad="$(head -c 70000 /dev/zero | tr '\0' 'x')"
 t F deny bd too-long "rm -rf node_modules # $pad"
+guide "too-long の文が、ファイル編集のツールを案内する（bd）" 'If it writes a file, use your file-editing tool instead of a shell heredoc'
 t F deny fp too-long "git push origin x # $pad"
+guide "too-long の文が、ファイル編集のツールを案内する（fp）" 'If it writes a file, use your file-editing tool instead of a shell heredoc'
+# 普通の文書でも、語の中の "sh"（should）や "rm"（form）に当たると、長ければ止まる（既知の過検知・#437）
+t F deny bd too-long "cat > notes.md <<'EOF'${NL}You should fill in the form.${NL}${pad}${NL}EOF"
 t E allow bd - "echo $pad"
 t E allow bd - "git status # $(head -c 60000 /dev/zero | tr '\0' 'x')"
 
