@@ -1220,7 +1220,7 @@ printf '%%10\n' >> "$ALIVE"
 echo "[51] #495: 前任が初めて prepare を打ったときのままの申告では閉じない"
 # 前の generation に控えた指紋（inherited_claim_sha256）と、いまの申告の節を比べる。前任が1文字も書いていなければ、
 # 表の行に処分が付いていても、それは前の世代の申告である。
-claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
+claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | awk 'NR == 1 || !/^## /' | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
 note_prev() { # <sha256> — 前の generation（14）に、控えた指紋を置く
   local f
   # shellcheck disable=SC2031  # OE_LEASE_DIR は export 済みで、lib を読む subshell は値を変えない
@@ -1238,6 +1238,13 @@ ck  "非0 で終わる"            "1" "$rc51"
 ckc "理由を言う"              "$out51" "$STOP51"
 ck  "kill-pane を呼ばない"    "0" "$(grep -c 'kill-pane' "$CALL_LOG" | tr -d ' ')"
 ck  "前任は生きたまま"        "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
+# 申告の節には触らず、すぐ次の節の見出しだけを直した文書
+awk '/^## 前任の自己申告/ { c = 1; print; next } c && /^## / && !d { print $0 "（直した）"; d = 1; next } { print } END { exit !d }' "$HANDOFF" > "$HANDOFF.n"; mv "$HANDOFF.n" "$HANDOFF"
+set +e
+out51h="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc51h=$?
+set -e
+ck  "次の節の見出しだけを直しても、申告を書いたとは読まない" "1" "$rc51h"
+ckc "次の節の見出しだけを直したときも、理由を言う" "$out51h" "$STOP51"
 mk_handoff "$HANDOFF" "sid-pred" "済んだ" 1; note_prev "$(claim_sha "$HANDOFF")"
 set +e
 out51b="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)"; rc51b=$?

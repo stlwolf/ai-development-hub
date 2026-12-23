@@ -121,7 +121,7 @@ check 'all(.generations[]; (has("retire_declaration") | not) or (.retire_declara
 
 # #495: 引き継いだ自己申告の節の指紋。控えていない generation は項目ごと無い。
 check 'all(.generations[]; (has("inherited_claim_sha256") | not)
-        or (.inherited_claim_sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z")))' "inherited_claim_sha256 must be 64 lowercase hex digits"
+        or (.inherited_claim_sha256 | type == "string" and test("\\A([0-9a-f]{64})?\\z")))' "inherited_claim_sha256 must be empty or 64 lowercase hex digits"
 
 log "valid"
 echo "OK: $TARGET"

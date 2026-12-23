@@ -344,7 +344,7 @@ oe-lease adopt [--dry-run]
 - `adopt` … 一度だけの取り込み。いまの tmux server の registry の記録ごとに lease を作り、registry の親子から親を書く。2回走らせても増えない
 - exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
 - **退任の申告**（`retire_declaration`・#710）は、統括が交代のために席を空けるとき、いまの generation に書く記録である（書いた時刻・期限・binding の pid と開始時刻・引き継ぎ文書の絶対パス）。書くのは `oe handoff prepare` で、書けるのは binding 本人だけである。`oe handoff take` はこれを確かめてから generation を進め、lib の `oe_lease_advance` の planned は、有効な退任の申告が無いか文書が違えば 12 を返して何も書かない。退任した generation の退任の申告は記録に残る
-- **引き継いだ申告の節の指紋**（`inherited_claim_sha256`・任意・#495）は、その generation が初めて `oe handoff prepare` を打ったときの、引き継ぎ文書の自己申告の節の sha256 で、binding 本人が1つの generation に1度だけ書く。`oe handoff retire` は前の generation の指紋といまの節を比べ、同じなら閉じない（指紋が無ければ比べない）
+- **引き継いだ申告の節の指紋**（`inherited_claim_sha256`・任意・#495）は、その generation が初めて `oe handoff prepare` を打ったときの、引き継ぎ文書の自己申告の節の sha256 で、binding 本人が1つの generation に1度だけ書く。`oe handoff retire` は前の generation の指紋といまの節を比べ、同じなら閉じない（指紋が無いか空なら比べない）。空の指紋は、控えないまま退任の申告を消したときに残る印で、次の `prepare` が前任の書いた申告を引き継いだものとして控えるのを防ぐ
 - 記録の検証は `scripts/validate-lease.sh`（`schemas/oe-lease.schema.json`）
 
 関連 lib: `lease.sh`（記録の読み書き）・`target-resolve.sh`（送る・飛ぶ・選ぶの宛先を lease から引いて本人を確かめる）・`tmux-pane-identity.sh`・`heartbeat-resolve.sh`

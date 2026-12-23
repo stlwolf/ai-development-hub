@@ -65,8 +65,8 @@
           },
           "inherited_claim_sha256": {
             "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "description": "#495: この generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の sha256。1つの generation で1度だけ書く。後継の retire が、いまの節と同じなら前任が申告を書いていないと読んで閉じない。控えていない generation は項目ごと無い"
+            "pattern": "^([0-9a-f]{64})?$",
+            "description": "#495: この generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の sha256。1つの generation で1度だけ書く。後継の retire が、いまの節と同じなら前任が申告を書いていないと読んで閉じない。空の文字列は、指紋を控えないまま退任の申告を消した印（いまの節が引き継いだものか分からないので、控え直さず、比べもしない）。どちらも無い generation は項目ごと無い"
           },
           "binding": {
             "oneOf": [

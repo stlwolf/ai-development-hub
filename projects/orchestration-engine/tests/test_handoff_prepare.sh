@@ -741,7 +741,7 @@ fake_proc_add 921 "$S921" claude ttys021 921; fake_proc_add 922 "$S922" claude t
 fake_pane_add %21 /dev/ttys021; fake_pane_add %22 /dev/ttys022; fake_pane_add %23 /dev/ttys023
 OUT54="$WS54/.oe/handoff.md"; TPL54="$PROJECT_DIR/templates/handoff.md.template"
 LEFT54="前の世代が書いた申告が残っています"
-claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
+claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | awk 'NR == 1 || !/^## /' | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
 new_lease54() { # <pid> <started> — 統括の lease を1つ作って L54・F54 に置く
   L54="$(lib oe_lease_create supervisor cockpit "$WS54" "" 1)"; F54="$OE_LEASE_DIR/$L54.json"
   lib oe_lease_bind "$L54" 0 "$1" "$2" claude
@@ -819,11 +819,21 @@ lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 jq '.generations |= map(del(.inherited_claim_sha256))' "$F54" > "$F54.n" && mv "$F54.n" "$F54"
 prep54 921 %21
-ck  "退任の申告だけがあり指紋が無い generation では、打ち直しで控えない" "0:none" "$RC54:$(noted 1)"
+ck  "退任の申告だけがあり指紋が無い generation では、打ち直しで控えない" "0:" "$RC54:$(noted 1)"
 nck "いつ書かれたか分からない申告を、残っている申告と言わない" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
 ck  "指紋の無い lease では、いままでどおり閉じてよい" "0" "$RC54"
+# 指紋の無い generation で、打ち直しが退任の申告を消したあとに止まり、もう一度打つ。前任が書いた申告を引き継いだものとして控えない。
+lib oe_lease_close "$L54"; new_lease54 921 "$S921"
+prep54 921 %21
+jq '.generations |= map(del(.inherited_claim_sha256))' "$F54" > "$F54.n" && mv "$F54.n" "$F54"
+lib oe_lease_clear_retire "$L54" 921 "$S921"
+prep54 921 %21
+ck  "打ち直しが途中で止まっても、次の prepare は控え直さない" "0:" "$RC54:$(noted 1)"
+adv54 922 "$S922"
+retire54 922 %22 %21
+ck  "打ち直しが途中で止まったあとでも、前任の申告で閉じてよい" "0" "$RC54"
 lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 ckc "別の lease の統括が書いた申告が残っていても知らせる" "$O54" "$LEFT54"

@@ -345,13 +345,15 @@ _prepare_no_lease() { # <pid> <started>
   err "oe register root で席を取り、oe lease whoami で lease ができたことを確かめてから、prepare を打ち直してください"
 }
 
-# _claim_section <引き継ぎ文書> — 自己申告の節を出す。prepare が控える指紋と retire が読む節で、範囲を同じにする（#495）。
+# _claim_section <引き継ぎ文書> — 自己申告の節を出す（すぐ次の節の見出しの行まで）。prepare が控える指紋と retire が読む節で、
+# 範囲を同じにする（#495）。
 _claim_section() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1"; }
 # _claim_sha256 <引き継ぎ文書> — 自己申告の節の指紋（sha256 の16進64桁）を出す。計算できなければ何も出さずに rc 1。
+# 2行目からの見出しの行は除いて計算する。次の節の見出しだけを直した文書を、申告を書いた文書と読まないためである。
 _claim_sha256() {
   local h
-  h="$(_claim_section "$1" 2>/dev/null | shasum -a 256 2>/dev/null)" \
-    || h="$(_claim_section "$1" 2>/dev/null | sha256sum 2>/dev/null)" || return 1
+  h="$(_claim_section "$1" 2>/dev/null | awk 'NR == 1 || !/^## /' | shasum -a 256 2>/dev/null)" \
+    || h="$(_claim_section "$1" 2>/dev/null | awk 'NR == 1 || !/^## /' | sha256sum 2>/dev/null)" || return 1
   h="${h%% *}"
   [ "${#h}" -eq 64 ] || return 1
   printf '%s\n' "$h"
@@ -447,7 +449,8 @@ cmd_prepare() {
   fi
   # 自己申告の節の指紋を控えるのは、この generation が初めて打つ prepare だけである（#495）。退任の申告があるのに指紋が
   # 無ければ（前の prepare で控えられなかったか、この仕組みの無い版で打った）、いまの節は前任がもう書いたあとかもしれない
-  # ので控えない。退任の申告はすぐ下で消すので、その前に見る。
+  # ので控えない。退任の申告はすぐ下で消すので、その前に見る。消すときに空の指紋が残るので、この打ち直しが途中で止まっても、
+  # 次の prepare が初めてのものと読まない。
   local claim_first claim_now claim_noted nrc
   claim_first="$(oe_lease_get "$me_lid" 2>/dev/null | jq -r '.current_generation as $g | .generations[] | select(.generation == $g)
     | if has("retire_declaration") or has("inherited_claim_sha256") then 0 else 1 end' 2>/dev/null)" || claim_first=0

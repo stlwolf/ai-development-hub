@@ -27,7 +27,8 @@
 #   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
 #   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
 #   inherited_claim_sha256（任意・#495）は、その generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の
-#   sha256（小文字の16進64桁）である。後継の retire が、いまの節と同じなら前任が申告を書いていないと読む。
+#   sha256（小文字の16進64桁）である。後継の retire が、いまの節と同じなら前任が申告を書いていないと読む。空の文字列は、
+#   指紋を控えないまま prepare を打ち直した印で、いまの節が引き継いだものか分からない。控え直さず、比べもしない。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
@@ -654,7 +655,7 @@ oe_lease_clear_retire() {
   if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$cur" | jq -r '.current_generation as $g
         | any(.generations[]; .generation == $g and has("retire_declaration"))')" = "true" ]; then
     _oe_lease_write "$file" "$(printf '%s' "$cur" | jq -c '.current_generation as $g
-      | .generations |= map(if .generation == $g then del(.retire_declaration) else . end)')" || rc=2
+      | .generations |= map(if .generation == $g then del(.retire_declaration) | .inherited_claim_sha256 //= "" else . end)')" || rc=2
   fi
   _oe_lease_unlock "$lock"
   return "$rc"
