@@ -167,6 +167,8 @@ ckc "unconfirmed は通知する"            "$NOTIFIED" "$N1"
 ncc "cannot-confirm は通知しない"        "$NOTIFIED" "$N3"
 ncc "instrumentation-unknown は通知しない" "$NOTIFIED" "$N4"
 ckc "文言は断定しない"                   "$NOTIFIED" "受領を確認できていません"
+# #826: 受領を確認できない送信の知らせも、本文に | を含まない（wez notify は | を含む本文を断る）。
+ck "受領を確認できない送信の知らせの本文に | が無い" "0" "$(grep "$N1" <<< "$NOTIFIED" | grep -cF '|' || true)"
 # 二重通知抑止（送信 1 件ごとのキー）
 : > "$WEZ_LOG"
 run 1789129200 --notify >/dev/null
