@@ -330,17 +330,18 @@ oe_event_prompt_received() {
   oe_event_emit "prompt_received" "$fp" "$frole" "$flabel" "$tp" "$trole" "$tlabel" "$extra"
 }
 
-# oe_event_report_received <from_pane(受領者=ackした側)> <to_pane(報告元)> <covers_count> <covers_last_ts>
+# oe_event_report_received <from_pane(受領者=ackした側)> <to_pane(報告元)> <covers_count> <covers_last_ts> [covers_since_ts]
 #   受領印（#206A）。covers_count / covers_last_ts は frontier snapshot（この ack がカバーする
 #   to→from 宛て message_sent の累計数と最終 ts）。本関数は「引数のみの純 emit」——
 #   ログ（oe-events.jsonl）を read しない（emit primitive は registry/pane-issue の小さな
 #   state file しか読まない既存規約の維持・DJ-206A-6）。covers の計算・0 件 no-op 判定・
 #   acker への echo は verb 層（bin/oe-ack）の責務。将来の追加 emitter（oe-send --ack 等の
 #   sugar / フック）もこの口に乗る。
+#   covers_since_ts は、件数を数え始めた時刻（打ったときの tmux サーバの起動時刻・#485）。引けなければ空で、項目を書かない。
 oe_event_report_received() {
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  local fp="${1:-}" tp="${2:-}" covers="${3:-}" lts="${4:-}"
+  local fp="${1:-}" tp="${2:-}" covers="${3:-}" lts="${4:-}" since="${5:-}"
   # covers_count は正の整数のみ（schema minimum 1）。0/非数値/空・frontier ts 空は
   # 受領印として無意味なので emit しない（best-effort の範囲で schema 違反行を作らない）。
   case "$covers" in ''|*[!0-9]*) return 0 ;; esac
@@ -357,8 +358,8 @@ oe_event_report_received() {
     frole="parent"; trole="child"      # 親が子の報告に受領印（主用途）
   fi
   local extra
-  extra="$(jq -cn --argjson c "$covers" --arg lts "$lts" \
-    '{covers_count: $c, covers_last_ts: $lts}' 2>/dev/null)" || return 0
+  extra="$(jq -cn --argjson c "$covers" --arg lts "$lts" --arg since "$since" \
+    '{covers_count: $c, covers_last_ts: $lts} + (if $since == "" then {} else {covers_since_ts: $since} end)' 2>/dev/null)" || return 0
   oe_event_emit "report_received" "$fp" "$frole" "$flabel" "$tp" "$trole" "$tlabel" "$extra"
 }
 

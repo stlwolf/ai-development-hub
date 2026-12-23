@@ -26,6 +26,7 @@ STUB_BIN="$_TMP_DIR/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "list-panes" ]]; then printf '%%59\n%%66\n'; exit 0; fi
+if [[ "${1:-}" == "display-message" ]]; then printf '%s\n' "${STUB_TMUX_START:-}"; exit 0; fi   # いまのサーバの起動時刻（#485）
 exit 0
 EOF
 chmod +x "$STUB_BIN/tmux"
@@ -97,6 +98,7 @@ ckc "live=? on tmux fail" "$(row_of "$OUT2" "DONE-IMPL-REPORT")" "?"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "list-panes" ]]; then printf '%%59\n%%66\n'; exit 0; fi
+if [[ "${1:-}" == "display-message" ]]; then printf '%s\n' "${STUB_TMUX_START:-}"; exit 0; fi   # いまのサーバの起動時刻（#485）
 exit 0
 EOF
 chmod +x "$STUB_BIN/tmux"
@@ -437,6 +439,67 @@ ck "nonce が数値 → 判定不可"             "判定不可" "$(row_of "$RB_
 rc=0; RB_OV="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/receiptbad" bash "$OE_ACTIVITY" 2>&1)" || rc=$?
 ck "overview 壊れた記録: exit 0" "0" "$rc"
 ck "overview 壊れた記録: 直近の送信は 判定不可" "判定不可" "$(row_of "$RB_OV" "BAD-NONCE-NUM" | awk '{print $3}')"
+
+echo "[27] #508: 既定ではいまの tmux サーバの時代だけを出し、--all-eras で前の時代も別の関係として出す"
+# サーバの起動 = 2026-07-02T11:00:00Z。前の時代に %66→%59 が3件（受領印は1件ぶん）と %77→%59 が1件、起動と同じ秒に1件。
+# %66 はいまも在る番号（stub で alive）だが、前の時代の %66 とは別のペインである。
+ERA_START=1782990000
+mkdir -p "$_TMP_DIR/era" "$_TMP_DIR/eraold"
+cat > "$_TMP_DIR/era/oe-events.jsonl" <<'EOF'
+{"ts":"2026-07-02T10:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"oldboss"},"to":{"pane":"%66","role":"child","label":"oldkid"}}
+{"ts":"2026-07-02T10:01:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"oldkid"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-1","delivery_signal":"none"}
+{"ts":"2026-07-02T10:02:00+00:00","type":"report_received","from":{"pane":"%59","role":"parent","label":"oldboss"},"to":{"pane":"%66","role":"child","label":"oldkid"},"covers_count":1,"covers_last_ts":"2026-07-02T10:01:00+00:00"}
+{"ts":"2026-07-02T10:03:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"oldkid"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-2","delivery_signal":"none"}
+{"ts":"2026-07-02T10:04:00+00:00","type":"message_sent","from":{"pane":"%77","role":"child","label":"oldkid2"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-77","delivery_signal":"none"}
+{"ts":"2026-07-02T10:59:59+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"oldkid"},"to":{"pane":"%59","role":"parent","label":"oldboss"},"preview":"OLD-3","delivery_signal":"none"}
+{"ts":"2026-07-02T11:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"newboss"},"to":{"pane":"%66","role":"child","label":"newkid"}}
+{"ts":"2026-07-02T11:00:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"newkid"},"to":{"pane":"%59","role":"parent","label":"newboss"},"preview":"NEW-1","delivery_signal":"none"}
+EOF
+sed '/T11:/d' "$_TMP_DIR/era/oe-events.jsonl" > "$_TMP_DIR/eraold/oe-events.jsonl"
+# runera <起動時刻> <args...> — 偽の tmux に起動時刻を渡す（ERA_DIR で記録を差し替える）
+ERA_DIR="$_TMP_DIR/era"
+runera() { local st="$1"; shift; env PATH="$STUB_BIN:$PATH" STUB_TMUX_START="$st" TMUX_PANE="%59" OE_EVENT_DIR="$ERA_DIR" bash "$OE_ACTIVITY" "$@" 2>&1; }
+# cols <出力> <目印> <n> — 行の先頭 n 列（LIVE/TRIPS、inbox は LIVE/TRIPS/PENDING）
+cols() { { row_of "$1" "$2" || true; } | awk -v n="$3" '{print $1 "/" $2 (n==3 ? "/" $3 : "")}'; }
+OUT="$(runera "$ERA_START")"
+ck  "俯瞰: いまの関係は1往復で alive（起動と同じ秒の送信を含む）" "alive/1" "$(cols "$OUT" "NEW-1" 2)"
+ckn "俯瞰: 前の時代の関係を出さない" "$OUT" "OLD-"
+ckc "俯瞰: 出していない件数を知らせる（送信4・spawn 1）" "$OUT" "前の tmux サーバの時代の記録 5 件は出していません"
+IN="$(runera "$ERA_START" --inbox)"
+ck  "inbox: TRIPS 1・PENDING 1（oe-ack が数える件数と同じ）" "alive/1/1" "$(cols "$IN" "NEW-1" 3)"
+ckc "inbox: 出していない件数を知らせる（自分宛ての4件）" "$IN" "前の tmux サーバの時代の記録 4 件は出していません"
+TL="$(runera "$ERA_START" --timeline)"
+ckn "timeline: 前の時代の送信を出さない" "$TL" "OLD-"
+ck  "timeline: いまの関係の TURN は1から" "1" "$(row_of "$TL" "NEW-1" | awk '{print $1}')"
+ckc "timeline: 出していない件数を知らせる（送信4・受領印1）" "$TL" "前の tmux サーバの時代の記録 5 件は出していません"
+OUT="$(runera "$ERA_START" --all-eras)"
+ck  "--all-eras: いまの関係はそのまま" "alive/1" "$(cols "$OUT" "NEW-1" 2)"
+ck  "--all-eras: 前の %66 は、番号がいま在っても gone（3往復）" "gone/3" "$(cols "$OUT" "OLD-3" 2)"
+ck  "--all-eras: いまの時代の行が先" "NEW-1 OLD-3 OLD-77" "$(printf '%s\n' "$OUT" | grep -oE '(OLD|NEW)-[0-9]+' | tr '\n' ' ' | sed 's/ $//')"
+ckn "--all-eras: 出していない件数の行は出さない" "$OUT" "出していません"
+IN="$(runera "$ERA_START" --inbox --all-eras)"
+ck  "--inbox --all-eras: 前の時代は PENDING を - と出す（受領印はもう打てない）" "gone/3/-" "$(cols "$IN" "OLD-3" 3)"
+ck  "--inbox --all-eras: いまの関係の PENDING は 1 のまま" "alive/1/1" "$(cols "$IN" "NEW-1" 3)"
+ck  "--all-eras --inbox（順が逆）でも同じ" "$IN" "$(runera "$ERA_START" --all-eras --inbox)"
+TL="$(runera "$ERA_START" --timeline --all-eras)"
+ck  "--timeline --all-eras: 古い順に並ぶ" "OLD-1 OLD-2 OLD-77 OLD-3 NEW-1" "$(printf '%s\n' "$TL" | grep -oE '(OLD|NEW)-[0-9]+' | tr '\n' ' ' | sed 's/ $//')"
+ck  "--timeline --all-eras: TURN は時代ごとに数える" "1" "$(row_of "$TL" "NEW-1" | awk '{print $1}')"
+ERA_DIR="$_TMP_DIR/eraold"
+rc=0; OUT="$(runera "$ERA_START" --inbox)" || rc=$?
+ck  "前の時代しか無い: exit 0" "0" "$rc"
+ckc "前の時代しか無い: 報告は無いと出す" "$OUT" "(no reports addressed to %59)"
+ckc "前の時代しか無い: 件数を知らせる" "$OUT" "前の tmux サーバの時代の記録 4 件は出していません"
+ck  "前の時代しか無い --all-eras: 出す" "gone/3/-" "$(cols "$(runera "$ERA_START" --inbox --all-eras)" "OLD-3" 3)"
+ERA_DIR="$_TMP_DIR/era"
+for bad in "" "no server running"; do
+  OUT="$(runera "$bad" --inbox)"
+  ck  "起動時刻が引けない（[$bad]）ときは、いままでどおり1つの関係にまとめる" "alive/4/3" "$(cols "$OUT" "NEW-1" 3)"
+  ckn "起動時刻が引けない（[$bad]）ときは、件数の行を出さない" "$OUT" "出していません"
+done
+rc=0; run --inbox --timeline >/dev/null 2>&1 || rc=$?
+ck "--inbox と --timeline を両方渡すと、いままでどおり 2" "2" "$rc"
+rc=0; run --all-eras --bogus >/dev/null 2>&1 || rc=$?
+ck "--all-eras のあとの知らない引数は 2" "2" "$rc"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
