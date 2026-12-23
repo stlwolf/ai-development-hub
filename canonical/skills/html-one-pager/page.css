@@ -456,11 +456,14 @@ code {
 
 /* タブ（#558）。ここから下の規則は、タブのあるページの要素（hp-tab で始まる class・帯を持つページ）にだけ当たる。
    帯（.hp-tabbar）は上に貼り付く箱（.hp-bar）の中にあり、段ごとに1行で、左に段の名前、段の中だけを横に送る。
-   段の名前は段の幅の 40% までにし、長い名前は末尾を … にする（タブの並びの幅を残す・全文は title・#724）。 */
+   段の名前は段の幅の 40% までにし、長い名前は末尾を … にする（タブの並びの幅を残す・全文は title・#724）。
+   名前の列の幅は全段で共有し（帯の grid の列を subgrid で受け継ぐ）、名前とタブのあいだに縦線を引く（#561）。段ごとに
+   幅を決めると、名前の長さの違いでタブの始まる位置がずれる。subgrid の無いブラウザでは、段ごとの幅のままになる。 */
 .hp-bar:has(.hp-tabbar) { padding-bottom: 0; }
 .hp-tabbar, .hp-tabset { display: grid; min-width: 0; }
 .hp-tabrow { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.hp-tabrow:has(> .hp-tabrow-name) { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+.hp-tabset:has(> .hp-tabrow > .hp-tabrow-name) { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+.hp-tabrow:has(> .hp-tabrow-name) { grid-column: 1 / -1; grid-template-columns: fit-content(40%) minmax(0, 1fr); grid-template-columns: subgrid; }
 .hp-tabrow + .hp-tabrow { border-top: 1px solid var(--line); }
 .hp-tabrow-name {
   align-self: center;
@@ -475,6 +478,8 @@ code {
   text-overflow: ellipsis;
 }
 .hp-tabrow-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+/* 縦線は、段の高さいっぱいに伸びるタブの並びの側に引く（名前は縦の中央にそろえるので、名前の側に引くと途切れる） */
+.hp-tabrow-name + .hp-tabrow-tabs { border-left: 1px solid var(--line); }
 .hp-tab {
   display: inline-flex;
   align-items: center;
