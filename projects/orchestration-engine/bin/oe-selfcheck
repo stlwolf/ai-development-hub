@@ -255,7 +255,8 @@ check_hook_contract() {
   # （nonce 一致だけでは取り違えを潰せない）。
   rows="$(jq -R 'fromjson? // empty' "$EVENT_FILE" 2>/dev/null \
     | jq -rs --argjson grace "$grace" --argjson now "$now_epoch" '
-        def ts_epoch(t): ((t | sub("\\+00:00$"; "Z") | fromdateiso8601?) // null);
+        # ts が無い・文字列でない記録も null にする（記録の全件を読むので、古い1件で全体を止めない）。
+        def ts_epoch(t): (try (t | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null);
         ( reduce ( .[] | select(.type=="prompt_received") | select((.nonce // "") != "") ) as $r
             ({}; .[$r.nonce] = ((.[$r.nonce] // []) + [$r.from.pane // ""])) ) as $rcpt
         | [ .[] | select(.type=="message_sent") | select((.delivery_receipt.nonce // "") != "") ]

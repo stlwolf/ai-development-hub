@@ -254,5 +254,13 @@ rm -rf "$HL"
 ck  "lease の置き場が無くても判定は同じ" "broken" "$(hcv)"
 ck  "lease の置き場を作らない（read-only）" "no" "$([[ -e "$HL" ]] && echo yes || echo no)"
 
+echo "[21] #526: 時刻の無い古い記録が1件あっても、直近の送信の判定を止めない"
+hc_reset
+printf '%s\n' '{"type":"message_sent","from":{"pane":"%59"},"to":{"pane":"%66"},"delivery_receipt":{"nonce":"NOTS"}}' > "$HE/oe-events.jsonl"
+printf '%s\n' '{"ts":12345,"type":"message_sent","from":{"pane":"%59"},"to":{"pane":"%66"},"delivery_receipt":{"nonce":"NUMTS"}}' >> "$HE/oe-events.jsonl"
+for i in 3 2 1; do snd "$((i * 100))" 1; done
+ck  "ts が無い・文字列でない記録は数えずに ok" "ok" "$(hcv)"
+ckc "時刻を読める送信だけを数える" "$(hc | jq -r .detail)" "送信 3 件中 3 件"
+
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="
 [[ "$FAIL" -eq 0 ]]
