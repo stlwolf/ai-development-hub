@@ -40,6 +40,10 @@ set -euo pipefail
 #   別 PR で行う（規則は canonical spec の knowledge 節）。以下は gate 2 設計SO（#274）の確定事項:
 #     - 集計と候補判定に使うのは要素スキーマを満たすレコードのみ。満たさないものは invalid に数える
 #       （壊れたレコードから制御候補を立てない）。
+#     - 満たさないもののうち、state が harmful / contradicted のものは件数を別に出す（--json の
+#       observations_malformed_adverse と、human の integrity 注記・#534）。悪い観測が書式の崩れで
+#       埋もれないようにするためで、制御候補の条件は変えない。state の文字列が一致するものだけを
+#       数える（つづりの誤りや、state が文字列でない要素は数えない。配列でなければ null）。
 #     - observations が壊れている item は、件数に関係なく human に必ず 1 行出す（黙殺しない）。
 #     - --strict の exit 契約は変えない（skipped>0 のみ。skipped は「item を列挙できなかった」信号）。
 #       台帳の壊れは meta の integrity_issues と human 行で可視化し、スキーマ完全性は二段目の
@@ -336,6 +340,9 @@ process_item() {
        else ($obs | map(if obs_valid then .state else "invalid" end) | group_by(.) | map({key: .[0], value: length}) | from_entries)
        end) as $counts
     | (($obs == null) or ((($counts["invalid"]) // 0) > 0)) as $malformed
+    | (if $obs == null then null
+       else ($obs | map(select((obs_valid | not) and (type == "object") and ((.state == "harmful") or (.state == "contradicted")))) | length)
+       end) as $malformed_adverse
     | (["contradicted","harmful"] | map(select((($counts[.]) // 0) > 0))) as $adverse
     | (((.status // "") == "active") and (($adverse | length) > 0)) as $cand
     | {
@@ -352,6 +359,7 @@ process_item() {
       observations_count: (if $obs == null then null else ($obs | length) end),
       observations_by_state: $counts,
       observations_malformed: $malformed,
+      observations_malformed_adverse: $malformed_adverse,
       control_candidate: $cand,
       control_candidate_reasons: (if $cand then $adverse else [] end)
     }' <<<"$json" 2>/dev/null)"; then
@@ -494,7 +502,11 @@ else
                else (.observations_count|tostring)
                     + " (" + ($ord | map(select((($c[.]) // 0) > 0) | . + ":" + (($c[.])|tostring)) | join(" ")) + ")"
                     + (if .control_candidate then "   control-candidate: " + (.control_candidate_reasons | join(",")) else "" end)
-                    + (if .observations_malformed then "   integrity: " + ((($c["invalid"]) // 0)|tostring) + " invalid record(s); run validate-knowledge" else "" end)
+                    + (if .observations_malformed then
+                         "   integrity: " + ((($c["invalid"]) // 0)|tostring) + " invalid record(s)"
+                         + (if ((.observations_malformed_adverse // 0) > 0) then ", " + (.observations_malformed_adverse|tostring) + " with state harmful/contradicted" else "" end)
+                         + "; run validate-knowledge"
+                       else "" end)
                end)
            else empty end),
         "    trigger:    " + ((.trigger // "-")|tostring),
