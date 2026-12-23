@@ -466,7 +466,9 @@ class _BodyScan(html.parser.HTMLParser):
         self.problems = []  # 誤りの文（タブのあるページで使う。パネルの置き場など、タブに関わる誤りを含む）
         # タブに関わらない書き方の誤りの文（タブの無いページで使う）。閉じていない要素の判定だけが problems と違う（scan_body）
         self.markup_problems = []
+        self.css = []       # 本文の CSS の (場所, 中身)。style 属性は場所に要素と行を書き、style 要素は場所を空にして規則の選び方で示す
         self.nested = False  # パネルの入れ子を知らせたか（外のパネルの閉じ忘れを、終わりで重ねて知らせない）
+        self._in_style = False  # css の最後が、いま開いている style 要素の中身か
         self._raw = None    # いま読んだ開始タグの中を文字として読むなら、その要素の名前（_open が決める）
 
     def parse_starttag(self, i):
@@ -508,6 +510,7 @@ class _BodyScan(html.parser.HTMLParser):
         self.markup_problems.append(msg)
 
     def _open(self, tag, attrs, closed):
+        self._in_style = False
         # 中を文字として読むかは、この要素をほかの判定から外すとき（template の中・同じ属性が2回）にも決める。
         # SVG・MathML の中では /> で閉じた要素はそこで閉じるので、中を持たない（HTML の要素の /> は無視され、中を文字として読む）
         foreign = any(t in FOREIGN_TAGS for t, _ in self.stack)
@@ -538,6 +541,8 @@ class _BodyScan(html.parser.HTMLParser):
             a.setdefault(k, v)
         if a.get("id") is not None:
             self.ids.append(a["id"])
+        if a.get("style"):
+            self.css.append(("%d 行目の <%s> の style 属性" % (self.getpos()[0], tag), "style{%s}" % a["style"]))
         panel = TAB_PANEL_CLASS in (a.get("class") or "").split()
         if panel:
             label = '<%s id="%s">' % (tag, a.get("id") or "")
@@ -571,6 +576,12 @@ class _BodyScan(html.parser.HTMLParser):
                 break
 
     def handle_data(self, data):
+        if self.stack and self.stack[-1][0] == "style" and not any(t == "template" for t, _ in self.stack):
+            # 1つの style の中身が分けて渡されても、1つの CSS として読む
+            if self._in_style:
+                data = self.css.pop()[1] + data
+            self.css.append(("", data))
+            self._in_style = True
         if not self.stack and data.strip():
             self.problems.append("本文の一番外に、パネルの外の文字（%s）がある（タブのあるページでは、中身はパネルの中に書く）"
                                  % json.dumps(data.strip()[:20], ensure_ascii=False))
@@ -600,6 +611,170 @@ def scan_body(body):
     if left:
         s.markup_problems.append(unclosed % left[0])
     return s
+
+
+# ---------------------------------------------------------------- 本文の CSS の太さ（E-B2）
+
+# 本文のフォント（BIZ UDPGothic）は、太さを 400 と 700 しか読み込まない（page.css の --font-body の注記）。--body の CSS に
+# ほかの太さ（500 など）を書くと、ブラウザは黙って近い太さで描き、書いた人は画面を見ても気づきにくいので止める（#764）。
+_FONT_LOAD_RE = re.compile(r"family=([^:&\"]+):wght@([0-9;]+)")
+_IMPORTANT_RE = re.compile(r"!\s*important\s*$", re.I)
+# フォントを決め直す宣言。all はフォントを含むすべての性質を戻す。入れ子の規則の中でこれらを書くと、
+# 外側の規則の宣言の並びのその位置に、_NESTED_FONT の印を置く（宣言の順でフォントを決めるため）
+_FONT_RESET_PROPS = ("font-family", "font", "all")
+_NESTED_FONT = "(入れ子の規則でフォントを決め直す)"
+_CSS_WIDE = ("inherit", "initial", "unset", "revert", "revert-layer")
+_SYSTEM_FONTS = ("caption", "icon", "menu", "message-box", "small-caption", "status-bar")
+_CSS_NUMBER_RE = re.compile(r"\d*\.?\d+\Z")
+# font の一括の指定の中の、大きさの値（この前に太さ、あとにフォントの名前が来る）。斜体の角度（10deg など）は大きさでない
+_FONT_SIZE_RE = re.compile(r"(?:\d*\.?\d+(?!deg|rad|grad|turn)(?:[a-z]+|%)|(?:calc|clamp|min|max)\(|"
+                           r"(?:x{1,2}-small|small|medium|large|x{1,3}-large|smaller|larger)(?:/|\Z))", re.I)
+
+
+def font_loads(template_text):
+    """template.html の Google Fonts の読み込みから、フォントごとに読み込む太さを {名前: {太さ}} で返す。"""
+    m = re.search(r'href="https://fonts\.googleapis\.com/css2\?([^"]*)"', template_text)
+    if not m:
+        return {}
+    return {name.replace("+", " "): {int(w) for w in ws.split(";") if w}
+            for name, ws in _FONT_LOAD_RE.findall(html.unescape(m.group(1)))}
+
+
+def css_blocks(css_text):
+    """CSS の文字を、波括弧のブロックごとに (前置きの並び, 宣言の並び) にして返す。
+    前置きの並びは、外側のブロックから順に、@media などの前置きと選び方を並べたもの。宣言は (性質の名前を小文字にしたもの, 値) で、
+    書いた順に並ぶ。注記を除き、引用符の中の { } ; は区切りにしない。入れ子の規則も、外側の規則の宣言と分けて読む。
+    入れ子の規則がフォントを決め直すとき（_FONT_RESET_PROPS）は、外側の規則の宣言の並びのその位置に (_NESTED_FONT, 前置き) を置く。
+    ブロックの外の文（@import など）は、前置きの並びを (文,) にし、宣言の並びを None にして返す。"""
+    blocks, stack, seg, i, n = [], [], [], 0, len(css_text)
+    while i < n:
+        c = css_text[i]
+        if css_text.startswith("/*", i):
+            j = css_text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c in "\"'":
+            j = i + 1
+            while j < n and css_text[j] != c:
+                j += 2 if css_text[j] == "\\" else 1
+            seg.append(css_text[i:j + 1])
+            i = j + 1
+            continue
+        if c == "{":
+            stack.append((" ".join("".join(seg).split()), []))
+            seg = []
+        elif c in ";}":
+            text = " ".join("".join(seg).split())
+            seg = []
+            if text and stack:
+                prop, _, val = text.partition(":")
+                stack[-1][1].append((prop.strip().lower(), val.strip()))
+            elif text:
+                blocks.append(((text,), None))
+            if c == "}" and stack:
+                prelude, decls = stack.pop()
+                blocks.append((tuple(p for p, _ in stack) + (prelude,), decls))
+                if stack and any(p in _FONT_RESET_PROPS + (_NESTED_FONT,) for p, _ in decls):
+                    stack[-1][1].append((_NESTED_FONT, prelude))
+        else:
+            seg.append(c)
+        i += 1
+    return blocks
+
+
+def first_family(value):
+    return value.split(",")[0].strip().strip("\"'")
+
+
+def _css_words(value):
+    """CSS の値を空白で分ける。括弧の中と引用符の中の空白では分けない。"""
+    return re.findall(r"""(?:[^\s"'()]|"[^"]*"|'[^']*'|\((?:[^()]|\([^()]*\))*\))+""", value)
+
+
+def font_shorthand(value):
+    """font の一括の指定から (太さの文字か None, フォントの並びか None) を返す。どちらも、書いていなければ None。
+    var() のために太さが決まらないときは、その var() を太さの文字として返す。"""
+    value = _IMPORTANT_RE.sub("", value).strip()
+    if value.lower() in _CSS_WIDE + _SYSTEM_FONTS:
+        return None, None
+    words = _css_words(re.sub(r"\s*/\s*", "/", value))
+    size = next((i for i, w in enumerate(words) if _FONT_SIZE_RE.match(w)), None)
+    if size is None:  # 大きさも変数で書いた形（700 var(--size) var(--font-body)）。変数が1つだけなら、太さも決まらない
+        size = next((i for i, w in enumerate(words[:-1]) if w.lower().startswith("var(")), None)
+        if size is None:
+            return value, None
+    weight = None
+    for w in words[:size]:
+        if _CSS_NUMBER_RE.match(w) or w.lower() in ("bold", "bolder", "lighter") or w.lower().startswith("var("):
+            weight = w
+    return weight, " ".join(words[size + 1:]) or None
+
+
+def _rule_font(decls, body_font, mono_font):
+    """1つの規則の宣言の並びから、その規則の太さが付くフォントの名前を返す。決めるのは最後の font-family・font・all か、
+    フォントを決め直す入れ子の規則である。どれも無いか受け継ぎに戻すなら本文のフォントとみなす。ほかのフォントの名指しなら None。"""
+    for prop, value in reversed(decls):
+        if prop not in _FONT_RESET_PROPS + (_NESTED_FONT,):
+            continue
+        family = None
+        if prop == "font-family":
+            family = _IMPORTANT_RE.sub("", value).strip()
+        elif prop == "font":
+            family = font_shorthand(value)[1]
+        if not family or family.lower() in _CSS_WIDE:
+            return body_font
+        name = first_family(family).lower()
+        for font, var in ((body_font, "var(--font-body"), (mono_font, "var(--font-mono")):
+            if name == font.lower() or name.startswith(var):
+                return font
+        return None
+    return body_font
+
+
+def body_weight_problems(css):
+    """本文の CSS（scan_body の css）から、読み込まない太さと、規則から決まらない太さの宣言を、誤りの文の並びで返す。
+    許す太さは template.html の読み込みから、フォントの名前は page.css の :root から取る。
+    ほかのフォントを同じ規則で名指した太さは、その読み込みしだいなので見ない。@font-face の中は、描く太さの指定でないので見ない。"""
+    loads = font_loads(read_text(TEMPLATE, "型（template.html）"))
+    root = dict(d for path, decls in css_blocks(read_text(CSS, "CSS（page.css）")) if path == (":root",) for d in decls)
+    body_font, mono_font = first_family(root["--font-body"]), first_family(root["--font-mono"])
+    out = []
+    for where, text in css:
+        for path, decls in css_blocks(text):
+            if not decls or path[-1].lower().startswith("@font-face"):
+                continue
+            font = _rule_font(decls, body_font, mono_font)
+            if font is None:
+                continue
+            allowed = loads.get(font, set())
+            shown = "・".join(str(w) for w in sorted(allowed))
+            for prop, value in decls:
+                if prop == "font-weight":
+                    weight = _IMPORTANT_RE.sub("", value).strip()
+                elif prop == "font":
+                    weight = font_shorthand(value)[0]
+                else:
+                    continue
+                if weight is None or weight.lower() in _CSS_WIDE:
+                    continue
+                num = {"normal": 400, "bold": 700}.get(weight.lower())
+                if num is None and _CSS_NUMBER_RE.match(weight):
+                    num = float(weight)
+                if num in allowed:
+                    continue
+                at = where or "%s の規則" % " ".join(path)
+                if num is None:
+                    why = "描く太さが、この規則から決まらない（bolder・lighter・var() など）。%s のどれかの数で書く" % shown
+                else:
+                    why = "%s では読み込まない太さなので、ブラウザは黙って近い太さで描く。%s のどれかで書く" % (font, shown)
+                if font == body_font:
+                    why += "（等幅の文字なら、font-family: var(--font-mono) を同じ規則に書けば %s が使える）" % "・".join(
+                        str(w) for w in sorted(loads.get(mono_font, set())))
+                out.append("本文の CSS の太さの誤り（%sの %s: %s）。%s" % (at, prop, value, why))
+    return out
+
+
+# ---------------------------------------------------------------- データの検証
 
 
 class Validator:
@@ -1356,8 +1531,11 @@ class Validator:
                 self.add("E-N2", join(tp, "row"), '段 "%s" のタブが %d つを超える（段を分ける）' % (r, TAB_ROW_MAX))
 
     def tab_contents(self, tabs, tab_keys, secs):
-        """タブと中身の対応（E-N3）と、本文の id（E-N4）を見る。tab_keys が None なら、ページに tabs が無い。"""
+        """タブと中身の対応（E-N3）と、本文の id（E-N4）と、本文の CSS の太さ（E-B2）を見る。tab_keys が None なら、ページに tabs が無い。"""
         body = scan_body(self.body) if self.body is not None else None
+        if body is not None:
+            for msg in body_weight_problems(body.css):
+                self.add("E-B2", "--body", msg)
         if tab_keys is None:
             for i, sec in enumerate(secs):
                 if isinstance(sec, dict) and "tab" in sec:
