@@ -42,8 +42,8 @@ echo "[1] 途中で止まったら 0 で終わらない"
 for opts in 'set -euo pipefail' 'set -uo pipefail'; do
   mk unbound "$opts" 'echo "$no_such_var"; oe_test_reached_end; [ 0 -eq 0 ]'
   run unbound
-  ck "未定義の変数（$opts）" "nonzero" "$(nz "$RC")"
-  ck "後始末は走る（$opts）" "yes" "$(yn "$_TMP_DIR/unbound.cleaned")"
+  ck "未定義の変数（${opts}）" "nonzero" "$(nz "$RC")"
+  ck "後始末は走る（${opts}）" "yes" "$(yn "$_TMP_DIR/unbound.cleaned")"
   rm -f "$_TMP_DIR/unbound.cleaned"
 done
 mk errexit 'set -euo pipefail' 'false; oe_test_reached_end; [ 0 -eq 0 ]'
