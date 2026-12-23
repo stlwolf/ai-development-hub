@@ -260,10 +260,13 @@ _stub861="$(mktemp -d)"
 for _c in claude cursor-agent codex; do
   printf '#!/bin/sh\necho "stub ran"\nexit 3\n' > "${_stub861}/${_c}"; chmod +x "${_stub861}/${_c}"
 done
+# ログの置き場は、並べて流したほかのテストと取り合わないように、送った行の中のパスを置き換えて分ける。
 _payload861="$(sed -n '1s/^888|//p' "$send_log")"
-_log861="/tmp/oe-${reviewer_session_id_for_spawn}-reviewer.log"
+_log861="${_stub861}/reviewer.log"
+_sent_log861="/tmp/oe-${reviewer_session_id_for_spawn}-reviewer.log"
+_payload861="${_payload861//"$_sent_log861"/$_log861}"
 for _opt in +e -e; do
-  PATH="${_stub861}:$PATH" bash "$_opt" -c "$_payload861" >/dev/null 2>&1 || true
+  PATH="${_stub861}:$PATH" "$BASH" "$_opt" -c "$_payload861" >/dev/null 2>&1 || true
   assert_eq "bash ${_opt} のペイン: 子の出力のあとに @@OE_EXIT:3" "stub ran @@OE_EXIT:3" \
     "$(grep -v '^$' "$_log861" 2>/dev/null | paste -sd' ' -)"
   rm -f "$_log861"

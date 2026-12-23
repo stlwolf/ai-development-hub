@@ -317,12 +317,14 @@ assert_eq "claude-safe の子も3か所とも protocol_error" "claude protocol_e
 assert_eq "cursor-agent の子は3か所とも partial のまま" "cursor-agent partial partial partial" "$(states_of_run cursor-agent)"
 
 # #861: 子のペインのシェルで set -e が有効でも、失敗した子の終了の印が書かれ、時間切れを待たずに同じ分類で残る。
-# 印が書かれないと上限まで待つので、上限を短くしておく。
+# 印が書かれないと上限まで待つので、上限を短くしておく（通るときは1秒ほどで終わる）。
 echo "-- #861: ペインのシェルで set -e が有効なとき --"
 assert_eq "set -e のペインでも claude の子は3か所とも protocol_error" "claude protocol_error protocol_error protocol_error" \
-  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=5 states_of_run claude)"
+  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=10 states_of_run claude)"
 assert_eq "set -e のペインでも cursor-agent の子は3か所とも partial" "cursor-agent partial partial partial" \
-  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=5 states_of_run cursor-agent)"
+  "$(OE_MOCK_ERREXIT=1 OE_CB_TIMEOUT=10 states_of_run cursor-agent)"
+assert_eq "set -e のペインでも時間切れにならない" "0" \
+  "$(cat "${_TMP_DIR}"/exit1-*-errexit/data/audit/*.jsonl | jq -r 'select(.event_type=="circuit_breaker_triggered") | .event_type' | wc -l | tr -d ' ')"
 
 echo ""
 echo "=== Results: PASS=$PASS FAIL=$FAIL ==="
