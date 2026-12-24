@@ -40,7 +40,7 @@
 | question-driven-design | 実装前に設計ツリーを質問で網羅的に掘り下げ、暗黙の前提を明示化する | `skills/question-driven-design/SKILL.md` | — |
 | runbook-authoring | 手順書（ランブック）の書き方と、手順書・スキル・スクリプトの役割の分け方。人向けの粗いステップ（多くても6）と AI 向けの1ブロック1確かめの書き分け・固定する8つの節と前提の型・手順書の種類・スクリプトに包む粒度（終了コード・確認と非対話・秘密・時刻と文字）・確かめの落とし穴・用語の決まり。check_runbook.py（R1〜R10）で検査し、架空のサービスの見本を持つ。持ち運べる形（フォルダの外を参照しない・Python 3.9+・bash） | `skills/runbook-authoring/SKILL.md` | — |
 | sentry-investigation | Sentry APIからエラー情報・スタックトレースを取得するパターン集 | `skills/sentry-investigation/SKILL.md` | — |
-| so-compare | so-compare.shでセカンドオピニオン（Codex/Claude/Cursor）を取得し比較する。**弱 SO**（1周可・partial=disclose・0はなし）。強 SO は `peer-ai-review` | `skills/so-compare/SKILL.md` | cli: so-compare |
+| so-compare | so-compare.shでセカンドオピニオン（Codex/Claude/Cursor）を取得し比較する。**弱 SO**（1周可・partial=disclose・0はなし）。強 SO は `peer-ai-review` | `skills/so-compare/SKILL.md` | cli: so-compare, skill: implementer-contract |
 | spec-card | 蒸留パイプラインのドキュメントフォーマット適用ガイド（frontmatter・ULID・status） | `skills/spec-card/SKILL.md` | — |
 | unmet-gate-check | 委譲を完了扱いにする前に未達のゲートと step を経緯抜きで照合する検出層。plan + 委譲時の書面 + ゲート表 + 観測可能な状態のみを path で渡し、会話履歴・完了報告・ACK の散文を遮断（境界は書面から導出し申告で受けない）。判定は5値（fulfilled/unmet/unknown/not-yet-due/not-applicable）で `unknown` を `fulfilled` に、`not-yet-due` を `not-applicable` に畳まない（baseline 不一致時は `invalid-baseline` のみ返し判定に入らない）。**起動は保証しない**（強制層は #291） | `skills/unmet-gate-check/SKILL.md` | skill: doc-flow-guardrail, skill: delegate-task, skill: implementer-contract |
 | worktrunk-worktrees | Worktrunk (wt) ベースの worktree 運用 | `skills/worktrunk-worktrees/SKILL.md` | skill: branch-naming, cli: wt |
@@ -65,7 +65,7 @@ Skills テーブルの `depends` は技術的参照（このスキルが使用�
 | research-intake | 外部記事/論文のURL起点で、本質抽出→既存資産マッピング→統合判断→Issue化/ドキュメント化を行う | `commands/investigation/research-intake.md` | skill: oss-research-session, skill: issue-conventions, skill: markdown-conventions |
 | pr-review | 指定したPR（またはレビュー依頼が来ているPR）を一緒にレビューする | `commands/review/pr-review.md` | command: pr-review-checklist |
 | pr-review-checklist | レビュー対象のdiffをチェック項目に照らして検証し、問題があれば修正を提案する | `commands/review/pr-review-checklist.md` | — |
-| copilot-review-response | 未返信の Copilot レビューコメントのみ対象に、対応可否・修正・対応した／しないの返信まで行う | `commands/review/copilot-review-response.md` | — |
+| copilot-review-response | 未返信の Copilot レビューコメントのみ対象に、対応可否・修正・対応した／しないの返信まで行う | `commands/review/copilot-review-response.md` | skill: implementer-contract |
 
 ## Agents (3)
 

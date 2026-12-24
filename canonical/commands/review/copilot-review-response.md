@@ -1,6 +1,8 @@
 ---
 name: copilot-review-response
 description: 自分のPRに対するCopilotのレビューコメントを、未返信スレッドのみ対象に取得し、対応可否を検討・修正・「対応した／対応しない」の返信まで行う。明示的な指示があれば再レビューの再リクエスト（gh pr edit --add-reviewer @copilot）も行う。
+depends:
+  - skill: implementer-contract
 ---
 
 # Copilot Review Response
