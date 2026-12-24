@@ -3,7 +3,7 @@ id: "01MAM5CWASY6JYMQFF4C23YGQP"
 title: "#763 レビューの指摘を直す前に、承認した plan を変える直しかを見る段を足す"
 date: 2026-12-24
 type: plan
-status: draft
+status: stable
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/763"
@@ -294,8 +294,8 @@ Step 3（対応方針決定）の表に「plan との照合」の列を足し、
 | ゲート2（設計SO） | P2 | 弱・Codex と Claude（Cursor は未ログインで返らないので替えた） | 通過（2レーンとも refuted。「設計SO」節の表のとおり取り込んだ。取り込んだ plan は SO に当て直していない） |
 | ゲート3（plan の承認・owner） | P3 のあと | DJ-5 の答えを含めて、plan を owner が承認する | 通過（2026-12-24・承認した plan のコミットは 56e3abfb。DJ-5 は推奨の「3つのファイルにも1行ずつ足す」） |
 | GATE I | I1〜I4 | 層1 の検査と層2 の確認 | 通過（A1〜A5 は満たした。A6・A7 は入力3 と入力5 で満たさず、「ゲート3 のあとの変更」節のとおり owner の再承認で記録して進めた） |
-| ゲート4（実装SO・Copilot） | I5 | 弱・Codex と Cursor。Copilot は1ラウンド | 実装SO は通過（Codex は refuted。Cursor は認証で返らなかった。「実装SO」節の表のとおり取り込んだ）。Copilot は未 |
-| ゲート5（episode の closure → owner のマージ） | I6 | closure・status をそろえて PR を ready にする | 未 |
+| ゲート4（実装SO・Copilot） | I5 | 弱・Codex と Cursor。Copilot は1ラウンド | 実装SO は通過（Codex は refuted。Cursor は認証で返らなかった。「実装SO」節の表のとおり取り込んだ）。Copilot は通過（指摘2件。1件は補正として直し、1件は変更として照会して Q277 の再承認のあとに直した。「Copilot のレビュー（1ラウンド）」節） |
+| ゲート5（episode の closure → owner のマージ） | I6 | closure・status をそろえて PR を ready にする | closure は済み（plan と episode を stable にした）。owner のマージ待ち |
 | ゲート6（マージのあと） | 統括 | issue の close・sync・worktree の掃除 | 統括 |
 
 ## 受入
@@ -335,25 +335,25 @@ Step 3（対応方針決定）の表に「plan との照合」の列を足し、
 - 層1 の検査のコマンドと結果、部分ごとに戻した表を episode に書く。PR の本文にも、戻した部分と落ちた項目の表と、層2 の結果の表を書く。
 - 層2 の入力は、回す前に episode に書いて決める。直す前のファイルと直したあとのファイルに同じ入力を与え、結果を並べて書く。
 
-### GATE I: A1〜A7 がそろっている
+### GATE I: A1〜A7 がそろっている（通過。A6・A7 は入力3 と入力5 で満たさず、Q276 の再承認で記録して進めた）
 
-### I5: 実装SO（弱・Codex と Cursor の2レーン）を通し、PR を ready にする前に Copilot に1ラウンドだけ応じる
+### I5: 実装SO（弱・Codex と Cursor の2レーン）を通し、PR を ready にする前に Copilot に1ラウンドだけ応じる（完了）
 
 - 実装SO と Copilot の指摘を直すときは、この plan が足す段を自分に当てる。採否の表に「plan との照合」の列を置く。変更に当たるものは直さず、統括へ照会する。
 - 当てた結果（照会したもの・照会せずに直したもの）の件数を episode に書く。owner が、人への照会が要るかを見分ける確かさを見たいと言っているためである。
 
-### GATE I5: 実装SO の採否が episode にあり、Copilot の未返信が0件で、照会して答えを待っている直し（実装SO から出たものも、Copilot の「照会中:」のスレッドも）が0件である
+### GATE I5: 実装SO の採否が episode にあり、Copilot の未返信が0件で、照会して答えを待っている直し（実装SO から出たものも、Copilot の「照会中:」のスレッドも）が0件である（通過・2026-12-25）
 
 - 答えを待っている直しが残っているときは、PR を ready にせず、残っている件数（Copilot はルートコメントの ID も）を統括へ報告して、答えを待つ。
 
-### I6: episode を閉じ（4層の status をそろえる）、PR を ready にし、統括へ報告して止まる（マージ・worktree の掃除・issue の close・sync はしない）
+### I6: episode を閉じ（4層の status をそろえる）、PR を ready にし、統括へ報告して止まる（マージ・worktree の掃除・issue の close・sync はしない）（完了）
 
 - closure の外部チェックの指摘を直すときも、足した段を自分に当てる。変更に当たるものは直さず、統括へ照会し、答えが届くまで PR を ready にしない。
 
 ## GATE 3 の問い
 
-- DJ-5 の範囲: issue の2か所のほかに、`peer-ai-review`・`episode-retrospective`・`orchestration-toolkit` にも段を指す1行を足すか。推奨は足す。
-- この plan で実装に進むか。承認すると、この plan を書いた子が I6 まで進む。
+- DJ-5 の範囲（判断ボードの Q262）: issue の2か所のほかに、`peer-ai-review`・`episode-retrospective`・`orchestration-toolkit` にも段を指す1行を足すか。推奨は足す。
+- この plan で実装に進むか（判断ボードの Q263）。承認すると、この plan を書いた子が I6 まで進む。
 - 答え（2026-12-24・統括が回収）: どちらも推奨（owner は「任せる」を選んだ）。
 
 ## follow-up の候補（この issue では直さない）
