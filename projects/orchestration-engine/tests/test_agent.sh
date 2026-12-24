@@ -161,7 +161,13 @@ out="$(oe_agent_resume_hint claude /tmp/ws 01KZ1VQA1979K4S2MMH5YY24ZJ 2 abc-123)
 ck "claude hint" "cd /tmp/ws && OE_LEASE_ID=01KZ1VQA1979K4S2MMH5YY24ZJ OE_GENERATION=2 claude --resume abc-123" "$out"
 out="$(oe_agent_resume_hint claude /tmp/ws 01KZ1VQA1979K4S2MMH5YY24ZJ 2 abc-123 "/tmp/o'x y/.oe")"
 ck "claude hint with --add-dir" "cd /tmp/ws && OE_LEASE_ID=01KZ1VQA1979K4S2MMH5YY24ZJ OE_GENERATION=2 claude --resume abc-123 --add-dir '/tmp/o'\\''x y/.oe'" "$out"
-out="$( claude() { printf '%s/%s' "$OE_LEASE_ID" "$OE_GENERATION"; printf '|%s' "$@"; }; eval "$(oe_agent_claude_resume L 3 abc-123 "/tmp/o'x y/.oe" "oe recover -w '/a b' を実行")" )"
+mkdir -p "$_TMP_DIR/r820"
+cat > "$_TMP_DIR/r820/claude" <<'SH'
+#!/usr/bin/env bash
+printf '%s/%s' "$OE_LEASE_ID" "$OE_GENERATION"; printf '|%s' "$@"
+SH
+chmod +x "$_TMP_DIR/r820/claude"
+out="$(PATH="$_TMP_DIR/r820:$PATH" bash -c "$(oe_agent_claude_resume L 3 abc-123 "/tmp/o'x y/.oe" "oe recover -w '/a b' を実行")" )"
 ck "claude resume: 指示は --add-dir の前に、1つの引数で届く (#820)" "L/3|--resume|abc-123|oe recover -w '/a b' を実行|--add-dir|/tmp/o'x y/.oe" "$out"
 out="$(oe_agent_resume_hint codex /tmp/ws 01KZ1VQA1979K4S2MMH5YY24ZJ 1 abc-123)"
 ck "codex hint starts with cd and codex --no-daemon" yes "$([[ "$out" == 'cd /tmp/ws && OE_LEASE_ID=01KZ1VQA1979K4S2MMH5YY24ZJ OE_GENERATION=1 codex --no-daemon -c check_for_update_on_startup=false -c '* ]] && echo yes || echo no)"

@@ -270,6 +270,7 @@ setup; register "$CH" sid-child; beat sid-child - 500 ""; reopen "$CH"; ck "tmux
 
 echo "=== R-6 開いたペインがすぐ閉じたら、待たずに止まる ==="
 setup; FAKE_SPLIT_DIES=1 OE_RECOVER_REOPEN_WAIT_SEC=30 reopen "$CH"; ck "exit 1" 1 "$RC"; ckc "理由" "$OUT" "閉じました"; ck "lease は変わらない" "301/" "$(binding "$CH")"
+ckc "先に統括がもう一度実行し、また閉じたら owner がエラーを見る" "$(printf '%s' "$OUT" | tr '\n' ' ')" "統括が oe recover reopen ${CH} をもう一度実行します。"; ckc "owner はそのあと" "$OUT" "また同じように閉じるなら、owner が"
 
 echo "=== R-7 別の会話が登録されたら、成功にしない ==="
 setup; with_child; FAKE_CHILD_SID=sid-else OE_RECOVER_REOPEN_WAIT_SEC=4 reopen "$CH"; wait_child

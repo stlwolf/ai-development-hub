@@ -465,7 +465,8 @@ cmd_reopen() {
       oe_tpi_pane_foreground "$pane" >/dev/null 2>&1
       if [ $? -eq 1 ]; then
         sit "開いたペイン ${pane} が、子の復帰の前に閉じました。claude がすぐ終わったか、人が閉じています。"
-        next_ "owner が oe recover hint --all で出る1行を新しいペインで実行し、出るエラーを確かめます。"
+        next_ "統括が oe recover reopen ${lid} をもう一度実行します。"
+        next_ "また同じように閉じるなら、owner が oe recover hint --all で出る1行を新しいペインで実行し、画面に出るエラーを確かめます。"
         finish 1
       fi
     fi
