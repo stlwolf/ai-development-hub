@@ -15,6 +15,10 @@ observations:
     ref: "#715"
     state: followed
     note: "CSS の値を書き換えるたびに、CDP の CSS.getPlatformFontsForNode でブラウザが使ったフォントと字数を測った。issue の並べ方では記号まで BIZ UDPGothic の全角の幅に移ることを測定で見つけて並びを Menlo の後ろに変え、札の 500 が BIZ UDPGothic では 400 で描かれることも、書いた値でなく測った値で PR に書いた"
+  - date: 2026-12-25
+    ref: "#766"
+    state: followed
+    note: "合否を CSS に書いた値でなく、CDP の CSS.getPlatformFontsForNode が返すフォントと字数で決めた。同じ向きの取り違えを1つ踏みかけた。Google Fonts が 400 を返すことをサーバーの応答で確かめて判定の表に書いたが、ブラウザの記録では中身を止められた通信の失敗（net::ERR_BLOCKED_BY_ORB）になり、400 は別の記録にしか出なかった"
 ---
 
 **人が試しのページで見た見た目を既定に移すときは、試しに書いた CSS の値でなく、試しのページで実際に描かれた値を基準にする。試しのページと移したあとのページを同じデータで描き、要素ごとの計算された値を比べて、違う所を1つずつ決める。**
