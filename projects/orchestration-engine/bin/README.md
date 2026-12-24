@@ -391,6 +391,7 @@ oe-lease adopt [--dry-run]
 ```bash
 oe-recover hint [-w <workspace>] [--all]                                   # resume の前に、普通のシェルから（読むだけ）
 oe-recover [-w <workspace>] [--board <path>] [--lease <lease_id> [--owner-confirmed]]   # resume した統括が自分の Bash から
+oe-recover reopen <lease_id>                                               # 戻った統括が、落ちた子を1つずつ開き直す（#820）
 ```
 
 復帰の手順（人が打つのは 1〜3）:
@@ -399,7 +400,18 @@ oe-recover [-w <workspace>] [--board <path>] [--lease <lease_id> [--owner-confir
 2. owner が普通のシェルで `oe-recover hint -w <workspace>` を打つ。`oe-*` は PATH に無いことがあるので、そのときは配られている `oe-tree` の実体のディレクトリの隣から呼ぶ（`"$(dirname "$(readlink ~/bin/oe-tree)")/oe-recover" hint -w <workspace>`・`doc-flow-guardrail` の「verb 解決規約」節）。binding のプロセスが生きていない統括の lease について、`cd <workspace> && OE_LEASE_ID=<lease_id> OE_GENERATION=<N> claude --resume <session_id>` の1行が出る。tmux ごと再起動したときは `--all` を付け、子の resume のコマンドも出す。統括の会話にセッション名（`cockpit <リポジトリ名> gen<代>`・#576）が付いていれば、`claude -r '<名前>'` で入る1行も出る。hint を打たずに一覧から探すなら、`claude -r cockpit` を打ち、一覧に移って（↓）Ctrl+A ですべてのセッションを出す。
 3. owner が新しいペイン（落ち方によっては元のペイン）でその1行を打ち、resume した会話に「復帰して」と頼む。
 4. 統括が `oe-recover --board <board のパス>` を打つ。済んだら、出た一覧（送れなかった送信の履歴・報告のファイル・古い子）を読み、判断ボードと引き継ぎの文書を読み直して作業に戻る。
-5. 子も落ちていれば、子ごとに 2〜4 を繰り返す（子では `--board` は要らない）。
+5. 子も落ちていれば、統括が子ごとに `oe-recover reopen <子の lease_id>` を実行する。4 の出力の「次にやること」に、子ごとの1行が出る。人の操作は、会話を1つに決められずに止まったときだけ要る。Codex の子は、owner が 2〜4 を繰り返す（子では `--board` は要らない・#655）。
+
+`reopen` がすること（#820）:
+
+- 統括のペインを分割し、子の会話を `claude --resume` で開き直す。最初の指示として「`oe recover` を実行してください」を渡すので、子は自分で復帰する。lease の記録は書かない。binding と会話の ID を書くのは、戻った子の `oe-recover` である。
+- 子が自分の binding と会話の ID を書くまで待つ（既定 90 秒）。新しいプロセスが binding に入り、同じ会話の ID が登録されたら exit 0 で終わる。子に残った工程（落ちた孫の開き直しなど）は、子の画面に出る。
+- 間に合わなければ exit 1 で終わる。もう一度実行すると続きから確かめるだけで、開いているペインは増えない。開いたペインが閉じたとき・違う会話が登録されたとき・待つあいだに lease が閉じたときも exit 1 で、それぞれの次の手順を出す。
+- 会話の ID が lease に無い子（`oe-delegate` で起こした Claude Code の子は、復帰するまで登録されない）は、拍動の記録（`~/.claude/state/oe-heartbeat/<会話の ID>.json`）から引く。lease の ID と generation が合う記録がちょうど1つで、会話の記録（transcript）も残っているときだけ使う。引いた ID は候補であって、登録の根拠にはしない（decision #577）。`hint --all` も同じ引き方で1行を出す。
+- 次のときは何も変えずに exit 10 で止まり、理由と次にやることを出す。実行したのがその子を直接起こした統括ではない・lease が閉じている・Claude Code の子ではない・前のプロセスが生きているか確かめられない・会話を1つに決められない・会話の記録が消えている（既定で30日）・子の作業ディレクトリが無い・その会話がこの tmux サーバの外で動いている・ペインを作れない。
+- 前のプロセスが生きていれば、開き直さずに exit 0 で終わる。ただし、同じ子の拍動の記録に、登録された会話と違う会話もあれば、同じ会話で戻ったとは言えないので exit 1 にする。
+- その会話がもう開いていれば（起動の引数か、拍動の記録のペインで見つける）、新しいペインを作らずに、その会話の復帰を待つ。`hint --all` も、開いている子には1行を出さない。人が一覧から開いて、最初の拍動が書かれるまでの数秒だけは見つけられない。
+- `--resume` はモデルと権限のモードを戻すが、`--add-dir` は戻さない。子の作業ディレクトリが統括と違うときは、統括の `.oe/` を `--add-dir` で渡す。`bypassPermissions` で起こした子は、許可の確認が出るモードで戻る。
 
 verb がすること:
 
@@ -409,9 +421,9 @@ verb がすること:
 - 最後に `supervisor_recovery` の event を1行書く。`complete: false` の行は「復帰の変換が終わっていない」である。
 - 止まったとき（前の claude が生きている・lease が決まらない・退任している など）は、「いまの状況」「書いたもの・書かなかったもの」「次にやること」の3つを出す。前の claude が生きているときは閉じない。どのペインのフォアグラウンドにいるかを確かめられたときだけ `tmux kill-pane -t %N` を案内し、閉じるのは owner である。
 - 統括の名前の付け替え（#727）: 付け替えが走っていれば、何も書かずに止まる。途中で止まっていれば、binding だけを張り替え（同じ会話で付け替えを打ち直せるように）、board と registry は書かずに止まる。`--board` の席の宣言の置き場が付け替えで閉じていれば、席の宣言を書き換えずに新しい席の宣言のパスを出す（そのパスを `--board` に渡して打ち直す）。名前が要るワークスペースの名前の無い統括には、名前を付ける案内を診断として出す（済んでいない工程には入れない）。
-- exit: 0 復帰が済んだ / 1 止まった・済んでいない工程が残った / 2 呼び方の誤り・前提の不足。何度打っても同じ結果になるので、止まったら直してからもう一度打つ。
+- exit: 0 復帰が済んだ / 1 止まった・済んでいない工程が残った / 2 呼び方の誤り・前提の不足 / 10 `reopen` の条件に合わず、何も変えていない。何度打っても同じ結果になるので、止まったら直してからもう一度打つ。
 
-関連 lib: `lease.sh`（`oe_lease_claim` と `rebinds`）・`seat.sh`（`oe_seat_rewrite` の註の種類 `recover`）・`delegate-registry.sh`（`oe_reg_record`）・`event-bus.sh`（`supervisor_recovery`・`delivery_held`）
+関連 lib: `lease.sh`（`oe_lease_claim` と `rebinds`）・`heartbeat-resolve.sh`（`oe_hb_session_for_lease`）・`lease-finish.sh`（`reopen` を実行した人の確認）・`seat.sh`（`oe_seat_rewrite` の註の種類 `recover`）・`delegate-registry.sh`（`oe_reg_record`）・`event-bus.sh`（`supervisor_recovery`・`delivery_held`）
 
 ## oe-select — 宛先をインタラクティブに選んで送信
 

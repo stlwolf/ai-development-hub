@@ -22,6 +22,8 @@
 #       読んである読む側（oe-threads）が、ペインごとに置き場を読み直さずに同じ規則を当てるための口である。
 #   oe_hb_snapshot / oe_hb_pick_for_lease <now> <lease_id> <generation> [<session_id>...]
 #       oe-vitals --all（#726）が統括の全員を1回の走査で判定するための関数。規則の違いは関数の前の注記にある。
+#   oe_hb_rows / oe_hb_session_for_lease <lease_id> <generation>
+#       落ちた子の会話の ID の候補を引く（#820・oe-recover の hint と reopen）。ペインでなく会話を引くので、鮮度と server は見ない。
 #
 # どちらも候補を選ぶための手がかりである。使う前には必ず lib/tmux-pane-identity.sh の oe_tpi_verify_pane で
 # ペインのフォアグラウンドのプロセスを binding と照らす（DJ-6）。sidecar は session_id の登録の根拠にしない（DJ-18）。
@@ -199,6 +201,45 @@ oe_hb_pick_for_lease() {
       else if (t == best && k != key) { tie = 1 }
       n++ }
     END { if (tie) exit 3; split(pick, a, "\t"); printf "%s\t%s\t%s\t%s\t%s", a[1], a[7], a[2], a[3], a[8] }'
+}
+
+# --- 落ちた子の会話の ID の候補（#820） ---
+# 拍動の sidecar は、名前が会話の ID で、中に lease の ID と generation を持つ。落ちて止まった拍動を読むので、鮮度の窓も
+# server の生死も見ない。引いた ID は候補であって、lease への登録の根拠にはしない（decision #577・登録するのは復帰した本人）。
+#
+# oe_hb_rows
+#   床（floor）でない sidecar を、1行1件で "<lease_id>\t<generation>\t<session_id>\t<pane>\t<server_pid>\t<ts>" で出す（空は "-"）。
+#   jq を1回だけ起こして全件を読む（1件ごとに起こすと、約1000件で7秒かかる）。JSON として壊れた sidecar は飛ばす。
+#   awk で1件を1行にまとめてから渡す。jq に直接読ませると、改行で終わらないファイルの次の1件まで一緒に読めなくなる。
+#   rc: 0 / 1 置き場が無い / 2 jq が無い / 3 読めないファイルがあった（出した行は全件とは限らない）
+oe_hb_rows() {
+  [ -n "$OE_HEARTBEAT_DIR" ] && [ -d "$OE_HEARTBEAT_DIR" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 2
+  (
+    cd "$OE_HEARTBEAT_DIR" 2>/dev/null || exit 1
+    set -- *.json
+    [ -e "$1" ] || exit 0
+    set -o pipefail
+    # shellcheck disable=SC2016  # $0 は awk、$sid は jq の変数
+    printf './%s\0' "$@" \
+      | xargs -0 awk 'FNR == 1 { if (n++) print ""; printf "%s\t", FILENAME } { printf "%s ", $0 } END { if (n) print "" }' 2>/dev/null \
+      | jq -rR '
+          def v: (. // "" | tostring) | if . == "" then "-" else . end;
+          index("\t") as $i | (.[:$i] | ltrimstr("./") | rtrimstr(".json")) as $sid
+          | .[$i + 1:] | fromjson? | select(type == "object" and .floor != true)
+          | select($sid | test("^[A-Za-z0-9._-]+$"))
+          | [ (.lease_id|v), (.generation|v), $sid, (.pane|v), (.server_pid|v), (.ts|v) ] | @tsv' 2>/dev/null || exit 3
+  )
+}
+
+# oe_hb_session_for_lease <lease_id> <generation>
+#   標準入力（oe_hb_rows の出力）から、その lease のその generation の会話の ID を出す。
+#   rc: 0 ちょうど1つ / 1 無い / 3 2つ以上ある（/clear で会話が替わった子など。どれかを選ばない）/ 2 呼び方の誤り
+oe_hb_session_for_lease() {
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 2
+  awk -F '\t' -v l="$1" -v g="$2" '
+    $1 == l && $2 == g { n++; sid = $3 }
+    END { if (n == 0) exit 1; if (n > 1) exit 3; printf "%s", sid }'
 }
 
 # --- 拍動の床（#562 DJ-6・hook と statusLine に依らない書き手） ---
