@@ -205,12 +205,13 @@ oe_hb_pick_for_lease() {
 
 # --- 落ちた子の会話の ID の候補（#820） ---
 # 拍動の sidecar は、名前が会話の ID で、中に lease の ID と generation を持つ。落ちて止まった拍動を読むので、鮮度の窓も
-# server の生死も見ない。引いた ID は候補であって、lease への登録の根拠にはしない（DJ-18・登録するのは復帰した本人）。
+# server の生死も見ない。引いた ID は候補であって、lease への登録の根拠にはしない（decision #577・登録するのは復帰した本人）。
 #
 # oe_hb_rows
 #   床（floor）でない sidecar を、1行1件で "<lease_id>\t<generation>\t<session_id>\t<pane>\t<server_pid>\t<ts>" で出す（空は "-"）。
-#   jq を1回だけ起こして全件を読む（1件ごとに起こすと、約1000件で7秒かかる）。壊れた sidecar は飛ばす。
-#   rc: 0 / 1 置き場が無い / 2 jq が無い
+#   jq を1回だけ起こして全件を読む（1件ごとに起こすと、約1000件で7秒かかる）。JSON として壊れた sidecar は飛ばす。
+#   awk で1件を1行にまとめてから渡す。jq に直接読ませると、改行で終わらないファイルの次の1件まで一緒に読めなくなる。
+#   rc: 0 / 1 置き場が無い / 2 jq が無い / 3 読めないファイルがあった（出した行は全件とは限らない）
 oe_hb_rows() {
   [ -n "$OE_HEARTBEAT_DIR" ] && [ -d "$OE_HEARTBEAT_DIR" ] || return 1
   command -v jq >/dev/null 2>&1 || return 2
@@ -218,14 +219,16 @@ oe_hb_rows() {
     cd "$OE_HEARTBEAT_DIR" 2>/dev/null || exit 1
     set -- *.json
     [ -e "$1" ] || exit 0
-    # shellcheck disable=SC2016  # $sid は jq の変数
-    printf './%s\0' "$@" | xargs -0 jq -rR '
-      def v: (. // "" | tostring) | if . == "" then "-" else . end;
-      (input_filename | ltrimstr("./") | rtrimstr(".json")) as $sid
-      | fromjson? | select(type == "object" and .floor != true)
-      | select($sid | test("^[A-Za-z0-9._-]+$"))
-      | [ (.lease_id|v), (.generation|v), $sid, (.pane|v), (.server_pid|v), (.ts|v) ] | @tsv' 2>/dev/null
-    exit 0
+    set -o pipefail
+    # shellcheck disable=SC2016  # $0 は awk、$sid は jq の変数
+    printf './%s\0' "$@" \
+      | xargs -0 awk 'FNR == 1 { if (n++) print ""; printf "%s\t", FILENAME } { printf "%s ", $0 } END { if (n) print "" }' 2>/dev/null \
+      | jq -rR '
+          def v: (. // "" | tostring) | if . == "" then "-" else . end;
+          index("\t") as $i | (.[:$i] | ltrimstr("./") | rtrimstr(".json")) as $sid
+          | .[$i + 1:] | fromjson? | select(type == "object" and .floor != true)
+          | select($sid | test("^[A-Za-z0-9._-]+$"))
+          | [ (.lease_id|v), (.generation|v), $sid, (.pane|v), (.server_pid|v), (.ts|v) ] | @tsv' 2>/dev/null || exit 3
   )
 }
 

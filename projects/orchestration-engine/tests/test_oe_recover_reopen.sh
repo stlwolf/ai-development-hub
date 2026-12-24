@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # setup() が置き場を export してから lib を ( … ) の中で読む。外へ漏らさないのが意図した動きである（test_oe_recover.sh と同じ）。
-# shellcheck disable=SC2030,SC2031
+# SC2016 は、展開されないことを確かめるために一重引用符で渡す文字列である。
+# shellcheck disable=SC2016,SC2030,SC2031
 set -uo pipefail
 
 # test_oe_recover_reopen.sh — 落ちた委譲の子を、同じ会話で開き直す（#820・bin/oe-recover の hint の候補と reopen）の検証
@@ -59,7 +60,8 @@ case "${1:-}" in
     printf '%s\t%s\t%s\n' "$t" "$c" "$1" >> "$SPLITS"
     if [ -z "${FAKE_SPLIT_DIES:-}" ]; then
       printf '%s\n' "%$n /dev/ttys00$n" >> "$PANES"
-      printf '%s\n' "90$n|Fri Dec 25 10:00:0$((n % 10)) 2026|claude|ttys00$n|90$n|$1" >> "$PS_TABLE"
+      # FAKE_SPLIT_SLOW: claude がまだ起動していないペイン（起動の1行を引数に持つシェルだけがいる）
+      printf '%s\n' "90$n|Fri Dec 25 10:00:0$((n % 10)) 2026|${FAKE_SPLIT_SLOW:-claude}|ttys00$n|90$n|${FAKE_SPLIT_SLOW:+$FAKE_SPLIT_SLOW -c }$1" >> "$PS_TABLE"
     fi
     [ -z "${FAKE_CHILD:-}" ] || { FAKE_PANE="%$n" FAKE_PID="90$n" bash "$FAKE_CHILD" >/dev/null 2>&1 & }
     echo "%$n" ;;
@@ -159,8 +161,14 @@ ckc "登録済みの ID があれば、それを使う" "$CB" "claude --resume s
 read -r NS CX < "$D/extra"; beat sid-nosid %1 600 800 "$NS" 1; talk sid-nosid; beat sid-cx %4 600 800 "$CX" 1; talk sid-cx; hint
 nck "統括の lease には当てない" "$OUT" "claude --resume sid-nosid"; ckc "統括には owner に確かめてもらう1行を出す" "$(child_block "$NS")" "--owner-confirmed"
 nck "Codex の lease には当てない" "$OUT" "sid-cx"
-printf '{"ts":1,' > "$OE_HEARTBEAT_DIR/broken.json"; beat sid-grand %5 600 800 "$GC" 1; hint
-ckc "壊れた記録があっても、ほかの子の1行は出る" "$(child_block "$GC")" "claude --resume sid-grand"
+setup; printf '{"ts":1,' > "$OE_HEARTBEAT_DIR/sid-c.json"; hint   # 名前の順で sid-child の直前に並ぶ・改行で終わらない
+ckc "壊れた記録があっても、次に並ぶ子の1行は出る" "$(child_block "$CH")" "claude --resume sid-child"
+jq . "$OE_HEARTBEAT_DIR/sid-child.json" > "$D/t"; mv "$D/t" "$OE_HEARTBEAT_DIR/sid-child.json"; hint
+ckc "複数行の JSON も読む" "$(child_block "$CH")" "claude --resume sid-child"
+if [ "$(id -u)" -ne 0 ]; then setup; chmod 000 "$OE_HEARTBEAT_DIR/sid-sup.json"; no_line "読めない記録がある" "拍動の記録を読めません"; chmod 600 "$OE_HEARTBEAT_DIR/sid-sup.json"; fi
+setup; register "$CH" 'x$(id)'; no_line "登録された ID の形が壊れている" "ID の形が壊れています"
+setup; printf '%s\n' "701|$S2|claude|ttys007|701|claude --resume sid-child" >> "$PS_TABLE"; printf '%s\n' "%7 /dev/ttys007" >> "$PANES"; hint; CB="$(child_block "$CH")"
+nck "もう開いている会話には、開き直しの1行を出さない" "$CB" "claude --resume sid-child"; ckc "開いている場所を出す" "$CB" "もう開いています（%7・pid 701）"
 setup; hint; HB_READS="$(grep -c . "$CALLS")"; ck "偽の ps と tmux を通っている" 1 "$([ "$HB_READS" -gt 0 ] && echo 1 || echo 0)"
 
 echo "=== D-1 oe-delegate で起こした子の lease から1行が出る ==="
@@ -171,7 +179,8 @@ DOUT="$(env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_
 MADE="$(for f in "$OE_LEASE_DIR"/*.json; do jq -r 'select(.label=="#12 made") | .lease_id' "$f"; done)"
 ck "lease ができ、会話の ID は入っていない" "909/" "$(binding "$MADE")"
 beat sid-made %9 5 900 "$MADE" 1; talk sid-made; grep -v '^909|' "$PS_TABLE" > "$D/t"; mv "$D/t" "$PS_TABLE"
-hint; ckc "落ちたあと、hint --all が1行を出す" "$(child_block "$MADE")" "OE_LEASE_ID=${MADE} OE_GENERATION=1 claude --resume sid-made --add-dir '${WS}/.oe'"
+hint   # 拍動は5秒前で、tmux サーバは生きている（子だけが落ちた直後）
+ckc "落ちたあと、hint --all が1行を出す" "$(child_block "$MADE")" "OE_LEASE_ID=${MADE} OE_GENERATION=1 claude --resume sid-made --add-dir '${WS}/.oe'"
 
 # 子の役: 起きたペインの中で、本物の oe-recover を動かす
 cat > "$_TMP_DIR/child.sh" <<'X'
@@ -219,7 +228,10 @@ ck "子が戻れば exit 0" 0 "$RC"; ck "ペインは1つのまま" 1 "$(splits)
 echo "=== R-3 同時に2つ実行しても、ペインは1つ ==="
 setup; with_child
 ( OE_RECOVER_REOPEN_WAIT_SEC=20 reopen "$CH"; echo "$RC" > "$D/rc1" ) & ( OE_RECOVER_REOPEN_WAIT_SEC=20 reopen "$CH"; echo "$RC" > "$D/rc2" ) & wait
-ck "ペインは1つ" 1 "$(splits)"; ckc "少なくとも片方は exit 0" "$(cat "$D/rc1") $(cat "$D/rc2")" "0"
+ck "ペインは1つ" 1 "$(splits)"; ck "どちらも、子が戻ったのを見て exit 0" "0 0" "$(cat "$D/rc1") $(cat "$D/rc2")"
+echo "--- claude の起動が遅く、最初の reopen が待ちきれなくても、次の reopen はペインを増やさない"
+setup; export FAKE_SPLIT_SLOW=bash; OE_RECOVER_REOPEN_START_SEC=1 reopen "$CH"; ck "1回目は exit 1" 1 "$RC"; ck "ペインは1つ" 1 "$(splits)"
+reopen "$CH"; ck "2回目も exit 1" 1 "$RC"; ck "ペインは増えない" 1 "$(splits)"; unset FAKE_SPLIT_SLOW
 
 echo "=== R-4 条件に合わなければ exit 10 で、何も変えない ==="
 refuse() { local b; b="$(snap)"; reopen "${2:-$CH}"; ck "$1: exit 10" 10 "$RC"; ckc "$1: 理由" "$OUT" "$3"; ck "$1: ペインを作らない" 0 "$(splits)"; ck "$1: 記録は変わらない" "$b" "$(snap)"; ckc "$1: 次にやること" "$OUT" "--- 次にやること ---"; }
@@ -248,6 +260,8 @@ setup; register "$CH" sid-child; opened; beat sid-child %7 500 900; beat sid-oth
 ck "そのペインが別の会話に替わっていれば、開き直す" 1 "$(splits)"
 setup; register "$CH" sid-child; opened bash; beat sid-child %7 500 900; reopen "$CH"; ck "claude が終わっていれば、開き直す" 1 "$(splits)"
 setup; register "$CH" sid-child; beat sid-child - 5 ""; refuse "tmux の外で動いている" "$CH" "ほかの場所"
+setup; register "$CH" sid-child; beat sid-child %3 5 800; reopen "$CH"; ck "落ちたサーバの直前の拍動なら、開き直す" 1 "$(splits)"
+setup; register "$CH" sid-child; printf '%s\n' "777|$S2|tmux|??|0|tmux new-session claude --resume sid-child" >> "$PS_TABLE"; reopen "$CH"; ck "tmux サーバの引数は、開いている会話と数えない" 1 "$(splits)"
 setup; register "$CH" sid-child; beat sid-child - 500 ""; reopen "$CH"; ck "tmux の外の古い拍動なら、開き直す" 1 "$(splits)"
 
 echo "=== R-6 開いたペインがすぐ閉じたら、待たずに止まる ==="
@@ -256,10 +270,20 @@ setup; FAKE_SPLIT_DIES=1 OE_RECOVER_REOPEN_WAIT_SEC=30 reopen "$CH"; ck "exit 1"
 echo "=== R-7 別の会話が登録されたら、成功にしない ==="
 setup; with_child; FAKE_CHILD_SID=sid-else OE_RECOVER_REOPEN_WAIT_SEC=4 reopen "$CH"; wait_child
 ck "exit 1" 1 "$RC"; ckc "理由" "$OUT" "同じ会話"
+reopen "$CH"; ck "もう一度実行しても exit 0 にしない" 1 "$RC"; ckc "別の会話があると出す" "$OUT" "sid-child"; ck "ペインは増えない" 1 "$(splits)"
+setup; jq -c '.generations[0].binding.pid=201 | .generations[0].binding.started="'"$S2"'"' "$OE_LEASE_DIR/$CH.json" > "$D/t"; mv "$D/t" "$OE_LEASE_DIR/$CH.json"; reopen "$CH"
+ck "一度も落ちていない子（ID は未登録）: exit 0" 0 "$RC"; ck "ペインを作らない" 0 "$(splits)"
+setup; ( sleep 0.7; jq -c '.state="closed"' "$OE_LEASE_DIR/$CH.json" > "$D/t2"; mv "$D/t2" "$OE_LEASE_DIR/$CH.json" ) & OE_RECOVER_REOPEN_WAIT_SEC=8 reopen "$CH"; wait
+ck "待つあいだに閉じた: exit 1" 1 "$RC"; ckc "理由" "$OUT" "閉じたか"
 
 echo "=== R-8 作業ディレクトリが統括と同じなら --add-dir を付けない・呼び方の誤り ==="
 setup; jq -c --arg w "$WS" '.workspace=$w' "$OE_LEASE_DIR/$CH.json" > "$D/t"; mv "$D/t" "$OE_LEASE_DIR/$CH.json"; reopen "$CH"
 nck "--add-dir は無い" "$(cat "$SPLITS")" "--add-dir"
+# 作業ディレクトリの名前に、シェルと tmux の両方で意味を持つ文字が入る場合
+setup; ODD="$D/o'dd #S \$(x)"; mkdir "$ODD"; jq -c --arg w "$ODD" '.workspace=$w' "$OE_LEASE_DIR/$CH.json" > "$D/t"; mv "$D/t" "$OE_LEASE_DIR/$CH.json"; reopen "$CH"
+IFS=$'\t' read -r ST SC SCMD < "$SPLITS"; ck "tmux に渡すパスの # を二重にする" "$D/o'dd ##S \$(x)" "$SC"
+mkdir "$D/argv"; printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$3"\n' > "$D/argv/claude"; chmod +x "$D/argv/claude"
+GOT="$(PATH="$D/argv:$PATH" bash -c "$SCMD" 2>&1)"; GOT="${GOT#*oe recover -w }"; GOT="${GOT%% を実行してください*}"; ck "子への指示のパスは、シェルで元のパスに戻る" "$ODD" "$(eval "printf %s $GOT")"
 setup; reopen; ck "引数なし: exit 2" 2 "$RC"; reopen "$CH" extra; ck "引数が多い: exit 2" 2 "$RC"; reopen --all; ck "知らない指定: exit 2" 2 "$RC"
 reopen 01ARZ3NDEKTSV4RRFFQ69G5FAV; ck "記録の無い lease: exit 2" 2 "$RC"
 OUT="$(env -u TMUX -u TMUX_PANE "$VERB" reopen "$CH" 2>&1)"; ck "tmux の外: exit 2" 2 "$?"; ck "どれもペインを作らない" 0 "$(splits)"

@@ -32,8 +32,8 @@
 # 止まったとき・済んでいない工程が残ったときは、次の3つをこの順に出す（H1）:
 #   いまの状況 / 書いたもの・書かなかったもの / 次にやること（誰が・何を打つか）
 #
-# exit: 0 復帰が済んだ（hint は出し終えた・reopen は子が戻った） / 1 止まった・済んでいない工程が残った（reopen は子の復帰を
-#       まだ確かめられない） / 2 呼び方の誤り・前提の不足 / 10 reopen の条件に合わないので、何も変えていない
+# exit: 0 復帰が済んだ（hint は出し終えた・reopen は子が同じ会話で戻ったか、落ちていない） / 1 止まった・済んでいない工程が残った（reopen は子の復帰を
+#       まだ確かめられないか、別の会話で戻っている） / 2 呼び方の誤り・前提の不足 / 10 reopen の条件に合わないので、何も変えていない
 #
 # 差し替えの口（テスト用）: OE_RECOVER_TREE（既定 同じディレクトリの oe-tree）・OE_RECOVER_REOPEN_WAIT_SEC（子の復帰を待つ秒・
 #   既定 90。Bash ツールの既定の時間切れ 120 秒より短くする）・OE_RECOVER_REOPEN_POLL_SEC（既定 2）・
@@ -109,7 +109,11 @@ _load_hb_rows() { if [ -z "$HB_RC" ]; then HB_RC=0; HB_ROWS="$(oe_hb_rows)" || H
 _child_session() {
   local lid="$1" gen="$2" rc=0
   CS_SID="$3"; CS_SRC="registered"; CS_WHY=""
-  [ -z "$CS_SID" ] || return 0
+  if [ -n "$CS_SID" ]; then
+    # この ID はシェルに渡す1行に入る。書き込む側（oe_lease_claim）と同じ文字だけを通す。
+    case "$CS_SID" in *[!A-Za-z0-9._-]*) CS_SID=""; CS_WHY="lease に登録された会話の ID の形が壊れています"; return 1 ;; esac
+    return 0
+  fi
   CS_SRC="heartbeat"; _load_hb_rows
   if [ "$HB_RC" -ne 0 ]; then CS_WHY="拍動の記録を読めません（${OE_HEARTBEAT_DIR:-置き場が決まらない}）"; return 1; fi
   CS_SID="$(printf '%s\n' "$HB_ROWS" | oe_hb_session_for_lease "$lid" "$gen")" || rc=$?
@@ -163,7 +167,7 @@ cmd_hint() {
     fi
   }
   _hint_one() { # <lid> <kind> <label> <gen> <bpid> <bst> <sid> <lws> [<agent> <親の lease_id>]
-    local lid="$1" kind="$2" label="$3" gen="$4" bpid="$5" bst="$6" sid="$7" lws="$8" agent="${9:-}" par="${10:-}" st why="" add="" how="新しいペインで"
+    local lid="$1" kind="$2" label="$3" gen="$4" bpid="$5" bst="$6" sid="$7" lws="$8" agent="${9:-}" par="${10:-}" st open why="" add="" how="新しいペインで"
     # 古い記録では binding のコマンド名を使い、両方無ければ claude と読む。
     [ -n "$agent" ] || agent="claude"
     n=$((n + 1))
@@ -185,9 +189,17 @@ cmd_hint() {
       dead)
         printf '  状況: binding のプロセス（pid %s・開始 %s）は生きていません。\n' "$bpid" "$bst"
         if [ "$kind" = "delegation" ] && [ "$agent" = "claude" ]; then
-          if _child_session "$lid" "$gen" "$sid"; then
+          open=1
+          if _child_session "$lid" "$gen" "$sid"; then open=0; _ro_find_open "$CS_SID" || open=$?; fi
+          case "$open:$CS_SID" in
+            0:?*|3:?*)
+              printf '  状況: この子の会話（%s）は、もう開いています（%s）。二重に開かないよう、コマンドは出しません。\n' "$CS_SID" "${RO_PANE:-${RO_PID:+pid ${RO_PID}}}${RO_PANE:+・pid ${RO_PID}}$([ "$open" -ne 3 ] || printf 'この tmux サーバの外')"
+              printf '  次にやること: その会話に「復帰して」と頼みます（会話は oe recover --lease %s を実行します）。\n' "$lid"
+              return 0 ;;
+          esac
+          if [ -n "$CS_SID" ]; then
             [ "$CS_SRC" = "registered" ] || printf '  状況: 会話の ID は lease に登録されていません。拍動の記録から引いた候補（%s）を使います。\n' "$CS_SID"
-            printf '  次にやること: 親の統括が戻っていれば、統括が自分の Bash から oe recover reopen %s を実行します。\n' "$lid"
+            printf '  次にやること: この子を直接起こした側（統括か、孫なら子）が戻っていれば、自分の Bash から oe recover reopen %s を実行します。\n' "$lid"
             how="手で開くなら、新しいペインで"
             add="$(_parent_oe_dir "$(printf '%s\n' "$rows" | awk -F '\037' -v p="$par" '$1 == p { print $8; exit }')" "$lws")"
           else
@@ -252,14 +264,17 @@ _ro_refuse() { # <状況>（次にやることは先に next_ で積む）— �
 # _ro_find_open <session_id> — その会話を開いているプロセスを探す。rc 0 開いている（RO_PID・RO_PANE に入れる。ペインが
 #   分からなければ空）/ 1 開いていない / 2 確かめられない / 3 この tmux サーバの外で動いている。
 #   起動の引数（この verb か hint の1行で開いたもの）と、拍動の記録のペイン（人が一覧から開いたもの）の両方を見る。
-RO_PID=""; RO_PANE=""
+#   引数で見るとき、コマンド名が claude であることは求めない。ペインを作った直後は、起動の1行を引数に持つシェルだけが
+#   いるので、それも「開いている」と数える（求めると、起動が遅いときに二重に開く）。取り違えても、開かない側に倒れる。
+RO_PID=""; RO_PANE=""; RO_PS=""
 _ro_find_open() {
-  local sid="$1" ps_out tty spid row ts pane rspid now fg comm
+  local sid="$1" tty spid row ts pane rspid now fg comm
   RO_PID=""; RO_PANE=""
-  # 変数に受けてから探す。パイプでつなぐと、ID を引数に持つ awk 自身が一覧に入る。
-  ps_out="$(LC_ALL=C "$OE_TPI_PS" -axww -o pid=,args= 2>/dev/null)" && [ -n "$ps_out" ] || return 2
-  RO_PID="$(printf '%s\n' "$ps_out" | awk -v s="$sid" '
-    { r = 0; c = 0
+  # 変数に受けてから探す。パイプでつなぐと、ID を引数に持つ awk 自身が一覧に入る。hint は子ごとに呼ぶので、一覧は1回だけ取る。
+  [ -n "$RO_PS" ] || RO_PS="$(LC_ALL=C "$OE_TPI_PS" -axww -o pid=,args= 2>/dev/null)" || RO_PS=""
+  [ -n "$RO_PS" ] || return 2
+  RO_PID="$(printf '%s\n' "$RO_PS" | awk -v s="$sid" '
+    { r = 0; c = 0; n = split($2, b, "/"); if (b[n] ~ /^tmux/) next   # サーバは、起こしたときの1行を引数に持ち続ける
       for (i = 2; i <= NF; i++) {
         if (($i == "--resume" || $i == "-r") && $(i + 1) == s) r = 1
         if ($i == "--resume=" s) r = 1
@@ -275,8 +290,9 @@ _ro_find_open() {
   row="$(printf '%s\n' "$HB_ROWS" | awk -F '\t' -v s="$sid" '$3 == s { print $4 "\t" $5 "\t" $6; exit }')"
   [ -n "$row" ] || return 1
   IFS=$'\t' read -r pane rspid ts <<< "$row"
-  spid="${TMUX#*,}"; spid="${spid%%,*}"
-  if [ "$rspid" = "$spid" ]; then
+  # hint は tmux の外のシェルからも呼ばれる。そのときは、いま答える tmux サーバの pid を使う。
+  if [ -n "${TMUX:-}" ]; then spid="${TMUX#*,}"; spid="${spid%%,*}"; else spid="$("$OE_TPI_TMUX" display-message -p '#{pid}' 2>/dev/null)" || spid=""; fi
+  if [ -n "$spid" ] && [ "$rspid" = "$spid" ]; then
     # そのペインのいちばん新しい会話が別のものなら、ペインはもうこの会話のものではない。
     [ "$(printf '%s\n' "$HB_ROWS" | awk -F '\t' -v p="$pane" -v v="$rspid" '$4 == p && $5 == v && ($6 + 0) > m { m = $6 + 0; s = $3 } END { print s }')" = "$sid" ] || return 1
     fg="$(oe_tpi_pane_foreground "$pane" 2>/dev/null)"
@@ -300,7 +316,7 @@ _ro_binding() { # <lease の JSON> — "<pid>\t<started>\t<comm>\t<登録済み�
 }
 
 cmd_reopen() {
-  local lid="$1" cur label gen ws agent me par pws bpid bst bcomm reg q rlock owner newer rc cmd pane="" opened=0 i end npid nst nsid st
+  local lid="$1" cur label gen ws agent me par other pws bpid bst bcomm reg q rlock owner newer rc cmd pane="" opened=0 i end npid nst nsid st
   printf '=== oe-recover reopen ===\n'
   command -v jq >/dev/null 2>&1 || { err "jq がありません"; exit 2; }
   [ -n "${OE_LEASE_DIR:-}" ] || { err "lease の置き場が決まりません（OE_LEASE_DIR）"; exit 2; }
@@ -349,6 +365,15 @@ cmd_reopen() {
   case "$st" in
     dead) ;;
     alive)
+      # 前の reopen のあとに別の会話が登録された子を、「戻った」と言わない。
+      _load_hb_rows
+      other="$(printf '%s\n' "$HB_ROWS" | awk -F '\t' -v l="$lid" -v g="$gen" -v s="$reg" 's != "" && $1 == l && $2 == g && $3 != s { print $3; exit }')"
+      if [ -n "$other" ]; then
+        sit "子 ${label}（lease ${lid}）は動いています（pid ${bpid}・会話 ${reg}）。ただし、同じ子の拍動の記録に別の会話（${other}）もあります。落ちる前と同じ会話で戻ったとは言えません。"
+        notw "何も書いていません。ペインも作っていません。"
+        next_ "統括が oe tree --lease で子のペインを見て、落ちる前の作業を覚えているかを子に聞きます。違う会話なら、どちらを続けるかを owner が決めます。"
+        finish 1
+      fi
       sit "子 ${label}（lease ${lid}）は動いています（pid ${bpid}・会話 ${reg:-未登録}）。開き直しは要りません。"
       notw "何も書いていません。ペインも作っていません。"
       next_ "ペインは oe tree で確かめられます。"
@@ -388,7 +413,7 @@ cmd_reopen() {
        q="$(_oe_agent_quote "$ws")"
        cmd="exec env $(oe_agent_claude_resume "$lid" "$gen" "$CS_SID" "$(_parent_oe_dir "$pws" "$ws")" \
          "落ちていたこの会話を、統括が開き直しました。oe recover -w ${q} を実行してください。終わったら、その出力の「次にやること」に従い、落ちる前の作業の続きに戻ってください。")"
-       pane="$("$OE_TPI_TMUX" split-window -d -P -F '#{pane_id}' -t "$TMUX_PANE" -c "$ws" "$cmd" 2>/dev/null)" || pane=""
+       pane="$("$OE_TPI_TMUX" split-window -d -P -F '#{pane_id}' -t "$TMUX_PANE" -c "${ws//\#/##}" "$cmd" 2>/dev/null)" || pane=""   # tmux は -c の中の #S などを展開する
        case "$pane" in
          %[0-9]*) opened=1 ;;
          *) next_ "統括が、ウィンドウを広げるか要らないペインを閉じてから、oe recover reopen ${lid} をもう一度実行します。"
@@ -416,6 +441,11 @@ cmd_reopen() {
   while :; do
     cur="$(oe_lease_get "$lid" 2>/dev/null)" || cur=""
     IFS=$'\t' read -r npid nst _ nsid <<< "$(_ro_binding "$cur")"
+    if [ "$(printf '%s' "$cur" | jq -r '"\(.state)/\(.current_generation)"' 2>/dev/null)" != "open/${gen}" ]; then
+      sit "待っているあいだに、子の lease（${lid}）が閉じたか、別の generation に進みました。"
+      next_ "統括が oe lease show ${lid} で、いまの状態を確かめます。"
+      finish 1
+    fi
     if [ -n "$npid" ] && [ "$npid" != "-" ] && [ "${npid} ${nst}" != "${bpid} ${bst}" ] && [ "$(oe_tpi_proc_state "$npid" "$nst")" = "alive" ]; then
       if [ "$nsid" = "$CS_SID" ]; then
         [ -n "$pane" ] || pane="不明"
