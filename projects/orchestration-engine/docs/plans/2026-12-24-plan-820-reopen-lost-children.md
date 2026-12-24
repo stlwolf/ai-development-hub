@@ -3,7 +3,7 @@ id: "01MAM8ZJQHWCAA35C11NZNVFQD"
 title: "#820 tmux ごと落ちたあと、統括が子を同じ会話で開き直せるようにする"
 date: 2026-12-24
 type: plan
-status: draft   # ゲート3（owner の承認）待ち
+status: in-development   # ゲート3（owner の承認）は 2026-12-25
 so:
   design: weak
   impl: weak
@@ -107,8 +107,8 @@ Claude Code の公式文書（https://code.claude.com/docs/en/sessions.md ）で
 
 ### I0: 作業の準備をする
 
-- [ ] ブランチを push し、この plan と episode を載せた draft PR を作る。
-- [ ] この plan の status を `in-development` にする。
+- [x] ブランチを push し、この plan と episode を載せた draft PR を作る。
+- [x] この plan の status を `in-development` にする。
 
 ### I1: 最初の指示つきの resume を、先に試す
 

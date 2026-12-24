@@ -54,3 +54,7 @@ Claude が、`claude --resume <ID> "<最初の指示>"` で起こせば、bindin
 ツールの障害が1つあった。Cursor のレーンは `Authentication required` で返らなかったので、Claude（claude-sonnet-5-6）に替えた。Codex は gpt-6.2-sol（設定から解決）である。
 
 起動時の引数は、Claude Code の公式文書で確かめた。`--resume` でモデルと権限のモードは戻り、`--add-dir` は戻らない（https://code.claude.com/docs/en/sessions.md ）。effort が戻るかは書かれていない。
+
+## ゲート3（plan の承認）と、作業の準備（2026-12-25）
+
+owner は、plan のとおり進めると答えた。ここから下の節は、作業しながら書いている。
