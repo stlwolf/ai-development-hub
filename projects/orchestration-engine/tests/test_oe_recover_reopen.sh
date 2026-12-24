@@ -120,7 +120,7 @@ setup() {
   export OE_LEASE_ID="$SUP" OE_GENERATION=1
 }
 beat() { # <sid> <pane> <age> <server> [<lease_id> <generation>]
-  jq -cn --argjson ts "$((NOW - $3))" --arg p "$2" --arg s "$4" --arg l "${5:-}" --argjson g "${6:-0}" \
+  jq -cn --argjson ts "$(( $(date +%s) - $3 ))" --arg p "$2" --arg s "$4" --arg l "${5:-}" --argjson g "${6:-0}" \
     '{ts:$ts, context_pct:10, pane:$p, server_pid:$s, model:{}} + (if $l == "" then {} else {lease_id:$l, generation:$g} end)' > "$OE_HEARTBEAT_DIR/$1.json"
 }
 talk() { : > "$OE_TRANSCRIPT_DIR/proj/$1.jsonl"; }
@@ -143,6 +143,10 @@ ckc "登録済みでなく候補だと書く" "$CB" "拍動の記録から引い
 ckc "統括なら reopen で開き直せると書く" "$CB" "oe recover reopen ${CH}"
 ckc "孫の1行も出す" "$(child_block "$GC")" "claude --resume sid-grand --add-dir '${CWS}/.oe'"
 ck  "何も書いていない" "$B" "$(snap)"
+
+setup; FAKE_PS_ARGS_FAIL=1 hint; CB="$(child_block "$CH")"
+ckc "もう開いているかを確かめられなければ、1行に注意を添える" "$CB" "もう開いているかを確かめられませんでした"; ckc "1行は出す" "$CB" "$LINE"
+setup; mv "$OE_TRANSCRIPT_DIR/proj/sid-child.jsonl" "$OE_TRANSCRIPT_DIR/"; hint; ckc "置き場の直下の会話の記録も見る" "$(child_block "$CH")" "$LINE"
 
 echo "=== H-2 決められないときは、理由を出して1行を出さない ==="
 no_line() { hint; CB="$(child_block "$CH")"; ck "$1: 終了コードは 0" 0 "$RC"; nck "$1: 1行を出さない" "$CB" "OE_LEASE_ID=${CH}"; ckc "$1: 理由" "$CB" "$2"; ckc "$1: 次の手順" "$CB" "oe recover --lease ${CH}"; }

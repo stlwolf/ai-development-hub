@@ -126,9 +126,9 @@ _child_session() {
     CS_WHY="会話の記録（${CS_SID}.jsonl）が見つかりません（既定では30日で消えます）"; CS_SID=""; return 1
   fi
 }
-_has_transcript() {
-  local f
-  for f in "${OE_TRANSCRIPT_DIR:-${HOME:-}/.claude/projects}"/*/"$1.jsonl"; do [ -f "$f" ] && return 0; done
+_has_transcript() {   # 見る深さは oe_hs_transcript_usable と同じ（置き場の直下と、その1段下）
+  local f root="${OE_TRANSCRIPT_DIR:-${HOME:-}/.claude/projects}"
+  for f in "$root/$1.jsonl" "$root"/*/"$1.jsonl"; do [ -f "$f" ] && return 0; done
   return 1
 }
 # _parent_oe_dir <親の workspace> <子の workspace> — 子の会話に --add-dir で渡す、親の .oe/。要らないときは空。
@@ -198,6 +198,7 @@ cmd_hint() {
               return 0 ;;
           esac
           if [ -n "$CS_SID" ]; then
+            [ "$open" -ne 2 ] || printf '  状況: この会話がもう開いているかを確かめられませんでした。二重に開かないよう、先に、開いているペインが無いかを画面で確かめます。\n'
             [ "$CS_SRC" = "registered" ] || printf '  状況: 会話の ID は lease に登録されていません。拍動の記録から引いた候補（%s）を使います。\n' "$CS_SID"
             printf '  次にやること: この子を直接起こした側（統括か、孫なら子）が戻っていれば、自分の Bash から oe recover reopen %s を実行します。\n' "$lid"
             how="手で開くなら、新しいペインで"
