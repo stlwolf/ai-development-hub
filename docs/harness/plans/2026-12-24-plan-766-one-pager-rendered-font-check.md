@@ -3,7 +3,7 @@ id: "01MAM903A17PMMM194BWPSAHZC"
 title: "#766 ブラウザが実際に描いたフォントを測る検査を html-one-pager に入れる"
 date: 2026-12-24
 type: plan
-status: draft
+status: in-development
 related:
   - type: parent_issue
     ref: "https://github.com/stlwolf/ai-development-hub/issues/766"
@@ -200,7 +200,7 @@ DJ-3 フォントの取り方
 | ゲート0（認識合わせ） | 着手前 | 確定版のコメントが届いた URL と一致 | 通過（2026-12-24） |
 | ゲート1（ゼロベース代替探索） | S2 | `so-compare` の選択肢拡張・Codex と Cursor | 通過（Codex と Claude・2レーンとも refuted。Cursor は未ログインで返らず、Claude に替えた。「ゲート1」節の表のとおり取り込んだ） |
 | ゲート2（設計SO） | S2 | 弱・Codex と Claude（Cursor の代わり） | 通過（2レーンとも refuted。「設計SO」節の表のとおり取り込んだ。取り込んだ plan は SO に当て直していない） |
-| ゲート3（plan の承認・owner） | S2 のあと | plan を owner が承認する | 未 |
+| ゲート3（plan の承認・owner） | S2 のあと | plan を owner が承認する | 通過（2026-12-25・版 `0f1d33eb`。承認のあとの補正は末尾の「ゲート3 のあとの変更」節） |
 | ゲート4（実装SO・テスト・Copilot） | S3〜S4 | 弱・Codex と Cursor（未ログインのままなら Claude）。テストは2つの Python。Copilot は1ラウンド | 未 |
 | ゲート5（episode の closure → owner のマージ） | S5 | closure・status をそろえて PR を ready にする | 未 |
 | ゲート6（マージのあと） | 統括 | issue の close・sync・worktree の掃除 | 統括 |
@@ -256,3 +256,13 @@ DJ-3 フォントの取り方
 - 返答の文の欄は英数字が混ざるので、日本語が欠けるのと同時に、同じ字数の英数字か記号が BIZ UDPGothic に届く形は見えない（DJ-2）。
 - 測るのは4か所だけである。あとから足した等幅の規則（開いている PR #864 の図の部品の `pre` など）は、自動では入らない。
 - Safari・Firefox・Windows・Linux では確かめない。
+
+## ゲート3 のあとの変更
+
+承認された版は `0f1d33eb` である。上の節の文は書き換えず、実装で分かったことをここに書く。どれも補正の級（承認された結果・範囲・受入を変えない、細部の訂正）として統括へ申告する。
+
+- **実装までの書面（「GATE 3」の節）**: 統括の指示で、別の書面は作らない。委譲時の書面の終端が、承認のあとの S5 まで書いてあるためである。
+- **400 の見分け方（DJ-3 の順5）**: Google Fonts の 400 は中身が HTML なので、Chrome が中身を読む前に止め、ふつうの応答の記録（`Network.responseReceived`）に状態の番号が出ない。`Network.responseReceivedExtraInfo` の番号を使う。400 と 404 の要求は、止められた記録（通信の失敗と同じ形）があっても、順4 に入れず順5 に当てる。
+- **終わらない要求（DJ-3 の順4）**: CSS の要求が上限の秒数までに終わらないときも、「フォントを読み込めない」に当てる。順4 の行には、終わった要求の形しか書いていなかった。
+- **残りのページを測らない条件（DJ-3 の上限の秒数）**: 「フォントを読み込めない」に加えて、Chrome とのやり取りが切れたときも、残りのページを測らず同じ判定にする。
+- **層1 のテスト（DJ-4）**: 通信の記録を読む処理に、実際の記録の形（400 の形・届く順の入れ替わり・ほかのタブの記録）を渡すテストを1件足した。

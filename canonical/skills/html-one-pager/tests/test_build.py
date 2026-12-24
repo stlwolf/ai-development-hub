@@ -16,12 +16,15 @@ import json
 import os
 import pathlib
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
+import urllib.parse
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(TESTS)
@@ -4607,6 +4610,547 @@ class BrowserLayout(unittest.TestCase):
         # 札の規則のフォントだけを本文のフォントへ戻したページでは、札の 500 が本文のフォントに付き、この検査が見つける
         name, weights, bad = self.body_font_misses(("font-override", 1280, False, None))
         self.assertEqual([(f["weight"], f["where"]) for f in bad], [("500", "span.hp-tag")])
+
+
+
+# ブラウザが実際に描いたフォントの検査（#766）。FontWeightCss は CSS に書いた値だけを見るので、書いたフォントが使われたか
+# は分からない。ここでは Google Fonts を読み込んで描いたページを headless の Chrome で開き、要素ごとに使われたフォントと
+# 字数を、Chrome の DevTools の命令（CSS.getPlatformFontsForNode）で読む。BrowserLayout と違って通信を使う。
+JA_FONT = "BIZ UDPGothic"
+FONT_CSS_HOST = "fonts.googleapis.com"
+FONT_FILE_HOST = "fonts.gstatic.com"
+# 日本語の字（かな・漢字・全角の句読点と記号・追加の漢字面）。矢印や丸などの記号は入らない
+JA_CHAR_RE = re.compile(r"[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]")
+
+# 判定の状態。落ちた文の頭に付くので、どの理由で落ちたかを文だけで見分けられる
+FONT_OK = "BIZ UDPGothic で描かれた"
+FONT_NO_CHROME = "Chrome が無い"
+FONT_BAD_LINK = "読み込みの指定の誤り"
+FONT_NOT_LOADED = "フォントを読み込めない"
+FONT_BROKEN = "測定に失敗した"
+FONT_OTHER = "別のフォントで描かれた"
+
+# 測る本文。CDP が返すのはフォントごとの字数の合計で、どの字かは分からない。日本語の欠けがほかの字で埋め合わされないよう、
+# code と pre は日本語だけにし、記号は別の pre に分ける。font-menlo は、記号を受け持つ Menlo が環境にあるかを見る字である
+FONT_CODE = '<code id="font-code">設定の名前</code>'
+FONT_BODY = """<h2>描かれたフォントを測る本文</h2>
+<p>%s</p>
+<pre id="font-pre">整形済みの日本語</pre>
+<pre id="font-symbols">→ ≤ ●</pre>
+<p><span id="font-menlo" style="font-family: Menlo, serif">x</span></p>
+""" % FONT_CODE
+
+FONT_SYMBOLS = "記号の pre"
+FONT_PLACES = {
+    "札「承認」": '[...document.querySelectorAll(".hp-tag")].find(e => e.textContent === "承認")',
+    "code": 'document.getElementById("font-code")',
+    "pre": 'document.getElementById("font-pre")',
+    "返答の文の欄": 'document.getElementById("hp-reply-text")',
+    FONT_SYMBOLS: 'document.getElementById("font-symbols")',
+}
+FONT_JA_PLACES = [p for p in FONT_PLACES if p != FONT_SYMBOLS]
+
+FONT_REPLY_WAIT = 20  # Chrome の応答を待つ上限（秒・命令ごと）
+FONT_PAGE_WAIT = 15   # ページとフォントの読み込みを待つ上限（秒・ページごと）
+
+
+class _FontLinks(html.parser.HTMLParser):
+    """Google Fonts を読み込む <link> から、フォントの名前を集める。注記の中のリンクは拾わず、何本あっても合わせる
+    （build.font_loads は最初の1本だけを文字で探すので、ここでは使わない）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.names = set()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        url = urllib.parse.urlsplit(a.get("href") or "")
+        if tag != "link" or "stylesheet" not in (a.get("rel") or "").lower().split() or url.hostname != FONT_CSS_HOST:
+            return
+        for part in url.query.split("&"):
+            key, _, value = part.partition("=")
+            if key == "family":
+                self.names.add(urllib.parse.unquote_plus(value).split(":")[0])
+
+
+def linked_fonts(html_text):
+    p = _FontLinks()
+    p.feed(html_text)
+    p.close()
+    return p.names
+
+
+def font_verdict(seen):
+    """測った値から (状態, 文, {場所: 文}) を決める。上から順に当て、最初に当たったものを状態とする。
+
+    観測そのものの失敗（Chrome が途中で切れたなど）を、通信の失敗より先に見る。記録が欠けると「要求が無い」
+    「読み込みが終わらない」に見えるためである。"""
+    def say(state, text, places=None):
+        return state, "%s: %s" % (state, text), places or {}
+
+    if not seen["chrome"]:
+        return say(FONT_NO_CHROME, "headless の Chrome が見つからない（HP_CHROME で場所を渡せる）")
+    if JA_FONT not in linked_fonts(seen["html"]):
+        return say(FONT_BAD_LINK, "ページの Google Fonts のリンクに %s が無い" % JA_FONT)
+    if seen["broken"]:
+        return say(FONT_BROKEN, seen["broken"])
+
+    css = [r for r in seen["requests"] if r["host"] == FONT_CSS_HOST]
+    refused = [r for r in css if r["status"] in (400, 404)]
+    for r in css:
+        if r in refused:
+            continue
+        if r["end"] != "finished":
+            return say(FONT_NOT_LOADED, "%s の CSS の要求: %s" % (FONT_CSS_HOST, r["end"] or "上限の秒数までに終わらない"))
+        if r["status"] != 200 or r["type"] != "text/css":
+            return say(FONT_NOT_LOADED, "%s の CSS の応答が %s・%s" % (FONT_CSS_HOST, r["status"], r["type"]))
+    if refused:
+        return say(FONT_BAD_LINK, "%s が %s を返した（リンクの名前か太さの誤り）" % (FONT_CSS_HOST, refused[0]["status"]))
+    if not css:
+        return say(FONT_BAD_LINK, "%s への要求が無い" % FONT_CSS_HOST)
+    faces = seen["faces"]
+    if not faces["defined"]:
+        return say(FONT_BAD_LINK, "届いた CSS に %s の定義が無い（リンクの名前か太さの誤り）" % JA_FONT)
+
+    for r in seen["requests"]:
+        if r["host"] == FONT_FILE_HOST and (r["end"] != "finished" or r["status"] != 200):
+            return say(FONT_NOT_LOADED, "%s のフォントの要求: %s（応答 %s）"
+                       % (FONT_FILE_HOST, r["end"] or "上限の秒数までに終わらない", r["status"]))
+    if faces["failed"] or faces["loading"]:
+        return say(FONT_NOT_LOADED, "フォントの定義のうち、失敗が %d 件、上限の秒数までに終わらないものが %d 件"
+                   % (faces["failed"], faces["loading"]))
+
+    if not seen["ready"]:
+        return say(FONT_BROKEN, "ページの読み込みか、返答の文の欄の値が、上限の秒数までにそろわない")
+    for name in FONT_PLACES:
+        place = seen["places"].get(name)
+        if not place or not place["visible"]:
+            return say(FONT_BROKEN, "%s がページに無いか、表示されていない" % name)
+        if name != FONT_SYMBOLS and not place["ja"]:
+            return say(FONT_BROKEN, "%s に日本語が1字も無い" % name)
+
+    wrong = {}
+    for name in FONT_PLACES:
+        place = seen["places"][name]
+        drawn = place["fonts"].get(JA_FONT, 0)
+        used = "・".join("%s %d 字" % f for f in sorted(place["fonts"].items())) or "無し"
+        if name != FONT_SYMBOLS and drawn != place["ja"]:
+            wrong[name] = "%s: 日本語 %d 字に対して %s が %d 字（使われたフォント: %s）" % (name, place["ja"], JA_FONT, drawn, used)
+        # Menlo が無い環境では、並びのとおり記号が BIZ UDPGothic に届くのが正しいので、見ない
+        if name == FONT_SYMBOLS and seen["menlo"] and drawn:
+            wrong[name] = "%s: 記号の %d 字が %s で描かれた（使われたフォント: %s）" % (name, drawn, JA_FONT, used)
+    if wrong:
+        return say(FONT_OTHER, " / ".join(wrong.values()), wrong)
+    return say(FONT_OK, "日本語の %d か所" % len(FONT_JA_PLACES))
+
+
+def font_outcome(state, required):
+    """状態をテストの扱いにする。環境のせいで測れないときだけ飛ばし、HP_REQUIRE_BROWSER を立てたときは落とす。"""
+    if state == FONT_OK:
+        return "pass"
+    return "skip" if state in (FONT_NO_CHROME, FONT_NOT_LOADED) and not required else "fail"
+
+
+class ChromePipeError(Exception):
+    pass
+
+
+class ChromePipe:
+    """Chrome を --remote-debugging-pipe で起こし、NUL で区切った JSON をやり取りする。標準の Python だけで動く。
+
+    Chrome はファイル記述子の 3 で命令を受け、4 で答える。小さな Python の中継が、渡した2本を 3 と 4 に移してから Chrome に
+    替わる。preexec_fn は、スレッド（BrowserLayout が使う）と一緒に使うのが安全でないので使わない。"""
+
+    RELAY = ("import fcntl, os, sys\n"
+             "r, w = (fcntl.fcntl(int(n), fcntl.F_DUPFD, 10) for n in sys.argv[1:3])\n"
+             "os.dup2(r, 3)\nos.dup2(w, 4)\nos.closerange(5, 256)\n"
+             "os.execv(sys.argv[3], sys.argv[3:])\n")
+
+    def __init__(self, chrome, tmp, offline=False):
+        args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--window-size=1280,800",
+                "--user-data-dir=" + tempfile.mkdtemp(dir=tmp), "--remote-debugging-pipe"]
+        if offline:
+            args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+        # 読まないパイプは、たまると Chrome を止めるので、stderr はファイルに流す
+        self.log = tempfile.TemporaryFile(dir=tmp)
+        child_in, self.w = os.pipe()
+        self.r, child_out = os.pipe()
+        try:
+            self.proc = subprocess.Popen([sys.executable, "-c", self.RELAY, str(child_in), str(child_out)] + args + ["about:blank"],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.log,
+                                         pass_fds=(child_in, child_out))
+        finally:
+            os.close(child_in)
+            os.close(child_out)
+        self.buf, self.last_id, self.events = b"", 0, []
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+        os.close(self.w)
+        os.close(self.r)
+        self.log.close()
+
+    def _read(self, deadline, method):
+        while b"\0" not in self.buf:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.r], [], [], left)[0]:
+                raise ChromePipeError("%s の応答が %d 秒以内に無い" % (method, FONT_REPLY_WAIT))
+            data = os.read(self.r, 65536)
+            if not data:
+                self.log.seek(0)
+                raise ChromePipeError("%s の途中で Chrome が終わった: %s"
+                                      % (method, self.log.read()[-300:].decode("utf-8", "replace").strip()))
+            self.buf += data
+        message, self.buf = self.buf.split(b"\0", 1)
+        return json.loads(message.decode("utf-8"))
+
+    def call(self, method, params=None, session=None):
+        self.last_id += 1
+        message = {"id": self.last_id, "method": method, "params": params or {}}
+        if session:
+            message["sessionId"] = session
+        os.write(self.w, json.dumps(message).encode("utf-8") + b"\0")
+        deadline = time.monotonic() + FONT_REPLY_WAIT
+        while True:
+            got = self._read(deadline, method)
+            if got.get("id") == self.last_id:
+                if "error" in got:
+                    raise ChromePipeError("%s が誤りを返した: %s" % (method, got["error"].get("message")))
+                return got["result"]
+            if "method" in got:
+                self.events.append(got)
+
+    def evaluate(self, js, session, by_value=True):
+        got = self.call("Runtime.evaluate", {"expression": js, "returnByValue": by_value}, session)
+        if "exceptionDetails" in got:
+            raise ChromePipeError("ページの中の script が落ちた: %s" % got["exceptionDetails"].get("text"))
+        return got["result"]
+
+
+# ページの読み込みの様子。offsetHeight は配置を済ませるために読む（フォントは、その字が置かれてから読み込まれる）
+FONT_STATE_JS = """(() => {
+  if (document.body) { document.body.offsetHeight; }
+  const faces = [...document.fonts], reply = document.getElementById("hp-reply-text");
+  const ja = faces.filter(f => f.family.replace(/["']/g, "") === %s);
+  return {opened: location.href !== "about:blank", ready: document.readyState === "complete" && !!reply && reply.value !== "",
+          defined: ja.length, failed: ja.filter(f => f.status === "error").length,
+          loading: faces.filter(f => f.status === "loading").length};
+})()""" % json.dumps(JA_FONT)
+
+FONT_TEXT_JS = """function () {
+  const r = this.getBoundingClientRect();
+  return {text: this.tagName === "TEXTAREA" ? this.value : this.textContent, visible: r.width * r.height > 0};
+}"""
+
+
+def font_requests(events, session):
+    """通信の記録を、要求ごとに {host, status, type, end} にまとめる。end は、終わっていなければ None、最後まで届けば
+    "finished"、失敗なら理由の文字。400 の HTML は、Chrome が中身を読む前に止めて responseReceived を出さないので、
+    状態の番号は responseReceivedExtraInfo からも取る。"""
+    found = {}
+    for e in events:
+        p = e["params"]
+        if e.get("sessionId") != session or "requestId" not in p:
+            continue
+        r = found.setdefault(p["requestId"], {"host": None, "status": None, "type": None, "end": None})
+        if e["method"] == "Network.requestWillBeSent":
+            r["host"] = urllib.parse.urlsplit(p["request"]["url"]).hostname
+        elif e["method"] == "Network.responseReceivedExtraInfo":
+            r["status"] = r["status"] or p["statusCode"]
+        elif e["method"] == "Network.responseReceived":
+            r["status"], r["type"] = p["response"]["status"], p["response"]["mimeType"]
+        elif e["method"] == "Network.loadingFinished":
+            r["end"] = "finished"
+        elif e["method"] == "Network.loadingFailed":
+            r["end"] = p["errorText"]
+    return list(found.values())
+
+
+def drawn_fonts(pipe, session, js):
+    """js が指す要素の {text, visible, fonts}。要素が無ければ None。"""
+    found = pipe.evaluate(js, session, by_value=False)
+    if "objectId" not in found:
+        return None
+    place = pipe.call("Runtime.callFunctionOn", {"objectId": found["objectId"], "functionDeclaration": FONT_TEXT_JS,
+                                                 "returnByValue": True}, session)["result"]["value"]
+    node = pipe.call("DOM.requestNode", {"objectId": found["objectId"]}, session)["nodeId"]
+    # 入力欄の字は、欄の内側の要素（ブラウザが作る div）が描く
+    inner = [c for root in pipe.call("DOM.describeNode", {"nodeId": node, "depth": 2, "pierce": True}, session)["node"].get("shadowRoots", [])
+             for c in root.get("children", []) if c["nodeName"] == "DIV"]
+    if inner:
+        node = pipe.call("DOM.pushNodesByBackendIdsToFrontend", {"backendNodeIds": [inner[0]["backendNodeId"]]}, session)["nodeIds"][0]
+    place["fonts"] = {}
+    for f in pipe.call("CSS.getPlatformFontsForNode", {"nodeId": node}, session)["fonts"]:
+        place["fonts"][f["familyName"]] = place["fonts"].get(f["familyName"], 0) + int(f["glyphCount"])
+    return place
+
+
+def measure_fonts(pipe, url):
+    """新しいタブで url を開き、font_verdict に渡す値を測る。"""
+    pipe.events = []
+    tab = pipe.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    session = pipe.call("Target.attachToTarget", {"targetId": tab, "flatten": True})["sessionId"]
+    for domain in ("Page", "DOM", "CSS", "Network"):
+        pipe.call(domain + ".enable", session=session)
+    failed = pipe.call("Page.navigate", {"url": url}, session).get("errorText")
+    if failed:
+        raise ChromePipeError("ページを開けない: %s" % failed)
+    # 読み込み中のフォントが無い状態が続くまで待つ（1つ読み終えたあとに、次の字のフォントを読み始めることがある）
+    deadline, calm = time.monotonic() + FONT_PAGE_WAIT, 0
+    while True:
+        state = pipe.evaluate(FONT_STATE_JS, session)["value"]
+        calm = calm + 1 if state["ready"] and not state["loading"] else 0
+        if calm >= 3 or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    if not state["opened"]:
+        raise ChromePipeError("ページが %d 秒以内に開かない" % FONT_PAGE_WAIT)
+    seen = {"faces": state, "ready": state["ready"], "requests": font_requests(pipe.events, session), "places": {}, "menlo": False}
+    if state["ready"]:
+        pipe.call("DOM.getDocument", {"depth": 0}, session)
+        for name, js in FONT_PLACES.items():
+            place = drawn_fonts(pipe, session, js)
+            if place:
+                place["ja"] = len(JA_CHAR_RE.findall(place["text"]))
+            seen["places"][name] = place
+        menlo = drawn_fonts(pipe, session, 'document.getElementById("font-menlo")')
+        seen["menlo"] = bool(menlo) and "Menlo" in menlo["fonts"]
+    return seen
+
+
+def font_verdicts(chrome, pages, tmp, offline=False):
+    """{名前: HTML} を1つの Chrome で順に測り、{名前: 判定} と、最初のページで測った値を返す。フォントを読み込めないか、
+    Chrome とのやり取りが切れたら、残りのページは測らずに同じ判定にする（ページの数だけ上限の秒数を待たないため）。"""
+    out, first, pipe, stop = {}, None, None, None
+    try:
+        for name, text in pages.items():
+            if stop:
+                out[name] = stop
+                continue
+            seen = {"chrome": chrome, "html": text, "broken": None}
+            if JA_FONT in linked_fonts(text):
+                path = os.path.join(tempfile.mkdtemp(dir=tmp), "page.html")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                try:
+                    pipe = pipe or ChromePipe(chrome, tmp, offline)
+                    seen.update(measure_fonts(pipe, pathlib.Path(path).as_uri()))
+                except (ChromePipeError, OSError, KeyError, ValueError) as e:
+                    seen["broken"] = "%s: %s" % (type(e).__name__, e)
+            first = first or seen
+            out[name] = font_verdict(seen)
+            if seen["broken"] or out[name][0] == FONT_NOT_LOADED:
+                stop = out[name]
+    finally:
+        if pipe:
+            pipe.close()
+    return out, first
+
+
+def swap_once(text, old, new):
+    """old が1か所だけにあることを確かめてから書き換える（当たらない写しで、陽性対照が空回りしないため）。"""
+    assert text.count(old) == 1, "書き換える所が %d か所ある（1か所のはず）: %s" % (text.count(old), old)
+    return text.replace(old, new)
+
+
+def with_mono_stack(page, change):
+    """ページの --font-mono の並びを change で変えた写し。"""
+    stacks = re.findall(r"--font-mono: ([^;]+);", page)
+    assert len(stacks) == 1, "--font-mono の宣言が %d か所ある（1か所のはず）" % len(stacks)
+    names = [n.strip() for n in stacks[0].split(",")]
+    ja = '"%s"' % JA_FONT
+    assert names.count(ja) == 1, "--font-mono に %s が無い: %s" % (JA_FONT, stacks[0])
+    names.remove(ja)
+    return swap_once(page, "--font-mono: %s;" % stacks[0], "--font-mono: %s;" % ", ".join(change(names, ja)))
+
+
+class RenderedFontVerdict(unittest.TestCase):
+    """描かれたフォントの判定を、作った値で確かめる（#766）。Chrome も通信も要らないので、どの環境でも走る。"""
+
+    LINK = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=%s&amp;display=swap">'
+    BIZ = "BIZ+UDPGothic:wght@400;700"
+    PLEX = "IBM+Plex+Mono:wght@400;500"
+
+    def seen(self, **changes):
+        """正しいページで測った値。changes で一部だけを変える。"""
+        good = {
+            "chrome": "chrome", "html": self.LINK % (self.BIZ + "&amp;family=" + self.PLEX), "broken": None,
+            "requests": [self.css(), self.file()], "faces": {"defined": 248, "failed": 0, "loading": 0}, "ready": True, "menlo": True,
+            "places": {name: {"visible": True, "ja": 4, "fonts": {JA_FONT: 4}} for name in FONT_JA_PLACES},
+        }
+        good["places"][FONT_SYMBOLS] = {"visible": True, "ja": 0, "fonts": {"Menlo": 3, "IBM Plex Mono": 2}}
+        good.update(changes)
+        return good
+
+    @staticmethod
+    def css(**changes):
+        return dict({"host": FONT_CSS_HOST, "status": 200, "type": "text/css", "end": "finished"}, **changes)
+
+    @staticmethod
+    def file(**changes):
+        return dict({"host": FONT_FILE_HOST, "status": 200, "type": "font/woff2", "end": "finished"}, **changes)
+
+    def place(self, name, **changes):
+        places = self.seen()["places"]
+        places[name] = dict(places[name], **changes)
+        return {"places": places}
+
+    def test_good_page(self):
+        self.assertEqual(font_verdict(self.seen())[0], FONT_OK)
+
+    def test_states(self):
+        none = {"defined": 0, "failed": 0, "loading": 0}
+        cut = {"requests": [], "faces": none, "ready": False, "places": {}}
+        orb = "net::ERR_BLOCKED_BY_ORB"
+        cases = [
+            ("Chrome が無い", dict(cut, chrome=None), FONT_NO_CHROME),
+            ("リンクが無い", {"html": "<p>x</p>"}, FONT_BAD_LINK),
+            ("リンクに BIZ が無い", {"html": self.LINK % self.PLEX}, FONT_BAD_LINK),
+            ("リンクが注記の中にある", {"html": "<!-- %s -->" % (self.LINK % self.BIZ)}, FONT_BAD_LINK),
+            ("指定が無いまま通信も無い", {"html": self.LINK % self.PLEX, "requests": [self.css(status=None, end="net::ERR_FAILED")]}, FONT_BAD_LINK),
+            ("途中で切れて要求の記録が無い", dict(cut, broken="Chrome が終わった"), FONT_BROKEN),
+            ("CSS に届かない", {"requests": [self.css(status=None, type=None, end="net::ERR_NAME_NOT_RESOLVED")], "faces": none}, FONT_NOT_LOADED),
+            ("CSS が途中で切れる", {"requests": [self.css(end="net::ERR_CONNECTION_RESET")]}, FONT_NOT_LOADED),
+            ("CSS が終わらない", dict(cut, requests=[self.css(status=None, type=None, end=None)]), FONT_NOT_LOADED),
+            ("CSS が 429", {"requests": [self.css(status=429, type=None, end=orb)], "faces": none}, FONT_NOT_LOADED),
+            ("CSS が 503", {"requests": [self.css(status=503)], "faces": none}, FONT_NOT_LOADED),
+            ("CSS でない 200", {"requests": [self.css(type="text/html")], "faces": none}, FONT_NOT_LOADED),
+            ("CSS の要求が無い", {"requests": [], "faces": none}, FONT_BAD_LINK),
+            ("CSS が 400", {"requests": [self.css(status=400, type=None, end=orb)], "faces": none}, FONT_BAD_LINK),
+            ("CSS が 404", {"requests": [self.css(status=404)], "faces": none}, FONT_BAD_LINK),
+            ("届いた CSS に定義が無い", {"requests": [self.css()], "faces": none}, FONT_BAD_LINK),
+            ("フォントのファイルが 404", {"requests": [self.css(), self.file(status=404)]}, FONT_NOT_LOADED),
+            ("フォントのファイルに届かない", {"requests": [self.css(), self.file(status=None, end="net::ERR_FAILED")]}, FONT_NOT_LOADED),
+            ("フォントの中身が壊れている", {"faces": {"defined": 248, "failed": 1, "loading": 0}}, FONT_NOT_LOADED),
+            ("フォントの読み込みが終わらない", {"faces": {"defined": 248, "failed": 0, "loading": 1}, "ready": False}, FONT_NOT_LOADED),
+            ("返答の文の欄に値が入らない", {"ready": False}, FONT_BROKEN),
+            ("測る要素が無い", {"places": dict(self.seen()["places"], code=None)}, FONT_BROKEN),
+            ("測る要素が見えない", self.place("pre", visible=False), FONT_BROKEN),
+            ("日本語が1字も無い", self.place("返答の文の欄", ja=0, fonts={}), FONT_BROKEN),
+            ("日本語が別のフォント", self.place("code", fonts={"Osaka": 4}), FONT_OTHER),
+        ]
+        for name, changes, state in cases:
+            with self.subTest(name):
+                got, text, _ = font_verdict(self.seen(**changes))
+                self.assertEqual(got, state, text)
+                self.assertTrue(text.startswith(state + ": "), text)
+
+    def test_wrong_places_are_named(self):
+        for name, changes, places in (
+                ("1字だけ欠ける", self.place("code", fonts={JA_FONT: 3, "Osaka": 1}), ["code"]),
+                ("日本語でない字まで BIZ", self.place("返答の文の欄", fonts={JA_FONT: 5}), ["返答の文の欄"]),
+                ("記号が BIZ", self.place(FONT_SYMBOLS, fonts={JA_FONT: 3}), [FONT_SYMBOLS])):
+            with self.subTest(name):
+                state, _, wrong = font_verdict(self.seen(**changes))
+                self.assertEqual((state, list(wrong)), (FONT_OTHER, places))
+        # Menlo の無い環境では、記号が BIZ UDPGothic に届くのが並びのとおりである
+        self.assertEqual(font_verdict(self.seen(menlo=False, **self.place(FONT_SYMBOLS, fonts={JA_FONT: 3})))[0], FONT_OK)
+
+    def test_linked_fonts(self):
+        two = self.LINK % self.PLEX + self.LINK % self.BIZ
+        self.assertEqual(linked_fonts(two), {JA_FONT, "IBM Plex Mono"})
+        self.assertEqual(font_verdict(self.seen(html=two))[0], FONT_OK)
+        self.assertEqual(linked_fonts("<!-- %s -->%s" % (self.LINK % self.BIZ, self.LINK % self.PLEX)), {"IBM Plex Mono"})
+
+    def test_requests_are_read_from_events(self):
+        # 400 の HTML は Chrome が中身を読む前に止めるので、状態の番号は responseReceivedExtraInfo にしか出ない。この記録は、
+        # 要求の記録より先に届くことがある。ほかのタブの記録は混ぜない
+        def event(method, number, session="s", **params):
+            return {"method": "Network." + method, "sessionId": session, "params": dict({"requestId": number}, **params)}
+
+        def sent(number, host, session="s"):
+            return event("requestWillBeSent", number, session, request={"url": "https://%s/css2?family=x" % host})
+
+        refused = [event("responseReceivedExtraInfo", "1", statusCode=400), sent("1", FONT_CSS_HOST),
+                   event("loadingFailed", "1", errorText="net::ERR_BLOCKED_BY_ORB")]
+        good = [sent("2", FONT_FILE_HOST), event("responseReceivedExtraInfo", "2", statusCode=200),
+                event("responseReceived", "2", response={"status": 200, "mimeType": "font/woff2"}), event("loadingFinished", "2")]
+        other = [sent("3", FONT_CSS_HOST, "t"), event("loadingFailed", "3", "t", errorText="net::ERR_FAILED")]
+        self.assertEqual(font_requests(refused + good + other + [sent("4", FONT_CSS_HOST)], "s"), [
+            self.css(status=400, type=None, end="net::ERR_BLOCKED_BY_ORB"), self.file(), self.css(status=None, type=None, end=None)])
+
+    def test_outcomes(self):
+        # 環境のせいで測れない2つだけを飛ばし、HP_REQUIRE_BROWSER を立てたときは飛ばさずに落とす
+        for state, usual in ((FONT_OK, "pass"), (FONT_NO_CHROME, "skip"), (FONT_NOT_LOADED, "skip"),
+                             (FONT_BAD_LINK, "fail"), (FONT_BROKEN, "fail"), (FONT_OTHER, "fail")):
+            with self.subTest(state):
+                self.assertEqual(font_outcome(state, False), usual)
+                self.assertEqual(font_outcome(state, True), "pass" if usual == "pass" else "fail")
+
+
+class RenderedFonts(unittest.TestCase):
+    """等幅の部分（札・code・pre・返答の文の欄）の日本語が、実際に BIZ UDPGothic で描かれたかを、Google Fonts を読み込んだ
+    ページを headless の Chrome で開いて測る（#766）。通信が要る。control の付くテストは、1か所だけ崩した写しで、この検査が
+    期待した理由と場所で落ちることを確かめる。"""
+
+    @classmethod
+    def setUpClass(cls):
+        chrome = find_chrome()
+        if not chrome:
+            state, text, _ = font_verdict({"chrome": None})
+            if font_outcome(state, bool(os.environ.get("HP_REQUIRE_BROWSER"))) == "fail":
+                raise AssertionError("HP_REQUIRE_BROWSER が立っているのに、" + text)
+            raise unittest.SkipTest(text)
+        page = build.standalone(render_page("approve", body=FONT_BODY))
+        pages, cls.not_made = {"now": page}, {}
+        for name, make in (
+                ("no-biz", lambda: with_mono_stack(page, lambda names, ja: names)),
+                ("one-char", lambda: swap_once(page, FONT_CODE, FONT_CODE.replace("前", '<span style="font-family: serif">前</span>'))),
+                ("biz-early", lambda: with_mono_stack(page, lambda names, ja: names[:1] + [ja] + names[1:]))):
+            try:
+                pages[name] = make()
+            except AssertionError as e:
+                cls.not_made[name] = str(e)
+        tmp = tempfile.mkdtemp()
+        try:
+            cls.verdicts, first = font_verdicts(chrome, pages, tmp)
+            cls.menlo = first.get("menlo")
+            cls.offline = font_verdicts(chrome, {"now": page}, tmp, offline=True)[0]["now"]
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def wrong_places(self, name):
+        """ページ name で、期待と違うフォントで描かれた {場所: 文}。測れていなければ、理由に応じて飛ばすか落とす。"""
+        if name in self.not_made:
+            self.fail("陽性対照の写しを作れない: " + self.not_made[name])
+        state, text, wrong = self.verdicts[name]
+        if state != FONT_OTHER:
+            outcome = font_outcome(state, bool(os.environ.get("HP_REQUIRE_BROWSER")))
+            if outcome == "skip":
+                self.skipTest(text)
+            if outcome == "fail":
+                self.fail(text)
+        return wrong
+
+    def need_menlo(self):
+        if not self.menlo:
+            self.skipTest("Menlo の無い環境では、記号が BIZ UDPGothic で描かれるのが並びのとおりなので、記号を見ない")
+
+    def test_japanese_is_drawn_in_biz(self):
+        wrong = [text for place, text in self.wrong_places("now").items() if place != FONT_SYMBOLS]
+        if wrong:
+            self.fail("%s: %s" % (FONT_OTHER, " / ".join(wrong)))
+
+    def test_symbols_are_not_drawn_in_biz(self):
+        wrong = self.wrong_places("now")
+        self.need_menlo()
+        if FONT_SYMBOLS in wrong:
+            self.fail("%s: %s" % (FONT_OTHER, wrong[FONT_SYMBOLS]))
+
+    def test_control_biz_removed(self):
+        self.assertEqual(list(self.wrong_places("no-biz")), FONT_JA_PLACES)
+
+    def test_control_one_character(self):
+        self.assertEqual(list(self.wrong_places("one-char")), ["code"])
+
+    def test_control_biz_right_after_first(self):
+        wrong = self.wrong_places("biz-early")
+        self.need_menlo()
+        self.assertEqual(list(wrong), [FONT_SYMBOLS])
+
+    def test_control_without_network(self):
+        self.assertEqual(self.offline[0], FONT_NOT_LOADED, self.offline[1])
 
 
 if __name__ == "__main__":
