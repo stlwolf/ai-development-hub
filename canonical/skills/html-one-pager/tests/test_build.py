@@ -2369,8 +2369,11 @@ class BodyLooks(unittest.TestCase):
         sec = re.search(r"^## 本文（`--body`）の見た目\n(.*?)^## ", text, re.S | re.M).group(1)
         listed = set(re.findall(r"`(hp-[a-z0-9-]+)`", sec))
         self.assertGreaterEqual(len(listed), 10)
-        with open(build.CSS, encoding="utf-8") as fh:
-            defined = set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
+        defined = set()
+        # 図の class（hp-diagram）は、図のあるページにだけ入る diagram.css が持つ
+        for css in (build.CSS, build.DIAGRAM_CSS):
+            with open(css, encoding="utf-8") as fh:
+                defined |= set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
         self.assertEqual(listed - defined, set())
 
     def test_bare_rules_only_touch_elements_without_class(self):
@@ -2567,6 +2570,11 @@ class ExternalLoads(unittest.TestCase):
     def test_css_urls_without_url_function(self):
         self.check('<style>.x { background-image: image-set("https://evil.example/a.png" 1x); }</style>', 1)
         self.check('<div style="background: url(//evil.example/a.png)"></div>', 1)
+
+    def test_empty_style_attribute(self):
+        # mermaid-cli の SVG は style="" を多く持つ。空の style で落ちず、ほかの style の URL は見る
+        self.check('<p style="">a</p><p style=\'\'>b</p>', 0)
+        self.check('<p style="">a</p><div style="background:url(https://evil.example/a.png)"></div>', 1)
 
     def test_links_and_fragments_are_not_loads(self):
         self.check('<a href="https://evil.example/">リンク</a><svg><use href="#icon"/></svg>'

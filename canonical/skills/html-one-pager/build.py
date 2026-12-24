@@ -2456,6 +2456,9 @@ TEMPLATE = os.path.join(HERE, "template.html")
 CSS = os.path.join(HERE, "page.css")
 # 状況の部品（status）の見た目。状況の部品のあるページにだけ埋め込む（ほかのページの HTML を変えない）。
 STATUS_CSS = os.path.join(HERE, "status.css")
+# 図（diagram.py が書き出す figure.hp-diagram）の見た目。本文に図のあるページにだけ埋め込む。
+DIAGRAM_CSS = os.path.join(HERE, "diagram.css")
+_DIAGRAM_RE = re.compile(r"""<figure\b[^>]*\bclass\s*=\s*["'][^"']*\bhp-diagram\b""", re.I)
 JS = os.path.join(HERE, "page.js")
 TABS_JS = os.path.join(HERE, "tabs.js")
 TEMPLATE_SLOTS = ("title", "css", "purpose", "status", "header", "bar", "body", "sections", "reply", "scripts")
@@ -3229,7 +3232,8 @@ def render(data, labels, now, tmux, body=None, words=None):
     values = {
         "title": esc(data["title"]),
         "css": read_text(CSS, "CSS（page.css）").rstrip("\n")
-               + (("\n" + read_text(STATUS_CSS, "CSS（status.css）").rstrip("\n")) if status_html else ""),
+               + (("\n" + read_text(STATUS_CSS, "CSS（status.css）").rstrip("\n")) if status_html else "")
+               + (("\n" + read_text(DIAGRAM_CSS, "CSS（diagram.css）").rstrip("\n")) if body and _DIAGRAM_RE.search(body) else ""),
         "purpose": esc(KIND_PURPOSE[data["kind"]]),
         "status": esc(data["status"]),
         "header": header,
@@ -3290,7 +3294,8 @@ def external_loads(fragment):
                 if _external(url):
                     found.append(("<%s %s>" % (tag, a.group(1).lower()), url))
     css = [m.group(1) for m in _STYLE_BLOCK_RE.finditer(fragment)]
-    css += [m.group(1) or m.group(2) for m in _STYLE_ATTR_RE.finditer(fragment)]
+    # 空の style="" では group(1) が "" になる。or でつなぐと group(2) の None を拾って落ちる
+    css += [m.group(1) if m.group(1) is not None else m.group(2) for m in _STYLE_ATTR_RE.finditer(fragment)]
     for block in css:
         for m in _CSS_URL_RE.finditer(html.unescape(block)):
             if _external(m.group(0)):
