@@ -639,7 +639,7 @@ YYYY-MM-DD-{type}-{topic}.md
 | 3 | plan → 実装 | owner HG（人間ゲート） | `implementation-gate-rule` |
 | 4 | 実装 → PR | 実装SO（`so.impl`）+ テスト実行 + Copilot | `so-compare`/`peer-ai-review` + `copilot-review-response` |
 | 5 | PR → merge | episode closure（マージ前・後追いは `reconstructed` 明示。ブランチの作業から出た昇格が同じ PR に入っているかの最後の確認を含む・§13.1 の (1)）→ owner マージ（HG） | `episode-retrospective` + §13 |
-| 6 | merge 後 | issue close 判断（keep-open 明示）+ 作業層に残った昇格の拾い上げ（worktree 掃除の前・§13.1 の (2)）+ worktree 掃除（親） | `branch-finish` + §13 |
+| 6 | merge 後 | issue close 判断（keep-open 明示）+ 作業層に残った昇格の拾い上げ（worktree 掃除の前・§13.1 の (2)）+ 委譲した子を `oe lease finish` で閉じる（親・worktree 掃除の前・条件はスクリプトが検証する）+ worktree 掃除（親） | `branch-finish` + `delegate-task` + §13 |
 
 (0) は2つの部分からなる。issue 起点の認識合わせ（必須・入口は `issue-intake`）と、設計判断が多いときの人間とのすり合わせ（必要時の soft gate・`question-driven-design`）である。(3)/(5)/(6) の owner HG は、これとは別の必須ゲートである。§10 遷移規則の判定順0 が前者に、「設計判断が多い → discussion（QDD 併用）」が後者に対応する — 入口層 discussion での QDD と gate (0) の後者は、同じ「人間とのすり合わせ」を指す。issue に着手するときに認識合わせを通すという規範そのものはスキル `issue-intake` が持ち、どのリポジトリでも効く。この表が見るのは、このフローを採用する作業の中での位置である。
 

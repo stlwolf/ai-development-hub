@@ -746,13 +746,33 @@ oe_lease_set_parent() {
 }
 
 # --- 閉じる ---
-# oe_lease_close <lease_id> [stopped-rename]
+# oe_lease_open_children <lease_id> — その lease を親に持つ、開いた lease の ID を1行ずつ出す（無ければ何も出さない）。
+#   読めない・空・項目の欠けた記録が1つでもあれば 2（「子が無い」に畳まない）。jq は空のファイルに成功を返すので、
+#   どのファイルにも記録がちょうど1件あり、lease_id がファイルの名前と同じで、親の ID も所定の形かを見る。
+oe_lease_open_children() {
+  local files
+  _oe_lease_valid_id "${1:-}" || return 2
+  [ -n "$OE_LEASE_DIR" ] || return 2
+  files=("$OE_LEASE_DIR"/*.json)
+  jq -rn --arg p "$1" --argjson n "${#files[@]}" '
+    def id: type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$");
+    [inputs | {f: (input_filename | split("/") | last), r: .}] as $a
+    | if ($a|length) != $n or ($a|map(.f)|unique|length) != $n
+         or any($a[]; (.r.lease_id|id|not) or .f != .r.lease_id + ".json" or (.r.parent_lease_id != "" and (.r.parent_lease_id|id|not))
+                      or (.r.state != "open" and .r.state != "closed")) then error("bad")
+      else $a[].r | select(.parent_lease_id == $p and .state == "open") | .lease_id end' "${files[@]}" 2>/dev/null || return 2
+}
+
+# oe_lease_close <lease_id> [stopped-rename | finished <epoch>]
+#   finished を渡すと（oe-lease finish が渡す・#821）、lease のロックの中で、epoch が検証したときのまま・いまの generation の
+#   プロセスが終わっている・開いた子が無い、を確かめ直してから閉じる。外れれば 3 / 5 / 16 を返して閉じない。
 #   stopped-rename を渡すと（oe-lease close のコマンドが渡す）、lease のロックの中で、その lease の付け替えの記録を見て、段が
 #   copying か committed か、記録が読めなければ、閉じずに 15 を返す（#727・DJ-3。記録を確かめてから lease を閉じるまでの
 #   あいだに、付け替えが lease の名前を書き換える形を作らないため）。lease を作れなかったときに中から閉じる処理は渡さない。
 #   rc: 0 閉じた / 1 無いか、もう閉じている / 2 / 4 ロック / 13 付け替えが走っている / 15 付け替えが途中で止まっている
+#       / 3 epoch が進んだ / 5 プロセスが終わったと確かめられない / 16 開いた子がある・確かめられない（finished のとき）
 oe_lease_close() {
-  local id="${1:-}" file lock rc=0 cur cws jf ph
+  local id="${1:-}" file lock rc=0 cur cws jf ph b kids
   _oe_lease_valid_id "$id" || return 2
   _oe_lease_ready || return 2
   file="$(_oe_lease_file "$id")"; [ -f "$file" ] || return 1
@@ -765,6 +785,13 @@ oe_lease_close() {
     if [ -n "$cws" ] && jf="$(oe_supervisor_rename_journal path "$cws" "$id" 2>/dev/null)" && { [ -e "$jf" ] || [ -L "$jf" ]; }; then
       ph="$(oe_supervisor_rename_journal read "$cws" "$id" 2>/dev/null | jq -r '.phase // ""' 2>/dev/null)" || ph=""
       case "$ph" in closed) ;; *) rc=15 ;; esac
+    fi
+  fi
+  if [ "$rc" -eq 0 ] && [ "${2:-}" = "finished" ] && [ "$(printf '%s' "$cur" | jq -r '.state')" != "closed" ]; then
+    b="$(printf '%s' "$cur" | jq -c '.current_generation as $g | (.generations[] | select(.generation==$g) | .binding) // {}')" || b='{}'
+    if [ -z "${3:-}" ] || [ "$(printf '%s' "$cur" | jq -r '.epoch')" != "$3" ]; then rc=3
+    elif [ "$(oe_tpi_proc_state "$(printf '%s' "$b" | jq -r '.pid // ""')" "$(printf '%s' "$b" | jq -r '.started // ""')")" != "dead" ]; then rc=5
+    elif ! kids="$(oe_lease_open_children "$id")" || [ -n "$kids" ]; then rc=16
     fi
   fi
   if [ "$rc" -eq 0 ]; then

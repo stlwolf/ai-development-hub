@@ -353,6 +353,7 @@ oe-lease whoami
 oe-lease resolve <lease_id|label>
 oe-lease show <lease_id>
 oe-lease close <lease_id>
+oe-lease finish [--check] <lease_id>
 oe-lease gc [--days <N>] [--dry-run]
 oe-lease adopt [--dry-run]
 ```
@@ -365,9 +366,18 @@ oe-lease adopt [--dry-run]
 - `whoami` … `OE_LEASE_ID`・`OE_GENERATION` か、自分の会話 ID で自分の lease を出す
 - `resolve` … いまの generation の binding と照らしたペインを出す（照らせなければ出さない）
 - `close` … lease を閉じる。統括の lease に付け替えの記録があれば（#727）、付け替えが走っているか途中で止まっているあいだは閉じずに exit 13 で止まる。段が `closed` なら、閉じたあとで記録を消す
+- `finish`（#821）… 作業を終えた子を、親が閉じる。次の条件をすべて機械で検証し、通ったときだけ子のペインと lease を閉じる。1つでも外れるか検証できなければ、何も変えずに exit 10 で止まる。検証を飛ばす指定は無い。`--check` は検証の結果だけを出す
+  - `caller`: 打った人の lease が開いていて退任しておらず、その generation のプロセスから実際に打たれていて、対象がその子孫の委譲の lease である
+  - `grandchildren`: 開いた孫が無い
+  - `issue`: ラベルの先頭の `#N` の issue が閉じている（lease の workspace のリポジトリで引く）
+  - `open_pr`: ブランチ名に番号 N を持つか、issue N（URL で比べる）を閉じる、開いた PR が無い
+  - `worktree`: ブランチ名かディレクトリ名に番号 N を持つ worktree（lease の workspace が worktree ならそれも）に、commit していない変更（submodule の中も見る）も、途中の rebase も、いまのリモートのブランチにもマージ済みの PR にも入っていない commit も無い。リモートのブランチは `git ls-remote` で聞き、手元の追跡 ref は使わない。ペインを閉じる直前と、プロセスが終わったあとに、検証したときから変わっていないかを照らし直す
+  - `process`: 子のプロセスが終わっているか、いまの tmux server のペインの前面にいると確かめられる
+  - 条件は `lib/lease-finish.sh` の関数で、足すときは関数を1つ書いて `_OE_LF_CHECKS` に並べる。終わったかを見るのは issue・PR・worktree に現れた作業だけで、会話の中だけの約束は分からない。ラベルの先頭が `#N` でない子は検証できない
+  - 閉じる途中で失敗すると、lease を開いたまま exit 1 で止まる。打ち直すと検証からやり直す。`close` は条件を検証しないので、子の片付けには `finish` を使う
 - `gc` … 閉じた lease と古い heartbeat の sidecar を消す（`.hb.*` は触らない・既定 30 日）
 - `adopt` … 一度だけの取り込み。いまの tmux server の registry の記録ごとに lease を作り、registry の親子から親を書く。2回走らせても増えない
-- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
+- exit: 0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない / 5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している / 8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ、`finish` の条件が通らない） / 11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い） / 13 統括の名前の付け替えが走っているか、途中で止まっている（`close`）
 - **退任の申告**（`retire_declaration`・#710）は、統括が交代のために席を空けるとき、いまの generation に書く記録である（書いた時刻・期限・binding の pid と開始時刻・引き継ぎ文書の絶対パス）。書くのは `oe handoff prepare` で、書けるのは binding 本人だけである。`oe handoff take` はこれを確かめてから generation を進め、lib の `oe_lease_advance` の planned は、有効な退任の申告が無いか文書が違えば 12 を返して何も書かない。退任した generation の退任の申告は記録に残る
 - **引き継いだ申告の節の指紋**（`inherited_claim_sha256`・任意・#495）は、その generation が初めて `oe handoff prepare` を打ったときの、引き継ぎ文書の自己申告の節の sha256 で、binding 本人が1つの generation に1度だけ書く。`oe handoff retire` は前の generation の指紋といまの節を比べ、同じなら閉じない（指紋が無いか空なら比べない）。指紋を計算できない（`shasum` も `sha256sum` も無い）か控えられないときは、`prepare` は退任の申告を書かずに exit 1 で止まる。直して打ち直せば、もう一度初めの `prepare` として控える。だから、指紋の無い退任の申告は、この仕組みの無い版で書いたものだけである。空の指紋は、その退任の申告を消したときに残る印で、次の `prepare` が前任の書いた申告を引き継いだものとして控えるのを防ぐ
 - 記録の検証は `scripts/validate-lease.sh`（`schemas/oe-lease.schema.json`）
