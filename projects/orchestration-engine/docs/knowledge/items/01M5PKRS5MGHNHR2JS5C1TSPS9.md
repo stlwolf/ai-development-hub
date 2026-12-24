@@ -21,6 +21,10 @@ observations:
     ref: "#755"
     state: followed
     note: "回収で「判断できない」を答えとして扱わない決まりと、聞き直す手順と台帳の決まりを、出来事で発火する judgment-board-flow に置き、html-one-pager には選択肢の形と表示と、ページ一般の受け取り方だけを置いた。html-one-pager の足した行に台帳の語が無いことを確かめた。description は変えておらず発火する場面も変わらないので、発火は測り直していない"
+  - date: 2026-12-25
+    ref: "#763"
+    state: followed
+    note: "段を、委譲の書面や implementer-contract（着手のときに読む場所）だけでなく、copilot-review-response の Step 3 と Step 4 のあいだ（対応すると決めたあと、直す前）と、so-compare の採否を書く節に置いた"
 exclusions:
   - "規則を、その出来事の場面で必ず読まれる入口（いつも読まれるルール・出来事ごとに走る hook・その出来事の名前で発火するスキル）に置く場合"
 ---
