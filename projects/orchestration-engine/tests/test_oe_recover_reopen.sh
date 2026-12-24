@@ -175,7 +175,10 @@ hint; ckc "落ちたあと、hint --all が1行を出す" "$(child_block "$MADE"
 
 # 子の役: 起きたペインの中で、本物の oe-recover を動かす
 cat > "$_TMP_DIR/child.sh" <<'X'
-sleep "${FAKE_CHILD_DELAY:-0.3}"
+sleep 0.3
+# 本物の statusLine と同じく、新しいペインの拍動を先に書く
+jq -cn --argjson ts "$(date +%s)" --arg p "$FAKE_PANE" --arg l "$FAKE_CH" '{ts:$ts,context_pct:10,pane:$p,server_pid:"900",model:{},lease_id:$l,generation:1}' \
+  > "$OE_HEARTBEAT_DIR/${FAKE_CHILD_SID:-sid-child}.json"
 env TMUX="/tmp/fake-sock,900,0" TMUX_PANE="$FAKE_PANE" CLAUDE_PID="$FAKE_PID" CLAUDE_CODE_SESSION_ID="${FAKE_CHILD_SID:-sid-child}" \
   OE_LEASE_ID="$FAKE_CH" OE_GENERATION=1 "$FAKE_VERB" -w "$FAKE_CWS" > "$FAKE_D/child.out" 2>&1
 echo "$?" > "$FAKE_D/child.done"
@@ -184,8 +187,10 @@ with_child() { export FAKE_CHILD="$_TMP_DIR/child.sh" FAKE_CH="$CH" FAKE_VERB="$
 wait_child() { local i=0; while [ ! -e "$D/child.done" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i+1)); done; }
 
 echo "=== R-1 落ちた子を開き直し、子が自分で復帰するまで待つ ==="
-setup; with_child; OE_RECOVER_REOPEN_WAIT_SEC=20 reopen "$CH"; wait_child
+setup; with_child; rm "$OE_LEASE_DIR/$GC.json"; OE_RECOVER_REOPEN_WAIT_SEC=20 reopen "$CH"; wait_child
 ck "exit 0" 0 "$RC"; ck "ペインを1つ作る" 1 "$(splits)"; ck "binding と ID は、子が自分で書いた" "909/sid-child" "$(binding "$CH")"
+ckc "子には、子に向けた次の手順を出す" "$(cat "$D/child.out")" "落ちる前の作業の続きに戻ります。親への報告は"
+nck "統括向けの文は出さない" "$(cat "$D/child.out")" "判断ボードと引き継ぎの文書"
 ck "前の binding は rebinds に残る" 301 "$(jq -r '.generations[0].rebinds[0].pid' "$OE_LEASE_DIR/$CH.json")"
 IFS=$'\t' read -r ST SC SCMD < "$SPLITS"
 ck "自分のペインを分割する" "%2" "$ST"; ck "子の作業ディレクトリで開く" "$CWS" "$SC"
@@ -261,7 +266,7 @@ OUT="$(env -u TMUX -u TMUX_PANE "$VERB" reopen "$CH" 2>&1)"; ck "tmux の外: ex
 
 echo "=== G-1 統括の oe recover は、落ちた子の開き直しを統括に案内する ==="
 setup; OUT="$(env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_SESSION_ID=sid-sup "$VERB" -w "$WS" 2>&1)"
-ckc "reopen を案内する" "$OUT" "oe recover reopen ${CH}"; nck "owner に子の resume を頼まない" "$OUT" "owner が oe recover hint --all"
+ckc "作業が残っている子だけの reopen を案内する" "$OUT" "が落ちていて、作業が残っていれば、その子を起こしたあなたが oe recover reopen ${CH}"; nck "owner に子の resume を頼まない" "$OUT" "owner が oe recover hint --all"
 
 echo "=== 本物に届く経路が無い ==="
 ck "偽の ps と tmux が呼ばれた" "1" "$(grep -q fake-ps "$CALLS" && grep -q fake-tmux "$CALLS" && echo 1 || echo 0)"

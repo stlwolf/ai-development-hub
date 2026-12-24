@@ -137,10 +137,10 @@ Claude Code の公式文書（https://code.claude.com/docs/en/sessions.md ）で
 
 ### I5: 子のいる統括を、tmux ごと落とす試験を通す
 
-- [ ] 専用の tmux サーバを、記録の置き場（`OE_LEASE_DIR`・`OE_HEARTBEAT_DIR`・`OE_DELEGATE_STATE_DIR`・`OE_EVENT_DIR`）を一時ディレクトリに向けて起こす。
-- [ ] 本物の Claude Code の統括を立て、`oe-delegate` で子を起こす。子に作業の印を1つ覚えさせる。
-- [ ] 専用のサーバを `kill-server` で落とし、起こし直す。統括を `hint` の1行で開き直し、`oe recover` のあと `oe recover reopen <子の lease>` を実行する。
-- [ ] 合格条件:
+- [x] 専用の tmux サーバを、記録の置き場（`OE_LEASE_DIR`・`OE_HEARTBEAT_DIR`・`OE_DELEGATE_STATE_DIR`・`OE_EVENT_DIR`）を一時ディレクトリに向けて起こす。
+- [x] 本物の Claude Code の統括を立て、`oe-delegate` で子を起こす。子に作業の印を1つ覚えさせる。
+- [x] 専用のサーバを `kill-server` で落とし、起こし直す。統括を `hint` の1行で開き直し、`oe recover` のあと `oe recover reopen <子の lease>` を実行する。
+- [x] 合格条件:
   - 落ちる前と同じ会話の ID が、同じ lease に登録されている。
   - 子が `oe tree` で統括の下に alive として出て、覚えさせた印を答える。
   - 子の `oe send --to-parent` が、新しい統括のペインに届く。
@@ -209,3 +209,4 @@ Codex（gpt-6.2-sol・設定から解決）と Claude（claude-sonnet-5-6）に1
 - I2 と I3 のテストを、`tests/test_oe_recover.sh` に足さず、`tests/test_oe_recover_reopen.sh` に分けた。既存のファイルが1回90秒かかるためである。
 - `reopen` が止まる条件に、「登録済みの会話より新しい別の会話が拍動の記録にある」と「子の作業ディレクトリが無い」を足した。
 - `reopen` のロックは、ペインを作ったあと `claude` が前面に出るまで（最大10秒）持つ。それより長く持つと、子の `oe recover` が同じロックを取れない。
+- 復帰した子に出る「次にやること」を、子に向けた文に分けた。落ちた子の案内には「作業が残っていれば」を入れた（I5 の試験で見つかった）。

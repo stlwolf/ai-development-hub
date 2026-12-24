@@ -908,7 +908,7 @@ else
       if [ "$cagent" = "codex" ]; then
         next_ "子 ${clabel} が落ちていれば、owner が oe recover hint --all -w ${WS} で出るコマンドで子を resume し、子に「復帰して」と頼みます。子の oe-recover は親（あなた）のペインを引いて自分の行を書きます。"
       else
-        next_ "子 ${clabel} が落ちていれば、統括（あなた）が oe recover reopen ${clid} を実行します。子の会話を新しいペインで開き直し、子が自分で復帰を終えるまで待ちます。"
+        next_ "子 ${clabel} が落ちていて、作業が残っていれば、その子を起こしたあなたが oe recover reopen ${clid} を実行します。子の会話を新しいペインで開き直し、子が自分で復帰を終えるまで待ちます。"
       fi
       undone "registry-child"
     fi
@@ -1009,6 +1009,12 @@ fi
 # --- 8 event と結果 ---
 if [ "${#UNDONE[@]}" -eq 0 ]; then
   sit "復帰は済みました（lease ${LID}・generation ${GEN}・ペイン ${SELF}）。"
-  [ "${#NEXT[@]}" -gt 0 ] || next_ "統括が判断ボードと引き継ぎの文書を読み直し、作業に戻ります。"
+  if [ "${#NEXT[@]}" -eq 0 ]; then
+    if [ "$KIND" = "delegation" ]; then
+      next_ "この会話（委譲の子）が、委譲の書面を読み直し、落ちる前の作業の続きに戻ります。親への報告は oe send --to-parent で送れます。"
+    else
+      next_ "統括が判断ボードと引き継ぎの文書を読み直し、作業に戻ります。"
+    fi
+  fi
 fi
 emit_and_finish
