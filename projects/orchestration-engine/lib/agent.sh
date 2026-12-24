@@ -499,9 +499,23 @@ oe_agent_exit1_state() {
 }
 
 # --- 復帰の案内 ---
-# oe_agent_resume_hint <agent> <workspace> <lease_id> <generation> <session_id> — 新しいペインで打つ1行を出す。
+# 値を1つの引数としてシェルに渡す形に包む（bin/oe-delegate の shell_quote と同じ形）。
+_oe_agent_quote() { printf "'"; printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g"; printf "'"; }
+
+# oe_agent_claude_resume <lease_id> <generation> <session_id> [<add_dir>] [<最初の指示>]
+#   Claude Code の会話を開き直す「環境変数の代入 + claude --resume …」を1行で出す（改行は付けない）。
+#   --resume はモデルと権限のモードを戻すが --add-dir は戻さないので、要るなら <add_dir> で渡す（#820）。
+#   --add-dir は値をいくつも取るので、最初の指示はその前に置く。
+oe_agent_claude_resume() {
+  printf 'OE_LEASE_ID=%s OE_GENERATION=%s claude --resume %s' "$1" "$2" "$3"
+  [ -z "${5:-}" ] || printf ' %s' "$(_oe_agent_quote "$5")"
+  [ -z "${4:-}" ] || printf ' --add-dir %s' "$(_oe_agent_quote "$4")"
+}
+
+# oe_agent_resume_hint <agent> <workspace> <lease_id> <generation> <session_id> [<add_dir>] — 新しいペインで実行する1行を出す。
+#   <add_dir> を使うのは claude だけである（Codex の会話を開き直すときの権限は #655）。
 oe_agent_resume_hint() {
-  local agent="${1:-}" ws="${2:-}" lid="${3:-}" gen="${4:-}" sid="${5:-}"
+  local agent="${1:-}" ws="${2:-}" lid="${3:-}" gen="${4:-}" sid="${5:-}" add_dir="${6:-}"
   case "$agent" in
     codex)
       printf 'cd %q && OE_LEASE_ID=%q OE_GENERATION=%q codex --no-daemon -c check_for_update_on_startup=false -c %q resume' \
@@ -509,6 +523,6 @@ oe_agent_resume_hint() {
       if [ -n "$sid" ]; then printf ' %q' "$sid"; fi
       printf '\n' ;;
     *)
-      printf 'cd %q && OE_LEASE_ID=%s OE_GENERATION=%s claude --resume %s\n' "$ws" "$lid" "$gen" "$sid" ;;
+      printf 'cd %q && %s\n' "$ws" "$(oe_agent_claude_resume "$lid" "$gen" "$sid" "$add_dir")" ;;
   esac
 }
