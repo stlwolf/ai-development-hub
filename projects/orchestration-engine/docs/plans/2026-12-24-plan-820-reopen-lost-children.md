@@ -119,21 +119,21 @@ Claude Code の公式文書（https://code.claude.com/docs/en/sessions.md ）で
 
 ### I2: 会話の ID を引き、`hint` の1行を出す
 
-- [ ] テストを先に書く: 候補が1つ・0・複数・会話の記録なし・`floor` の記録だけ・世代が違う・統括の lease・Codex の lease。
-- [ ] `lib/heartbeat-resolve.sh` に関数を足し、`hint` から使う。
-- [ ] 確認: `bash projects/orchestration-engine/tests/test_oe_recover.sh` が通り、`hint` の前後で記録が1バイトも変わらない。
-- [ ] 確認: 本物の記録に `oe recover hint --all` を実行し、1行が出る子の数を、直す前の実測（ID の無い開いた子33件のうち29件）と比べる。
+- [x] テストを先に書く: 候補が1つ・0・複数・会話の記録なし・`floor` の記録だけ・世代が違う・統括の lease・Codex の lease。
+- [x] `lib/heartbeat-resolve.sh` に関数を足し、`hint` から使う。
+- [x] 確認: `bash projects/orchestration-engine/tests/test_oe_recover.sh` が通り、`hint` の前後で記録が1バイトも変わらない。
+- [x] 確認: 本物の記録に `oe recover hint --all` を実行し、1行が出る子の数を、直す前の実測（ID の無い開いた子33件のうち29件）と比べる。
 
 ### I3: `reopen` を作る
 
-- [ ] テストを先に書く: 手順2〜5のそれぞれで止まり、記録とペインが変わらないこと。二度目の実行と、同時に2つ実行したときに、ペインが1つしかできないこと。人が先に開いた会話を見つけること。待ちが時間切れになり、もう一度実行すると exit 0 になること。
-- [ ] `bin/oe-recover` に `reopen` を足す。
-- [ ] 確認: `tests/test_oe_recover.sh`・`tests/test_agent.sh`・`tests/test_lease_finish.sh` が、bash 3.2 と 5 で通る。`shellcheck` の指摘が増えない。
+- [x] テストを先に書く: 手順2〜5のそれぞれで止まり、記録とペインが変わらないこと。二度目の実行と、同時に2つ実行したときに、ペインが1つしかできないこと。人が先に開いた会話を見つけること。待ちが時間切れになり、もう一度実行すると exit 0 になること。
+- [x] `bin/oe-recover` に `reopen` を足す。
+- [x] 確認: `tests/test_oe_recover.sh`・`tests/test_agent.sh`・`tests/test_lease_finish.sh` が、bash 3.2 と 5 で通る。`shellcheck` の指摘が増えない。
 
 ### I4: 案内と文書を直す
 
-- [ ] `oe recover` の「子が落ちていれば」の案内、`bin/README.md`、`doc-flow-guardrail` の節を直す。
-- [ ] 確認: 「owner が子を resume する」という案内が残っていないことを `grep` で見る。
+- [x] `oe recover` の「子が落ちていれば」の案内、`bin/README.md`、`doc-flow-guardrail` の節を直す。
+- [x] 確認: 「owner が子を resume する」という案内が残っていないことを `grep` で見る。
 
 ### I5: 子のいる統括を、tmux ごと落とす試験を通す
 
@@ -201,3 +201,11 @@ Codex（gpt-6.2-sol・設定から解決）と Claude（claude-sonnet-5-6）に1
 - 採らなかったもの:
   - 拍動の記録から引いた ID を、owner が毎回確かめる。人の操作が増え、望む結果に反する。
   - 掃除（`oe lease gc`）で30日で消える拍動の記録を残す。会話の記録も同じ日数で消えるので、残しても開けない。
+
+## ゲート3 のあとの変更
+
+どれも補正で、作るものと合格条件は変えていない。
+
+- I2 と I3 のテストを、`tests/test_oe_recover.sh` に足さず、`tests/test_oe_recover_reopen.sh` に分けた。既存のファイルが1回90秒かかるためである。
+- `reopen` が止まる条件に、「登録済みの会話より新しい別の会話が拍動の記録にある」と「子の作業ディレクトリが無い」を足した。
+- `reopen` のロックは、ペインを作ったあと `claude` が前面に出るまで（最大10秒）持つ。それより長く持つと、子の `oe recover` が同じロックを取れない。
