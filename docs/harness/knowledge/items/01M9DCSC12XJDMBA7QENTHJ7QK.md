@@ -8,7 +8,11 @@ prediction: "狙った字の行き先だけを測って並びを決める。ブ�
 source:
   ref: "docs/harness/episodes/2026-12-09-episode-715-one-pager-font-rest.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-25
+    ref: "#766"
+    state: followed
+    note: "検査の見本に、日本語とは別に記号だけの pre（→ ≤ ●）を置き、BIZ UDPGothic に移らないことを合否に入れた。IBM Plex Mono の直後に置く写しでは記号の3字だけが移り、日本語の4か所は通ることを、Chrome 145 と 159 で測って陽性対照にした"
 exclusions:
   - "足すフォントを unicode-range で狙った字の範囲だけに絞っている場合"
   - "並びの中で、足すフォントより前に記号を持つフォントが無く、記号の行き先が変わらない場合"

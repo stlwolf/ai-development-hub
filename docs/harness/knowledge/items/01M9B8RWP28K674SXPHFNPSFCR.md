@@ -10,7 +10,11 @@ exclusions:
 source:
   ref: "docs/harness/episodes/2026-12-08-episode-724-one-pager-sticky-bar-fixes.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-25
+    ref: "#766"
+    state: no_opportunity
+    note: "送ったあとの位置は測っていない。測る字が無くても通る形（0 字と 0 字の一致）は、表示されていることと日本語が1字以上あることを求めて避けた"
 ---
 
 **送ったあとの位置を測る確かめは、送りがページの終わりで止まらない状態で測る。測るあいだだけページの下に空きを足すか、送った量が送れる量の上限より小さいことを確かめる。**
