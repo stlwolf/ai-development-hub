@@ -8,7 +8,11 @@ prediction: "指摘を受け入れ条件やチェックリストへ1行写した
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-08-11-episode-301-selfcheck-scheduling.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-25
+    ref: "#763"
+    state: followed
+    note: "ゲート1 と設計SO の指摘を plan の採否の表に写したあと、設計判断の側を直した。Claude のレーンの「承認した内容に触れない直しの行き先が無い」という指摘から、設計判断に「当たらない」の値を足し、申告が要らないと書いた"
 ---
 
 **指摘を条件表へ写すことは、設計へ反映することではない。** 写した後に、同じ指摘が設計判断の側に残っていないかを**別のパスで**見る。

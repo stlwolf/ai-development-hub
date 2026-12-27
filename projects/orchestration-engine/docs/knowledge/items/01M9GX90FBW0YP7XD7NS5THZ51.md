@@ -8,7 +8,11 @@ prediction: "片側ずつのレビューと試験では、2か所の食い違い
 source:
   ref: "projects/orchestration-engine/docs/episodes/2026-12-10-episode-727-supervisor-rename.md"
 landing: nl
-observations: []
+observations:
+  - date: 2026-12-25
+    ref: "#763"
+    state: followed
+    note: "層2 で、同じ入力を Copilot の手順の側と so-compare の側の両方に与えて比べた（片側にしか無い場面の入力7・9・10 を除く）。境目の入力3 では、両側とも3回のうち2回が変更と判定し、結果はそろった"
 exclusions:
   - "2か所が同じ関数を呼んでいて、決まりが1か所にしか書かれていない場合"
 ---
