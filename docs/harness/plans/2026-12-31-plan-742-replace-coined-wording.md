@@ -298,7 +298,7 @@ so:
 
 ### P2: plan を書き、ゼロベースの代替探索と設計SO（弱・Codex と Cursor の2レーン）を当て、採否を plan と episode に書く（完了。Cursor は返らず、Claude に替えた）
 
-### P3: plan を commit して draft PR に載せ（本文は `Refs #742`）、ゲート3 の問いを統括のワークスペースのルートの作業層に書き、`build.py check` を通して、パスを統括へ送って止まる
+### P3: plan を commit して draft PR に載せ（本文は `Refs #742`）、ゲート3 の問いを統括のワークスペースのルートの作業層に書き、`build.py check` を通して、パスを統括へ送って止まる（完了・PR #875）
 
 ### GATE 3: owner の plan 承認
 
