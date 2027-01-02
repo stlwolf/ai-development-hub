@@ -3,7 +3,7 @@
 #
 # #577 の N6。いまは読む側がそれぞれに絞り方を持っている（lib/handoff-state.sh はペインと server の両方、
 # oe-tree と oe-threads は server が空でも受け、oe-vitals はペインだけ）。読む側は PR-4 と PR-5 でこの lib へ
-# 切り替える。計測の道具 scripts/measure-delivery-arrival.py は、#299 の到達率と比べる物差しを変えないために
+# 切り替える。計測のスクリプト scripts/measure-delivery-arrival.py は、#299 の到達率と比べる物差しを変えないために
 # 切り替えない（owner の答え Q83）。
 #
 # 提供する関数:
@@ -19,7 +19,7 @@
 #   oe_hb_pick_panes <server_pid> <max_age_sec> <now>
 #       標準入力の行 "<ts>\t<pane>\t<server_pid>\t<session_id>" から、ペインごとに上と同じ規則で1つ選び、
 #       "<pane>\t<session_id>" を出す（同じ時刻で分かれたペインは session_id を "?" にする）。すでに sidecar を
-#       読んである読む側（oe-threads）が、ペインごとに置き場を読み直さずに同じ規則を当てるための口である。
+#       読んである読む側（oe-threads）が、ペインごとに置き場を読み直さずに同じ規則を当てるための関数である。
 #   oe_hb_snapshot / oe_hb_pick_for_lease <now> <lease_id> <generation> [<session_id>...]
 #       oe-vitals --all（#726）が統括の全員を1回の走査で判定するための関数。規則の違いは関数の前の注記にある。
 #   oe_hb_rows / oe_hb_session_for_lease <lease_id> <generation>
@@ -41,7 +41,7 @@ fi
 # 通常の sidecar なら "-"。床は lease からペインを引く候補には使うが、ペインから会話の ID を引く逆引きと、
 # model / context% の表示には使わない（名前が session_id でないため・Copilot の指摘）。
 _oe_hb_project() {
-  # 空の値は "-" で埋める。read の区切りのタブは連続すると1つに畳まれるので、空の項目があると列がずれる。
+  # 空の値は "-" で埋める。read の区切りのタブは連続すると1つにまとめられるので、空の項目があると列がずれる。
   jq -r 'def v: (. // "" | tostring) | if . == "" then "-" else . end;
          select(type=="object") | [ (.ts|v), (.pane|v), (.server_pid|v), (.lease_id|v), (.generation|v), (if .floor == true then "1" else "-" end) ] | @tsv' "$1" 2>/dev/null
 }

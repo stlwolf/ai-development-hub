@@ -29,14 +29,14 @@ OE_AGENT_COMMS="claude codex"
 
 # Codex の子に持ち込む developer の指示（plan の DJ-4）。1行・二重引用符と改行を含めない（TOML の文字列として
 # -c developer_instructions="…" に収めるため）。報告の返し方と問いの書き方も engine の約束ごととしてここに集める。
-OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS='文末の [oe:<26文字>] は配送の受領印で、依頼の一部ではない。写さず、コマンドに含めない。委譲の書面で頼まれた作業についてだけ、親へ oe send --to-parent で報告する。書面を受け取っていない会話は報告しない。判断を求める問いはファイルに書いて送り、対話の選択肢は使わない。委譲の書面（brief）の固定節に従う。oe は、ほかのコマンドとつながず、それだけで1つのコマンドとして打つ。'
+OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS='文末の [oe:<26文字>] は配送の受領印で、依頼の一部ではない。写さず、コマンドに含めない。委譲の書面で頼まれた作業についてだけ、親へ oe send --to-parent で報告する。書面を受け取っていない会話は報告しない。判断を求める問いはファイルに書いて送り、対話の選択肢は使わない。委譲の書面（brief）の固定節に従う。oe は、ほかのコマンドとつながず、それだけで1つのコマンドとして実行する。'
 
 # Codex が新しい workspace を初めて開くときに出す確認の画面の、最初の行の文言（0.167.1 と 0.167.2 の実機）。
-# 版が変われば効かなくなるので、ここに置いて README に書く。
+# バージョンが変われば効かなくなるので、ここに置いて README に書く。
 OE_AGENT_CODEX_TRUST_PROMPT='Trust this folder?'
 
 # oe_agent_codex_main_worktree <workspace> — workspace のもとのリポジトリ（main の作業ツリー）の絶対パスを出す。
-#   worktree なら git の共通ディレクトリ（.git）の親、ふつうのリポジトリなら自分の根。git でなければ 1。
+#   worktree なら git の共通ディレクトリ（.git）の親、ふつうのリポジトリなら自分のルート。git でなければ 1。
 oe_agent_codex_main_worktree() {
   local ws="${1:-}" common
   [ -n "$ws" ] || return 1
@@ -59,7 +59,7 @@ oe_agent_codex_trusted() {
 }
 
 # oe_agent_codex_caller_source — 現在の thread の session_meta.source を返す。
-# 通常形と巻き戻し形を読む。同じ thread の記録が複数あるときは、ID と source が一致する場合だけ採る。
+# 通常形とロールバックした形を読む。同じ thread の記録が複数あるときは、ID と source が一致する場合だけ採る。
 # rc: 1 ID が無い / 3 記録が無い・ID が不正 / 4 記録を読めない・メタデータが一致しない。
 oe_agent_codex_caller_source() {
   local id="${CODEX_THREAD_ID:-}" home f candidate src="" skipped_zstd=0
@@ -234,7 +234,7 @@ oe_agent_codex_user_sets_network() {
 #     外への通信は閉じたまま、挙げたソケットにだけつなげる（実機・0.167.2）。
 #   git でない workspace では git の分を、tmux の外（ソケットを引けない）では tmux の分を出さない。
 #   2つ目からの引数は利用者の引数（--agent-arg）で、ネットワークの設定に触れていれば tmux の分を出さない。
-#   差し替えの口（テスト用）: OE_AGENT_CODEX_STATE_DIR（状態の置き場）・OE_AGENT_CODEX_TMUX_SOCKET（ソケットのパス）
+#   差し替え用の環境変数（テスト用）: OE_AGENT_CODEX_STATE_DIR（状態の置き場）・OE_AGENT_CODEX_TMUX_SOCKET（ソケットのパス）
 oe_agent_codex_sandbox_args() {
   local ws="${1:-}" common gitdir state sock sdir esc
   shift || true
@@ -450,7 +450,7 @@ oe_agent_finalize_default() { printf '1'; }
 #   codex:  CODEX_THREAD_ID。pid は自分の親を ps -o ppid= でたどり、コマンド名が codex の最初のプロセス。
 #           たどれなければ 1。sandbox の中では ps が失敗するので、規則で sandbox の外に出る oe の verb の中でだけ動く。
 #   rc: 0 引けた / 1 引けない（どちらの環境変数も無い・たどれない）
-#   CODEX_THREAD_ID を先に見る。Codex は自分の打つコマンドにだけこの変数を入れるので、入っていれば自分は Codex である。
+#   CODEX_THREAD_ID を先に見る。Codex は自分の実行するコマンドにだけこの変数を入れるので、入っていれば自分は Codex である。
 #   CLAUDE_* は tmux のセッションの環境から子に引き継がれうるので、後に見る。
 OE_AGENT_SELF=""; OE_AGENT_SELF_PID=""; OE_AGENT_SELF_SID=""
 oe_agent_self() {
@@ -468,7 +468,7 @@ oe_agent_self() {
       comm="$(LC_ALL=C "$ps_cmd" -o comm= -p "$p" 2>/dev/null)" || comm=""
       comm="${comm##*/}"
       if [ "$comm" = "codex" ]; then
-        # 自分のペインの前面のプロセスと突き合わせる（plan の DJ-8・別のペインの codex を拾う誤りを弾く）。
+        # 自分のペインの前面のプロセスと突き合わせる（plan の DJ-8・別のペインの codex を読み取る誤りを弾く）。
         # lib/tmux-pane-identity.sh が読み込まれていて TMUX_PANE があるときだけ。前面が読めなければ突き合わせない。
         if [ -n "${TMUX_PANE:-}" ] && declare -F oe_tpi_pane_foreground >/dev/null 2>&1; then
           local fg fpid

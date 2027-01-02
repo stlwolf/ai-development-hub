@@ -201,13 +201,13 @@ for ua in "-c features.network_proxy.enabled=false" "--config sandbox_workspace_
 done
 out="$(OE_AGENT_CODEX_STATE_DIR="$_TMP_DIR/h10/state" OE_AGENT_CODEX_TMUX_SOCKET="$_TMP_DIR/h10/sock/default" oe_agent_codex_sandbox_args "$_TMP_DIR/h10/plain" -m gpt-5 -c model_reasoning_effort=high | grep -c network_access)"
 ck "ネットワークに触れない利用者の引数なら出す" "1" "$out"
-# #562 のレビュー: Codex が受け付ける値をつなげた書き方も拾う（-cKEY=V・-c=KEY=V・--config=KEY=V・鍵の前後の空白）
+# #562 のレビュー: Codex が受け付ける値をつなげた書き方も検出する（-cKEY=V・-c=KEY=V・--config=KEY=V・鍵の前後の空白）
 for ua in "-cfeatures.network_proxy.enabled=false" "-c=features.network_proxy.enabled=false" "--config=features.network_proxy.enabled=false" "-csandbox_workspace_write.network_access=true"; do
   out="$(OE_AGENT_CODEX_STATE_DIR="$_TMP_DIR/h10/state" OE_AGENT_CODEX_TMUX_SOCKET="$_TMP_DIR/h10/sock/default" oe_agent_codex_sandbox_args "$_TMP_DIR/h10/plain" "$ua" | grep -c network_access)"
   ck "つなげた形（${ua}）でもネットワークの指定を出さない" "0" "$out"
 done
 out="$(OE_AGENT_CODEX_STATE_DIR="$_TMP_DIR/h10/state" OE_AGENT_CODEX_TMUX_SOCKET="$_TMP_DIR/h10/sock/default" oe_agent_codex_sandbox_args "$_TMP_DIR/h10/plain" -c " features.network_proxy.enabled =false" | grep -c network_access)"
-ck "鍵の前後に空白があっても拾う" "0" "$out"
+ck "鍵の前後に空白があっても検出する" "0" "$out"
 ck "-sdanger-full-access は bypassPermissions" "bypassPermissions" "$(oe_agent_permission_mode codex -sdanger-full-access)"
 ck "-s=danger-full-access は bypassPermissions" "bypassPermissions" "$(oe_agent_permission_mode codex -s=danger-full-access)"
 ck "-csandbox_mode=danger-full-access は bypassPermissions" "bypassPermissions" "$(oe_agent_permission_mode codex -csandbox_mode=danger-full-access)"
@@ -224,7 +224,7 @@ ck "-sdanger-full-access は elevated" "yes" "$r"
 case "$OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS" in *"委譲の書面で頼まれた作業についてだけ"*"書面を受け取っていない会話は報告しない"*) r=yes ;; *) r=no ;; esac
 ck "決まりの文は報告を書面の作業に絞る（Q120）" "yes" "$r"
 case "$OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS" in *"oe は、ほかのコマンドとつながず"*) r=yes ;; *) r=no ;; esac
-ck "決まりの文に単独で打つ1文がある" "yes" "$r"
+ck "決まりの文に単独で実行する1文がある" "yes" "$r"
 
 echo "[#653] Codex のログ照合"
 log_home="$_TMP_DIR/no-zstd-home"
@@ -237,7 +237,7 @@ printf '%s\n' '{"type":"session_meta","payload":{"id":"thread-test","source":"cl
 source_without_zstd() {
   PATH="$commands" CODEX_HOME="$log_home" CODEX_THREAD_ID=thread-test oe_agent_codex_caller_source
 }
-ck "zstd が無くても、平文の巻き戻しログは読める" "cli" "$(source_without_zstd)"
+ck "zstd が無くても、平文のロールバックのログは読める" "cli" "$(source_without_zstd)"
 mv "${log_base}_rollout.jsonl" "$log_home/backup"
 ck "zstd が無く、圧縮ログだけなら rc 4" "4" "$(rc_of source_without_zstd)"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"wrong-thread","source":"cli"}}' > "${log_base}_rollout.jsonl"
@@ -256,7 +256,7 @@ claude_elev() { agent_elev claude "$@"; }
 codex_elev() { agent_elev codex "$@"; }
 BYPASS_JSON='{"permissions":{"defaultMode":"bypassPermissions"}}'
 printf '%s\n' "$BYPASS_JSON" > "$_TMP_DIR/bypass-settings.json"
-# 塞ぐ側: --settings は JSON の文字列でもファイルのパスでも、= でつないでも、中身を読まずに在るだけで elevated
+# 断る側: --settings は JSON の文字列でもファイルのパスでも、= でつないでも、中身を読まずに在るだけで elevated
 ck "--settings <JSON の文字列> は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude --settings "$BYPASS_JSON")"
 ck "--settings=<JSON の文字列> は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude "--settings=${BYPASS_JSON}")"
 ck "--settings <絶対パス> は elevated" yes "$(claude_elev --settings "$_TMP_DIR/bypass-settings.json")"
@@ -265,11 +265,11 @@ ck "--settings=<パス> は elevated" yes "$(claude_elev "--settings=$_TMP_DIR/b
 ck "--settings の値の大文字小文字は問わない" yes "$(claude_elev --settings '{"permissions":{"defaultMode":"BYPASSPERMISSIONS"}}')"
 ck "--settings で hooks や allow を渡す形も elevated" yes "$(claude_elev --settings '{"permissions":{"allow":["Bash"]},"disableAllHooks":true}')"
 ck "flag の名前の大文字小文字も問わない（--Settings）" yes "$(claude_elev --Settings "$BYPASS_JSON")"
-# 塞ぐ側: 起動のあとで bypass に切り替えられる形
+# 断る側: 起動のあとで bypass に切り替えられる形
 ck "--allow-dangerously-skip-permissions は bypassPermissions" bypassPermissions "$(oe_agent_permission_mode claude --allow-dangerously-skip-permissions)"
 ck "--allow-dangerously-skip-permissions --permission-mode auto も elevated" yes "$(claude_elev --allow-dangerously-skip-permissions --permission-mode auto)"
 ck "--ALLOW-DANGEROUSLY-SKIP-PERMISSIONS も elevated" yes "$(claude_elev --ALLOW-DANGEROUSLY-SKIP-PERMISSIONS)"
-# 塞ぐ側: --permission-mode との組み合わせ。後ろの --permission-mode で bypass を下げない
+# 断る側: --permission-mode との組み合わせ。後ろの --permission-mode で bypass を下げない
 ck "--dangerously-skip-permissions --permission-mode auto は elevated のまま" yes "$(claude_elev --dangerously-skip-permissions --permission-mode auto)"
 ck "--permission-mode bypassPermissions --permission-mode=auto は elevated のまま" yes "$(claude_elev --permission-mode bypassPermissions --permission-mode=auto)"
 ck "--settings <bypass> --permission-mode default は elevated" yes "$(claude_elev --settings "$BYPASS_JSON" --permission-mode default)"
@@ -290,7 +290,7 @@ ck "ほかの引数の値の中の文字（--settings・bypassPermissions）は�
 ck "--permission-mode plan は elevated でない" no "$(claude_elev --permission-mode plan)"
 
 echo "[#493] claude: 安全と分かっている引数の一覧に無い引数は elevated にする"
-# 確認なしで道具を走らせる・設定のコマンドを走らせる・止める hook を外す・読む設定を変える引数
+# 確認なしでツールを走らせる・設定のコマンドを走らせる・止める hook を外す・読む設定を変える引数
 for a in "--allowedTools Bash" "--allowed-tools Bash" "--allowedTools=Bash" "--plugin-dir ./p" "--plugin-url https://example.invalid/p.zip" \
   "--mcp-config ./m.json" "--permission-prompt-tool x" "--managed-settings {}" "--safe-mode" "--bare" "--agent x" "--agents {}" \
   "--add-dir /tmp/x" "--add-dir=/tmp/x" "--tools default" "--system-prompt x" "--resume" "-r abc" "-c" "-p" "--remote-control" \

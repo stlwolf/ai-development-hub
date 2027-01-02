@@ -227,20 +227,20 @@ cx 'bad id*'
 ck  "(7) thread の ID の形が違えば 6 で断る" "6" "$RC"
 : > "$SENT"; set +e; OUT="$(CODEX_HOME="$CH" CODEX_THREAD_ID=01a1dafa-0000-7000-8000-0000000e8ec0 "$BASH" "$BIN/oe-send" %3 "x" 2>&1)"; RC=$?; set -e
 ck  "(7) --to-parent でない送信は判定しない（生のペイン番号へは送る）" "0" "$RC"
-# #653: 以前の形式と巻き戻し後の形式をたどる。
+# #653: 以前の形式とロールバックしたあとの形式をたどる。
 cp "$CH/sessions/2026/11/15/rollout-2026-11-15T01-00-00-01a1dafa-0000-7000-8000-00000000c11a.jsonl" \
   "$CH/sessions/rollout-2026-11-15T01-00-05-01a1dafa-0000-7000-8000-00000000c11a_rollout-id.jsonl"
 cx 01a1dafa-0000-7000-8000-00000000c11a
-ck "(7) 同じ thread の巻き戻し前後の記録を読める" "0" "$RC"
+ck "(7) 同じ thread のロールバックの前と後の記録を読める" "0" "$RC"
 mv "$CH/sessions/2026/11/15/rollout-2026-11-15T01-00-00-01a1dafa-0000-7000-8000-00000000c11a.jsonl" "$CH/original.jsonl"
 cx 01a1dafa-0000-7000-8000-00000000c11a
-ck "(7) 巻き戻し後の記録だけでも送れる" "0" "$RC"
+ck "(7) ロールバックしたあとの記録だけでも送れる" "0" "$RC"
 if command -v zstd >/dev/null 2>&1; then
   rewound="$CH/sessions/rollout-2026-11-15T01-00-05-01a1dafa-0000-7000-8000-00000000c11a_rollout-id.jsonl"
   zstd -q -o "$rewound.zst" "$rewound"
   mv "$rewound" "$CH/rewound.jsonl"
   cx 01a1dafa-0000-7000-8000-00000000c11a
-  ck "(7) 圧縮された巻き戻し後の記録も読める" "0" "$RC"
+  ck "(7) 圧縮されたロールバックしたあとの記録も読める" "0" "$RC"
   mv "$CH/rewound.jsonl" "$rewound"
 fi
 codex_record="$OE_LEASE_DIR/$C2.json"
