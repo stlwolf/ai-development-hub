@@ -31,4 +31,4 @@
 
 ## 「不在」と「空」の弁別
 
-`claude-session-limit-legacy` には `claude-raw.json` が**存在しない**。`claude-timeout-silent` には**空で存在する**。この2件を並べて置いてあるのは、走査が両者を畳まないことを固定するためである（`knowledge/items/01M1VX9MH72K7G940R6WC7M218.md`）。
+`claude-session-limit-legacy` には `claude-raw.json` が**存在しない**。`claude-timeout-silent` には**空で存在する**。この2件を並べて置いてあるのは、走査が両者を1つにまとめないことを固定するためである（`knowledge/items/01M1VX9MH72K7G940R6WC7M218.md`）。

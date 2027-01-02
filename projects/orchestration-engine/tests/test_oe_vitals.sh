@@ -265,7 +265,7 @@ OUT="$(run "$NOW")"
 ckc "gone×fresh でも death" "$OUT" "プロセス死"
 ckc "beat は fresh 表示" "$(row_of "$OUT" "プロセス死")" "fresh"
 
-echo "[22] board 見出しの（現統括 %OLD の担当）を誤 match しない（colon 宣言のみ拾う）"
+echo "[22] board 見出しの（現統括 %OLD の担当）を誤 match しない（colon 宣言のみ読み取る）"
 mkfix f22; write_sidecar sup "$FRESH" 91 "%158"
 printf '%s\n' "# board" "" "## in-flight（現統括 %144 の担当）" "" '現統括: "%158"' "succession: 完了" > "$BOARD"
 OUT="$(run "$NOW")"
@@ -636,7 +636,7 @@ inst43() { ( HOME="$FH43" OE_EVENT_DIR="$FH43/.claude/state" OE_LEASE_DIR="$I43/
 rc=0; OUT="$(inst43)" || rc=$?
 ck  "初めては rc 0" "0" "$rc"
 ckc "初めては installed" "$OUT" "oe-vitals install: installed"
-ckc "置いた plist は全員を見る走査を打つ" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$FH43/Library/LaunchAgents/com.stlwolf.oe-vitals.plist")" '"vitals","--all","--write-latest"'
+ckc "置いた plist は全員を見る走査を実行する" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$FH43/Library/LaunchAgents/com.stlwolf.oe-vitals.plist")" '"vitals","--all","--write-latest"'
 rc=0; OUT="$(inst43)" || rc=$?
 ck  "2回目も rc 0" "0" "$rc"
 ckc "2回目は unchanged" "$OUT" "oe-vitals install: unchanged"
@@ -735,7 +735,7 @@ mkfix f50; board_frontmatter "%158" "完了"; write_sidecar other "$FRESH" 91 "%
 rc=0; OUT="$(STUB_TMUX_START="$((BT+1))" run "$NOW" 2>&1)" || rc=$?
 ck  "exit 0（observer）" "0" "$rc"
 ckc "判定できないと出す" "$OUT" "判定できません（board の現統括 %158"
-ckc "復帰の入口（oe register root）を示す" "$OUT" "oe register root"
+ckc "復帰のコマンド（oe register root）を示す" "$OUT" "oe register root"
 ncc "別のペインの context% で handoff を促さない" "$OUT" "context 肥大接近"
 ck  "通知しない" "0" "$(awk 'END{print NR}' "$WEZ_LOG")"
 write_sidecar other "$FRESH" 12 "%158"

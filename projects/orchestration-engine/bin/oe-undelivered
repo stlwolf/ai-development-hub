@@ -7,10 +7,10 @@
 #
 # 目的（mode3 チャネル脆弱の検知）: 委譲子が親へ送った報告（child→parent の message_sent）のうち、
 #   受け取られた形跡が無いまま時間窓 W を越えたものを検出する。統括死亡 / send 無言失敗で報告が
-#   虚空へ消える経路（#239 mode3）を決定論的に拾う。
+#   虚空へ消える経路（#239 mode3）を決定論的に検出する。
 #
 # 「受け取られた形跡」の定義（#299 で変えた）: 次のどちらかが在れば出さない。
-#   (a) 親が受領印（report_received・#220/#206A）を打っている（frontier 規則）
+#   (a) 親が受領印（report_received・#220/#206A）を付けている（frontier 規則）
 #   (b) **宛先ペイン自身**から取り込み印（prompt_received・#299 P1）が出ている
 #   nonce を載せていない送信は (b) を判定できないので `判定不可` と出す（未着とは呼ばない）。
 #   (b) で nonce の一致だけを見て宛先を見ないと、別ペインが同じタグを submit しただけで未達が
@@ -23,7 +23,7 @@
 #   - engine state（oe-events.jsonl / delegate-registry / session-state）を一切 mutate しない。
 #     読むのは oe-events.jsonl と tmux ペイン存在（mux query）のみ。ペイン出力は capture しない（決定論）。
 #   - #220 の受領印イベント（report_received）を consume し、frontier の read 規則
-#     （K = min(covers_count, |ts ≤ covers_last_ts|)・複数 ack は max・巻き戻りなし）を
+#     （K = min(covers_count, |ts ≤ covers_last_ts|)・複数 ack は max・戻ることはない）を
 #     oe-ack / oe-activity と同一に適用する（ack ループ本体は再構築しない）。件数でなくどの報告かを出すので、
 #     数え始めた時刻（covers_since_ts・#485）も見る。
 #   - cron から回る＝$TMUX_PANE を持たないため、oe-activity --inbox（self 中心）と違い
@@ -141,7 +141,7 @@ command -v jq >/dev/null 2>&1 || { err "jq が必要です（frontier / age 計�
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
 # _oe_state_dir <変数名> <suffix> — 明示指定（空文字も含む）を尊重 / 無ければ HOME 由来 /
 # それも無ければ空。値ではなく**変数名**を受けるのは、${VAR:-} で渡すと明示的な空文字が
-# 「未設定」に畳まれて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
+# 「未設定」として扱われて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
 declare -F _oe_state_dir >/dev/null 2>&1 || _oe_state_dir() {
   local _n="$1"
   if   [ -n "${!_n+x}" ]; then printf '%s' "${!_n}"
@@ -257,8 +257,8 @@ project() {
     # ISO-8601（event-bus は常に +00:00）を epoch へ。parse 不能は null（後段で skip）。
     def ts_epoch(t): ((t | sub("\\+00:00$"; "Z") | fromdateiso8601?) // null);
     # 受領数の read 時導出（frontier snapshot・#206A/#220 と同一規則）:
-    #   各 ack は、covers_last_ts までの先頭 covers_count 件をカバーする。複数 ack は合わせる（巻き戻りなし）。
-    #   数え始めは ack の covers_since_ts（打ったときのサーバの起動・#485）で、無ければログの先頭。前の時代には、
+    #   各 ack は、covers_last_ts までの先頭 covers_count 件をカバーする。複数 ack は合わせる（戻ることはない）。
+    #   数え始めは ack の covers_since_ts（付けたときのサーバの起動・#485）で、無ければログの先頭。前の時代には、
     #   いくつものサーバの記録が入りうるので、先頭からの件数だけでは、どの報告を指すかがずれる。
     # カバーした message の idx（文字列）→ true を返す。$cands は (ts, idx) の順に並べて渡す。
     def received_of($acks; $rcv; $org; $cands):
@@ -280,7 +280,7 @@ project() {
     | ( reduce ($spawns[].from.pane, $ackraw[].from.pane) as $p ({}; .[$p]=true) ) as $known_parents
     | ( reduce $spawns[] as $s ({}; .[$s.to.pane]   = ($s.to.label // "")) ) as $clabel
     | ( reduce $spawns[] as $s ({}; .[$s.from.pane] = ($s.from.label // "")) ) as $plabel
-    # 受領印: receiver=from（ack を打った親）/ origin=to（報告した子）
+    # 受領印: receiver=from（ack を付けた親）/ origin=to（報告した子）
     | ( [ $indexed[] | select(.value.type=="report_received")
         | { receiver:.value.from.pane, origin:.value.to.pane,
             covers:(.value.covers_count // 0), frontier:(.value.covers_last_ts // ""),
@@ -323,7 +323,7 @@ project() {
         | . as $m
         | select(($recv[$m.idx|tostring] // false) | not)
         # 受領印が「宛先ペイン自身から」出ていれば取り込まれているので出さない。
-        # 報告（子 $c → 親 $p）なので、印を打つべきは $p である。
+        # 報告（子 $c → 親 $p）なので、印を付けるべきは $p である。
         | select(($m.nonce == "") or ((($rcpt_panes[$m.nonce] // []) | index($p)) == null))
         | ts_epoch($m.ts) as $mts
         | select($mts != null)
@@ -331,7 +331,7 @@ project() {
         | ($now - $mts) as $age
         | select($age > $window)
         | { c:$c, p:$p,
-            # label も stdout / wez notify（会話到達面）へ出るため cntrl を畳む（prev と同扱い・
+            # label も stdout / wez notify（会話到達面）へ出るため cntrl を空白に置き換える（prev と同扱い・
             # US 区切り protocol 防御も兼ねる）。full な無害化は bash 側 oe_sanitize_conversation。
             clab: ((($clabel[$c]) // $m.clab_m // "") | gsub("[[:cntrl:]]"; " ")),
             plab: ((($plabel[$p]) // $m.plab_m // "") | gsub("[[:cntrl:]]"; " ")),
@@ -357,7 +357,7 @@ fi
 
 # --- FLAG 行を stdout へ（durable signal）+ 新規キーを収集 ---
 # 通知対象の行と、その行のキーを対にして持つ。**通知しなかった行のキーを seen へ焼かない。**
-# 初版は「新規キー全部」を seen へ書いていたので、通知していない行まで既読にしていた。
+# 最初のバージョンは「新規キー全部」を seen へ書いていたので、通知していない行まで既読にしていた。
 notify_lines=()
 notify_keys=()
 new_rows=0
@@ -425,7 +425,7 @@ printf 'RECEIPT の読み方: 受領印なし=nonce を載せた送信に受領�
 # 表示済み・wez 復帰時に通知される）。stdout 出力が durable な signal で wez notify は best-effort。
 # #299 P4-2: 既定は shadow。--notify を明示したときだけ owner へ ping する。
 # 何が鳴るかを stdout で先に見てから通知を入れる、という順序を既定側に置いた。
-# **guard は notify_lines に掛ける。** 初版は new_keys（＝通知対象かどうかに関係ない新規行）に
+# **guard は notify_lines に掛ける。** 最初のバージョンは new_keys（＝通知対象かどうかに関係ない新規行）に
 # 掛けていたため、全行が「判定不可」でも guard を通り、**空 body の通知が飛んで seen に全件が
 # 焼かれた**（実装SO claude レーン指摘・実測で再現）。既存ログの送信は nonce を持たないので
 # 全行が判定不可であり、実ログへの初回 --notify がまさにこの経路に当たっていた。

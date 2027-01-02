@@ -124,9 +124,9 @@ def _oe_by_link(p, t):
 
     実体のパスから祖先をたどる探し方では、この形の作業層が見えない。渡されたパスを文字の上でたどって <ws>/.oe の候補を探し、
     書き込む先の実体（t）がその候補の実体の中にあるときだけ、その作業層とする。(.oe の実のパス, ワークスペースの実のパス) を
-    返し、見つからなければ (None, None)。`.` と `..` は畳まずにたどる（畳むと、symlink の先で `..` が指す場所と文字の上の
-    場所が食い違い、通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。見つからなければ、畳んだ
-    パスでもたどる（まだ無いフォルダの `..` は OS がたどれないので、畳まないと .oe に届かない・実装SO の3回目の指摘）。どちらの
+    返し、見つからなければ (None, None)。`.` と `..` は解決せずにたどる（解決すると、symlink の先で `..` が指す場所と文字列の上の
+    場所が食い違い、通った .oe を見失う・実装SO の2回目の指摘）。`.` と `..` の部分は候補にしない。見つからなければ、解決した
+    パスでもたどる（まだ無いフォルダの `..` は OS がたどれないので、解決しないと .oe に届かない・実装SO の3回目の指摘）。どちらの
     候補も、書く先の実体が候補の実体の中にあるときだけ当たりにする。
     """
     raw = p if p.startswith("/") else os.path.join(os.getcwd(), p)
@@ -208,7 +208,7 @@ def lock_oe(ws, wait=LOCK_WAIT_SEC):
             if time.monotonic() >= deadline:
                 os.close(fd)
                 raise LockBusy("判断ボードの書き込みのロック（%s）を %d 秒のうちに取れない。ほかの合わせ直し・台帳への書き込み・"
-                               "統括の名前の付け替えが走っている。もう一度打つ" % (oe, wait))
+                               "統括の名前の付け替えが走っている。もう一度実行する" % (oe, wait))
             time.sleep(0.1)
         except OSError as e:
             os.close(fd)
@@ -221,7 +221,7 @@ def lock_oe(ws, wait=LOCK_WAIT_SEC):
         raise LockError("作業層（%s）を読めない (%s)" % (oe, e))
     if (st0.st_dev, st0.st_ino) != (st1.st_dev, st1.st_ino) or (st1.st_dev, st1.st_ino) != (st2.st_dev, st2.st_ino):
         os.close(fd)
-        raise LockError("作業層（%s）がロックを取るあいだに入れ替わった。もう一度打つ" % oe)
+        raise LockError("作業層（%s）がロックを取るあいだに入れ替わった。もう一度実行する" % oe)
     return fd
 
 
@@ -282,7 +282,7 @@ def journal_places(ws, j):
 
 
 def journal_text(lid, path, j):
-    """途中の付け替えの記録から、止まるときの文を作る（付け替えの途中であることと、誰が何を打てば解けるか）。"""
+    """途中の付け替えの記録から、止まるときの文を作る（付け替えの途中であることと、誰が何を実行すれば解けるか）。"""
     if j is None:
         return ("統括の名前の付け替えの記録（%s）が読めないので、付け替えが途中かを確かめられない。記録の中身は jq . %s で"
                 "確かめられる" % (path, path))
@@ -290,7 +290,7 @@ def journal_text(lid, path, j):
     new = j.get("new_name") or "<新しい名前>"
     board = j.get("board") or "<席の宣言>"
     return ("統括の名前の付け替え（%s から %s へ・lease %s・段 %s）が途中で止まっている。付け替えている統括が "
-            "oe register rename --name %s --board %s を打つと、もとの名前に戻すか、付け替えを終える。自分のカードの key や"
+            "oe register rename --name %s --board %s を実行すると、もとの名前に戻すか、付け替えを終える。自分のカードの key や"
             "番号を直す必要は無い" % (old, new, lid, j.get("phase"), new, board))
 
 

@@ -4,7 +4,7 @@
 # usage: oe-list
 #
 # 現サーバの生存ペインを source 列（pane-issue / spawn-registry / pane-title）付きで
-# 表示する。oe-send <target> に渡すラベル / ペインID を確認するための入口。
+# 表示する。oe-send <target> に渡すラベル / ペインID を確認するためのコマンド。
 
 set -euo pipefail
 

@@ -146,7 +146,7 @@ MOCK_LIVE_PANES="%8"
 MOCK_PANE_TITLE=$'safe\n%99 forged-injection'
 LIST="$(oe_reg_list 2>/dev/null)"
 ck "pane-title: 偽 %99 行が無い" "0" "$(printf '%s\n' "$LIST" | grep -c '^%99')"
-ck "pane-title: 改行を空白へ畳み 1 行化" "yes" \
+ck "pane-title: 改行を空白に置き換え 1 行化" "yes" \
   "$(grep -q '^%8 .*pane-title .*safe %99 forged-injection' <<< "$LIST" && echo yes || echo no)"
 unset MOCK_PANE_TITLE
 # (b) pane-issue .name 由来（jq デコードで実改行になるデータ経路）
@@ -233,15 +233,15 @@ ck "[15b] 物差しが取れる: 同じ dead entry は消える" "no" "$(gc_has 
 # 関数呼び出しへの一時代入が呼び出し後も残るかは bash のモードで差があるため、明示的に消す。
 unset MOCK_SERVER_PID
 
-echo "[16] gc: 型C（別 server が並行）は塞がない — 意図の固定（#270 DJ-6 / follow-up #337）"
+echo "[16] gc: 型C（別 server が並行）は防がない — 意図の固定（#270 DJ-6 / follow-up #337）"
 # $TMUX は自分の server に対して完全に正しく、別 server の entry が同居する状況。
 # 身元は整合するので検査は通り、別名前空間の entry は従来どおり削除される。
-# これは案K が型C を塞がないという設計判断の明文化であって、バグの固定ではない。
+# これは案K が型C を防がないという設計判断の明文化であって、バグの固定ではない。
 MOCK_LIVE_PANES="%9"; gc_seed
 # shellcheck disable=SC2030,SC2031  # 同上
 ( export TMUX="/tmp/other-socket,11111,0"; MOCK_SERVER_PID="11111" oe_reg_gc )
 ck "型C: 自 server(11111) の live entry は残る" "yes" "$(gc_has '11111__9.json')"
-ck "型C: 別 server(99999) の entry は消える（受容した既知の穴）" "no" "$(gc_has "${key5}.json")"
+ck "型C: 別 server(99999) の entry は消える（受容した既知の抜け）" "no" "$(gc_has "${key5}.json")"
 
 echo "[17] oe_reg_set_label: label だけを書き換える（#727）"
 # oe_reg_record は中で掃除（gc）を走らせるので、使うペインを生きているペインに入れる（TMUX は上の既定のまま）

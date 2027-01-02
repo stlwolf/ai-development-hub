@@ -215,7 +215,7 @@ OUT="$(run 1789129200 --reports "$RD2")"
 ckc "安定した次の回で出す" "$OUT" "report-222-wip.md"
 
 # ============================================================================
-echo "[12] 検知器自身の沈黙 — latest.json の陳腐化を別の主体（oe-selfcheck）が拾う"
+echo "[12] 検知器自身の沈黙 — latest.json の陳腐化を別の主体（oe-selfcheck）が検出する"
 mkfix f12
 sent "2026-09-11T12:00:00+00:00" "%61" "%53" "$N1" "X"
 run 1789129200 --write-latest >/dev/null
@@ -419,8 +419,8 @@ ckc "書き直しが安定した次の回で、もう一度出す" "$OUT" "repor
 ck  "2通目も通知する（1通目の通知済みの記録で抑えない）" "2" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
 ck  "通知の本文は path で終わる（大きさや時刻を付けない）" "2" "$(grep -c 'report-501\.md$' "$WEZ_LOG" || true)"
 OUT="$(run 1789129200 --reports "$RD5" --notify)"
-ncc "同じ版は繰り返さない" "$OUT" "report-501.md"
-ck  "同じ版は二度通知しない" "2" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
+ncc "同じ内容は繰り返さない" "$OUT" "report-501.md"
+ck  "同じ内容は二度通知しない" "2" "$(grep -c 'report-501\.md' "$WEZ_LOG" || true)"
 ck  "変わらなければ reports_new=0" "0" "$(run 1789129200 --reports "$RD5" --json | jq -r '.reports_new')"
 
 echo "[22b] #501: 初回に既知として取り込んだ（watermark）report も、書き直されたら出す"
@@ -455,7 +455,7 @@ RD8="$_TMP_DIR/reports8"; mkdir -p "$RD8"
 R8="$RD8/report-legacy.md"
 printf 'v1\n' > "$R8"; TZ=UTC touch -t 202609111000 "$R8"
 run 1789129200 --reports "$RD8" >/dev/null                  # 初回 watermark
-printf 'report|%s\n' "$R8" >> "$EVDIR/oe-confirm/seen"      # 直す前の版が1通目を通知したときの記録
+printf 'report|%s\n' "$R8" >> "$EVDIR/oe-confirm/seen"      # 直す前のバージョンが1通目を通知したときの記録
 printf 'v2 rewritten\n' > "$R8"; TZ=UTC touch -t 202609111130 "$R8"
 : > "$WEZ_LOG"
 run 1789129200 --reports "$RD8" --notify >/dev/null         # 書き直された回（pending）

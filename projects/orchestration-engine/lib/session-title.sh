@@ -62,7 +62,7 @@ oe_session_title_request_id() {
 # 同じ request_id の「hook が受け付ける」要求がすでにあれば 0。oe-register root が、take の書いた
 # 代つきの名前を代なしの名前で上書きしないために使う（take は中で oe-register root を呼ぶ）。
 # 判定は hook と同じにする: JSON のオブジェクトがちょうど1つで、request_id と name が文字列で、
-# 制御文字を除いても name が残る。hook が無視する壊れた要求を「ある」と扱うと、root を打ち直しても
+# 制御文字を除いても name が残る。hook が無視する壊れた要求を「ある」と扱うと、root をもう一度実行しても
 # 名前を戻せなくなる（Copilot の指摘・PR #599）。
 # <request_id> が名前つきの形（<lease_id>:<generation>:<名前>）で、<受け付ける名前> を渡したときは、同じ lease と generation の
 # 古い形の ID（<lease_id>:<generation>）の要求も、要求の名前が <受け付ける名前> のどれかと全文で一致すれば「ある」と扱う

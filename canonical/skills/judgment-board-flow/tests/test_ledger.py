@@ -597,7 +597,7 @@ class CannotJudgeTest(Base):
         return self.add("recorded", {"keys": keys, "kind": "approval", "ref": ".oe/decision-900-gate3.md"}, expect=expect)
 
     def raw(self, ev):
-        """道具を通さずに1行を書き足す（check が止めることを見るため）。"""
+        """ledger.py を通さずに1行を書き足す（check が止めることを見るため）。"""
         ev = dict({"id": ledger.new_id({e["id"] for e in self.lines()}), "at": "2026-12-14T00:00:00Z"}, **ev)
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps(ev, ensure_ascii=False) + "\n")
@@ -828,7 +828,7 @@ class CannotJudgeTest(Base):
         self.assert_take_rejected("E-B5", "i900_lib_v2", "a", "page", old)
         before = self.lines()
         self.assert_rejected(self.approve(["i900_approve"], expect=1), "E-U1", before)
-        # 道具を通さずに古い回の答えを書いても、解決したとは数えない
+        # ledger.py を通さずに古い回の答えを書いても、解決したとは数えない
         self.raw({"type": "collected", "round": old, "key": "i900_lib_v2", "no": "Q44", "title": "t",
                   "recommend": {"key": "a", "label": "A を使う", "content": []},
                   "choice": {"key": "a", "label": "A を使う"}, "note": "", "via": "page"})
@@ -863,7 +863,7 @@ class CannotJudgeTest(Base):
         self.assertTrue(self.unresolved("i900_lib") and self.unresolved("i900_add"))
         self.assertFalse(self.unresolved("i900_pick"))
 
-    # 承認の記録と渡した記録（DJ-12 の2つ目の守り・H1）
+    # 承認の記録と渡した記録（DJ-12 の2つ目の保護・H1）
     def test_approval_needs_an_issue_tag(self):
         before = self.lines()
         for keys in (["approve_plan"], ["cockpit_i900_go"], ["sup_engine_i900_go"], ["i900_approve", "approve_plan"]):
@@ -1209,11 +1209,11 @@ class GuardTest(unittest.TestCase):
             with mock.patch.object(ledger.boardlock, "LOCK_WAIT_SEC", 0.3):
                 code, _, err = self.add_to(self.beta_ledger)
                 self.assertEqual(code, 2, err)
-                self.assertIn("もう一度打つ", err)
+                self.assertIn("もう一度実行する", err)
                 # まだ無い統括のフォルダの台帳も、在る祖先から置き場を決めて同じロックを待つ
                 code, _, err = self.add_to(os.path.join(self.oe, "supervisors", "gamma", "board-ledger.jsonl"))
                 self.assertEqual(code, 2, err)
-                self.assertIn("もう一度打つ", err)
+                self.assertIn("もう一度実行する", err)
         finally:
             p.terminate()
             p.wait()

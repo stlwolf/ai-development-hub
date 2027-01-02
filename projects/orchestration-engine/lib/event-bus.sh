@@ -101,10 +101,10 @@ _oe_event_ident() {
     is_parent=1
   fi
   if [[ "$is_parent" -eq 1 ]]; then role="parent"; elif [[ "$is_child" -eq 1 ]]; then role="child"; fi
-  # label の制御文字を畳む: US は本関数の内部プロトコル（role<US>label<US>parent）の区切りを
-  # 壊し parent/role の焼き込みを誤らせる（実装SO cursor 指摘の TAB 版を US へ引継ぎ）。TAB も
-  # 表示崩れ防止で従来どおり畳む。LF/CR は 1 行 JSON の行境界を壊す（oe_reg_list / oe-ident と
-  # 同方針）。いずれも空白へ畳んでから返す。
+  # label の制御文字を空白に置き換える: US は本関数の内部プロトコル（role<US>label<US>parent）の区切りを
+  # 壊し parent/role の焼き込みを誤らせる（実装SO cursor 指摘の TAB の対処を US へ引継ぎ）。TAB も
+  # 表示崩れ防止で従来どおり置き換える。LF/CR は 1 行 JSON の行境界を壊す（oe_reg_list / oe-ident と
+  # 同方針）。いずれも空白に置き換えてから返す。
   label="${label//$'\037'/ }"; label="${label//$'\t'/ }"; label="${label//$'\n'/ }"; label="${label//$'\r'/ }"
   printf '%s\037%s\037%s\n' "$role" "$label" "$parent"
 }
@@ -190,7 +190,7 @@ oe_event_child_spawned() {
 }
 
 # oe_event_lease_bound <pane> <lease_id> <generation> <bind_reason> [label]
-#   lease の binding を書いた・張り替えたことを残す（#577 DJ-13）。from は binding したプロセスのペイン、
+#   lease の binding を書いた・更新したことを残す（#577 DJ-13）。from は binding したプロセスのペイン、
 #   to は空。bind_reason は spawn（oe-delegate が子を起こした）・root（手で立てた統括）・rebind（本人の
 #   oe-lease bind）・adopt（一度だけの取り込み）。best-effort・常に return 0。
 oe_event_lease_bound() {
@@ -224,7 +224,7 @@ oe_event_supervisor_recovery() {
 }
 
 # oe_event_delivery_held <from_pane> <from_lease> <to_lease> <held_reason> [brief] [preview] [label]
-#   子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く（#355・D15）。
+#   子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確認で外れて送らなかったときに書く（#355・D15）。
 #   宛先を引けたのに、親の画面で問いが開いたまま（screen_dialog）・書きかけが残ったまま（screen_draft）で
 #   送らなかったとき、待つあいだに親の lease の持ち主が替わった（target_changed）ときも書く（#486・#490）。
 #   from_lease / to_lease は "<lease_id>:<generation>"（親の lease が無ければ to_lease は空）。
@@ -304,7 +304,7 @@ oe_event_message_sent() {
 #   持たない。prompt_received が言うのは「そのセッションが 1 ターンとして取り込んだ」までで、
 #   読んだ・実行した・作業に反映した、ではない。両者を同じ語で扱ってはならない。
 #
-#   冪等: 同じ nonce の prompt_received が複数行あっても、read 側は受領 1 件として畳む
+#   冪等: 同じ nonce の prompt_received が複数行あっても、read 側は受領 1 件として数える
 #   （書き込み側で重複排除しない ＝ append-only の不変条件を崩さない。write は常に追記のみ）。
 oe_event_prompt_received() {
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
@@ -312,7 +312,7 @@ oe_event_prompt_received() {
   local fp="${1:-}" tp="${2:-}" nonce="${3:-}"
   # nonce 無しの取り込み印は突き合わせ先が無く受領印として意味を成さないので emit しない。
   # ここは「データ不在」（タグの無い通常のプロンプト）であって環境エラーではないため warn を出さない
-  # ＝ 人が手で打ったプロンプトのたびに stderr が鳴るのを避ける。形が壊れている場合だけ下で warn する。
+  # ＝ 人が手で入力したプロンプトのたびに stderr が鳴るのを避ける。形が壊れている場合だけ下で warn する。
   [[ -n "$nonce" ]] || return 0
   if [[ ! "$nonce" =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]]; then
     echo "oe_event_prompt_received: nonce が ULID の形ではないため emit しない: ${nonce}" >&2
@@ -338,8 +338,8 @@ oe_event_prompt_received() {
 #   ログ（oe-events.jsonl）を read しない（emit primitive は registry/pane-issue の小さな
 #   state file しか読まない既存規約の維持・DJ-206A-6）。covers の計算・0 件 no-op 判定・
 #   acker への echo は verb 層（bin/oe-ack）の責務。将来の追加 emitter（oe-send --ack 等の
-#   sugar / フック）もこの口に乗る。
-#   covers_since_ts は、件数を数え始めた時刻（打ったときの tmux サーバの起動時刻・#485）。引けなければ空で、項目を書かない。
+#   sugar / フック）もこの関数を通る。
+#   covers_since_ts は、件数を数え始めた時刻（実行したときの tmux サーバの起動時刻・#485）。引けなければ空で、項目を書かない。
 oe_event_report_received() {
   [[ "${OE_EVENT_LOG:-1}" != "0" ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0

@@ -177,7 +177,7 @@ oe_reg_resolve() {
 # _oe_reg_label <pane> [self] [use_registry] — pane のラベルと出所を read 時に解決する。
 #
 # 2値（label と source）を返すので、bash 3.2 に nameref が無い制約から global 経由で返す:
-#   _oe_reg_label_out    解決したラベル（LF/CR は空白へ畳む・下記 sanitize 参照）
+#   _oe_reg_label_out    解決したラベル（LF/CR は空白に置き換える・下記 sanitize 参照）
 #   _oe_reg_source_out   出所（pane-issue | spawn-registry | pane-title）
 #
 # 引数:
@@ -199,7 +199,7 @@ oe_reg_resolve() {
 # 出力チョークポイントでの sanitize（消費者 oe-list/oe-select/oe-status を一括防御）。
 # label に改行（LF/CR）が混じると 1 行構成の表が複数行化し、消費側の行パース
 # （`while read` / `awk '{print $1}'`）に偽の %N 候補行が紛れ込み別ペインへ誤送信し得る。
-# 解決直後に改行を空白へ畳んで偽行注入経路を断つ（pane_title 由来の細工を含む）。
+# 解決直後に改行を空白に置き換えて偽行注入経路を断つ（pane_title 由来の細工を含む）。
 # 注: LF/CR のみ対象。U+2028 等 / ANSI / TAB は消費者のレコード境界にならず %N 行を
 # 偽造しない（視覚偽装は別軸・scope 外）。書き込み側 hardening は #178 外（follow-up）。
 _oe_reg_label() {
@@ -263,7 +263,7 @@ oe_reg_list() {
 
 # oe_reg_gc — 生存ペインに無い or 別サーバ pid の spawn レジストリ entry を掃除
 #   ただし「自分の身元を確立できたとき」だけ走る（#270）。$TMUX が壊れた 1 回の呼び出しで
-#   生存中の全 entry を消す事故が 3 回起きたため、入口で身元を検査してから掃除する。
+#   生存中の全 entry を消す事故が 3 回起きたため、最初に身元を検査してから掃除する。
 #   掃除そのものの条件（下の削除条件）は従来どおりで変えていない。
 oe_reg_gc() {
   [[ -d "$OE_DELEGATE_STATE_DIR" ]] || return 0

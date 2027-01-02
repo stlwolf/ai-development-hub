@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# oe-ack — 自分宛て報告への受領印（report_received）を打つ actor verb（#206A）
+# oe-ack — 自分宛て報告への受領印（report_received）を付ける actor verb（#206A）
 #
 # usage: oe-ack [--all] [--] [<target>]
 #
 # 「子の報告が親に届いた／読まれた」を可視化する #206 (A) の書き込み口。viewer
 # （oe-activity）は read-only 規律で emit できないため、受領印は受領した側の
-# アクター（AI が report 処理時 / 人間が inbox 確認時）が本 verb で明示的に打つ。
+# アクター（AI が report 処理時 / 人間が inbox 確認時）が本 verb で明示的に付ける。
 #
 # 意味論（frontier snapshot・DJ-206A-2）: emit する report_received イベントに
 # covers_count（対象相手→自分宛て message_sent の累計数）と covers_last_ts
@@ -28,14 +28,14 @@
 #
 #   prompt_received  受け手のセッションが 1 ターンとして「取り込んだ」。機構が自動で撃つ。
 #                    ペインに束縛され、nonce で送信と1対1に突き合う。人の意思を含まない。
-#   report_received  受け取った人 / AI が「読んだ」。本 verb で明示的に打つ。
+#   report_received  受け取った人 / AI が「読んだ」。本 verb で明示的に付ける。
 #                    目を通して受け止めたという意思表示であり、機構では代替できない。
 #
 # したがって prompt_received を report_received の代わりに数えてはならない。届いたことと
 # 読まれたことは別で、後者を前者で埋めると「読んだ」の意味が薄まる。
 #
-# 運用上の事実を開示する: report_received は導入から約6週間で 1 件しか打たれていない
-# （2026-08-02 実測）。採用がほぼゼロなのは「人が手で打つ verb にした」という設計自体に
+# 運用上の事実を開示する: report_received は導入から約6週間で 1 件しか付けられていない
+# （2026-08-02 実測）。採用がほぼゼロなのは「人が手で実行する verb にした」という設計自体に
 # 原因がある可能性が高い。#299 はこの点を解決していない — 到達の可視化だけを機構へ移し、
 # 「読んだ」の層は手動のまま残した。設計をどう変えるかは別単位の判断である。
 
@@ -63,13 +63,13 @@ usage() {
   cat >&2 <<'EOF'
 usage: oe-ack [--all] [--] [<target>]
 
-  <target>    受領印を打つ相手。生のペインID（例: %5）か ラベル（#142 / 任意名）。
+  <target>    受領印を付ける相手。生のペインID（例: %5）か ラベル（#142 / 任意名）。
               ラベルは registry で解決（候補は oe-list / oe-activity --inbox で確認）
-  --all       自分宛て未受領 message のある相手すべてに per-relation で受領印を打つ
+  --all       自分宛て未受領 message のある相手すべてに per-relation で受領印を付ける
   -h, --help  このヘルプを表示
 
 自分（$TMUX_PANE）宛てに <target> から届いた message_sent の累計に受領印
-（report_received・frontier snapshot）を打つ。未受領分が無ければ何も emit しない。
+（report_received・frontier snapshot）を付ける。未受領分が無ければ何も emit しない。
 受領済みは oe-activity --inbox（PENDING 列）/ --timeline（ack 行）で見える。
 数えるのは、いまの tmux サーバが起動したあとの記録だけ（前のサーバの同じ番号のペインは別の相手）。
 EOF
@@ -104,7 +104,7 @@ if [[ "$ALL" -eq 0 && -z "$TARGET" ]]; then
 fi
 
 SELF="${TMUX_PANE:-}"
-[[ -n "$SELF" ]] || { err "\$TMUX_PANE が必要です（tmux ペイン内で実行）— 受領印は受領者ペインから打つ"; exit 2; }
+[[ -n "$SELF" ]] || { err "\$TMUX_PANE が必要です（tmux ペイン内で実行）— 受領印は受領者ペインから付ける"; exit 2; }
 command -v jq >/dev/null 2>&1 || { err "jq が必要です（covers の計算に使用）"; exit 2; }
 
 # 単一ノブ OE_EVENT_DIR（writer=event-bus.sh / reader=oe-activity と一致）
@@ -209,7 +209,7 @@ fi
 # 子が departed で registry から消えた後は、oe-activity --inbox に出る生の %N を渡す。
 PANE="$(oe_reg_resolve "$TARGET")" || exit
 if [[ "$PANE" == "$SELF" ]]; then
-  err "自分自身（${SELF}）への受領印は打てません"
+  err "自分自身（${SELF}）への受領印は付けられません"
   exit 2
 fi
 if [[ "$TARGET" == "$PANE" ]]; then

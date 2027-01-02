@@ -5,10 +5,10 @@
 #
 #   oe register rename --name <新しい名前> --board <席の宣言> [-w <ワークスペース>] [--dry-run]
 #
-# 統括本人が自分の Bash から打つ。統括の作業層のファイル（引き継ぎ文書・席の宣言・判断ボードのデータと台帳・見取り図）を
+# 統括本人が自分の Bash から実行する。統括の作業層のファイル（引き継ぎ文書・席の宣言・判断ボードのデータと台帳・見取り図）を
 # 新しい名前の置き場へ写してから一度に移し、lease の名前を書き換え（ここが境）、元のファイルを閉じ、セッション名と登記の
 # label を新しい名前にする。境の前に失敗したら、この回が作ったものだけを消してもとの名前のまま止まる。境のあとに止まったら、
-# 打ち直すと残りを終える。手順の番号（1〜12）は plan の DJ-3 の番号である。
+# もう一度実行すると残りを終える。手順の番号（1〜12）は plan の DJ-3 の番号である。
 #
 # 終了コード: 0 付け替えた（表示の反映まで済んだ）/ 1 止まった（もとの名前のままか、名前は付け替えたが残りが済んでいない。
 #   どちらかを出力に書く）/ 2 呼び方の誤り
@@ -19,7 +19,7 @@
 #                                       10・11・rb）。3w・3c・8p・8l・8c・rb はファイルの操作の python3 の中の点
 #   OE_SUPERVISOR_RENAME_PAUSE_AT=<点>  その点で OE_SUPERVISOR_RENAME_PAUSE_FILE ができるまで待つ（1〜10。1 は記録の横のロックを
 #                                       取る前、4n は名前のロックの中で名前を確かめたあと移す前。lease-mv は lease を書く mv を
-#                                       子のプロセスの中で待たせる・lib/lease.sh の _oe_lease_write。resume は打ち直しが記録の横の
+#                                       子のプロセスの中で待たせる・lib/lease.sh の _oe_lease_write。resume は再実行が記録の横の
 #                                       ロックを取る前。root-name と root-request は oe register root の中の点）
 #   OE_SUPERVISOR_RENAME_TIMES=<ファイル> 手順2の始めと手順9の終わりの時刻を書く（運用の目安の5秒を試験で見る）
 #
@@ -50,14 +50,14 @@ _sr_usage() {
 usage:
   oe-register rename --name <新しい名前> --board <席の宣言> [-w WORKSPACE] [--dry-run]
 
-  統括の名前を付ける・付け替える（#727）。統括本人が自分の Bash から打つ。
+  統括の名前を付ける・付け替える（#727）。統括本人が自分の Bash から実行する。
   --name <名前>       新しい名前（英小文字で始まり英小文字・数字・- の24文字まで）
   --board <パス>      いまの席の宣言（元の置き場の直下にあるもの）
   -w, --workspace DIR 統括のワークスペース（既定は Bash の cwd。lease の workspace と同じでなければ止まる）
   --dry-run           確かめた結果と移す一覧と、途中の付け替えの記録があればその状態を出す。何も書かず、ロックも取らない
   -h, --help          このヘルプを表示
 
-  途中で止まった付け替えは、同じコマンドを打ち直すと、もとの名前に戻すか（境の前）、残りを終える（境のあと）。
+  途中で止まった付け替えは、同じコマンドをもう一度実行すると、もとの名前に戻すか（境の前）、残りを終える（境のあと）。
 EOF
 }
 
@@ -96,16 +96,16 @@ _sr_parse() {
   return 0
 }
 
-# --- 前提の道具（書く前に確かめる）---
+# --- 前提のツール（書く前に確かめる）---
 _sr_prereq() {
   command -v jq >/dev/null 2>&1 || { _sr_err "jq がありません。何も書いていません"; return 1; }
   command -v python3 >/dev/null 2>&1 || { _sr_err "python3 がありません。何も書いていません"; return 1; }
   [ -f "$_SR_PY" ] || { _sr_err "ファイルの操作の部品（${_SR_PY}）がありません。何も書いていません"; return 1; }
   if [ "$SR_DRY" -eq 0 ]; then
-    _oe_sd_lockf_ready || { _sr_err "ロックの道具（${OE_SUPERVISOR_LOCKF:-/usr/bin/lockf}）がありません。何も書いていません"; return 1; }
+    _oe_sd_lockf_ready || { _sr_err "ロックのツール（${OE_SUPERVISOR_LOCKF:-/usr/bin/lockf}）がありません。何も書いていません"; return 1; }
   fi
   SR_SELF="${TMUX_PANE:-}"
-  [ -n "$SR_SELF" ] || { _sr_err "TMUX_PANE がありません。付け替えは統括のペインの Bash から打ちます。何も書いていません"; return 1; }
+  [ -n "$SR_SELF" ] || { _sr_err "TMUX_PANE がありません。付け替えは統括のペインの Bash から実行します。何も書いていません"; return 1; }
   # lease の置き場は作らない（_oe_lease_ready は無ければ作る）。付け替えるのは在る lease なので、置き場が無ければ止まる。
   if [ -z "${OE_LEASE_DIR:-}" ] || [ ! -d "$OE_LEASE_DIR" ]; then
     _sr_err "lease の置き場（${OE_LEASE_DIR:-決まりません}）がありません。付け替えるのは在る統括の lease です。何も書いていません"; return 1
@@ -119,7 +119,7 @@ _sr_identify() {
   oe_agent_self >/dev/null 2>&1 || true
   SR_PID="${OE_AGENT_SELF_PID:-}"; SR_SID="${OE_AGENT_SELF_SID:-}"; SR_AGENT="${OE_AGENT_SELF:-}"
   case "$SR_PID" in
-    ''|*[!0-9]*) _sr_err "自分のプロセスが分かりません（CLAUDE_PID が無い）。付け替えは統括のエージェントの Bash から打ちます。何も書いていません"; return 1 ;;
+    ''|*[!0-9]*) _sr_err "自分のプロセスが分かりません（CLAUDE_PID が無い）。付け替えは統括のエージェントの Bash から実行します。何も書いていません"; return 1 ;;
   esac
   SR_ST="$(oe_tpi_proc_started "$SR_PID" 2>/dev/null)" \
     || { _sr_err "自分のプロセス（pid ${SR_PID}）の開始時刻を読めません。何も書いていません"; return 1; }
@@ -143,7 +143,7 @@ _sr_identify() {
   bpid="$(printf '%s' "$cur" | jq -r --argjson g "$cgen" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
   bst="$(printf '%s' "$cur" | jq -r --argjson g "$cgen" '.generations[] | select(.generation==$g) | (.binding.started // "")')"
   if [ "$bpid" != "$SR_PID" ] || [ "$(_oe_tpi_norm "$bst")" != "$(_oe_tpi_norm "$SR_ST")" ]; then
-    _sr_err "lease（${SR_LID}）のいまの generation の binding（pid ${bpid:-無し}）が自分のプロセス（pid ${SR_PID}）ではありません。別のペインで復帰したなら oe recover を先に打ちます。何も書いていません"
+    _sr_err "lease（${SR_LID}）のいまの generation の binding（pid ${bpid:-無し}）が自分のプロセス（pid ${SR_PID}）ではありません。別のペインで復帰したなら oe recover を先に実行します。何も書いていません"
     return 1
   fi
   pst="$(oe_tpi_proc_state "$SR_PID" "$SR_ST")"
@@ -194,7 +194,7 @@ _sr_checks() {
   local ds msg rc f others o bdir e fb alt
   ds="$(oe_lease_declaration_state "$SR_CUR")" || true
   if [ "$ds" = valid ]; then
-    _sr_err "いまの generation に有効な退任の申告があります（交代の途中）。交代を終えるか、申告が期限を過ぎてから打ちます。何も書いていません"
+    _sr_err "いまの generation に有効な退任の申告があります（交代の途中）。交代を終えるか、申告が期限を過ぎてから実行します。何も書いていません"
     return 1
   fi
   if [ -L "$SR_BOARD" ] || [ ! -f "$SR_BOARD" ]; then
@@ -243,7 +243,7 @@ _sr_checks() {
     others="$(_sr_other_unnamed)"
     if [ -n "$others" ]; then
       for o in $others; do
-        _sr_err "同じワークスペースに、ほかの名前の無い開いた統括の lease（${o}）があります。.oe/ 直下のファイルがどちらのものか決まらないので付け替えません。閉じ忘れなら oe lease close ${o} を打ちます"
+        _sr_err "同じワークスペースに、ほかの名前の無い開いた統括の lease（${o}）があります。.oe/ 直下のファイルがどちらのものか決まらないので付け替えません。閉じ忘れなら oe lease close ${o} を実行します"
       done
       _sr_err "何も書いていません"
       return 1
@@ -258,7 +258,7 @@ _sr_checks() {
     if o="$(oe_lease_declarations_for "${SR_OLD_DIR}/${f}" 2>/dev/null)"; then
       o="$(printf '%s\n' "$o" | grep -vxF -- "$SR_LID" || true)"
       if [ -n "$o" ]; then
-        _sr_err "移すファイル（${SR_OLD_DIR}/${f}）を、ほかの統括の lease（$(printf '%s' "$o" | tr '\n' ' ')）の退任の申告が指しています。その交代が終わってから打ちます。何も書いていません"
+        _sr_err "移すファイル（${SR_OLD_DIR}/${f}）を、ほかの統括の lease（$(printf '%s' "$o" | tr '\n' ' ')）の退任の申告が指しています。その交代が終わってから実行します。何も書いていません"
         return 1
       fi
     fi
@@ -274,7 +274,7 @@ _sr_file_checks() {
   SR_FILES="$(oe_supervisor_owned_files "$SR_OLD_DIR" "$SR_BOARD_ABS")" || { _sr_err "いまの名前の置き場（${SR_OLD_DIR}）がありません。何も書いていません"; return 1; }
   SR_SKIPPED="$(oe_supervisor_owned_skipped "$SR_OLD_DIR" "$SR_BOARD_ABS")" || SR_SKIPPED=""
   # 手順8 は、元のファイルを <名前>.renamed-to-<新しい名前> に変え、記録に無いファイルを一時の名前（.supervisor-rename-tmp-<nonce>-<名前>）で
-  # 写す。どちらかがファイル名の長さの上限を超えると、境のあとで止まって打ち直しでも進めないので、境の前のここで断る。
+  # 写す。どちらかがファイル名の長さの上限を超えると、境のあとで止まってもう一度実行しても進めないので、境の前のここで断る。
   nmax="$(getconf NAME_MAX "$SR_OLD_DIR" 2>/dev/null)" || nmax=""
   case "$nmax" in ''|*[!0-9]*) nmax=255 ;; esac
   while IFS= read -r f; do
@@ -286,7 +286,7 @@ _sr_file_checks() {
     _sr_bytes "${f}.renamed-to-${SR_NAME}"; n1="$_SR_NB"
     _sr_bytes ".supervisor-rename-tmp-0123456789abcdef-${f}"
     if [ "$n1" -gt "$nmax" ] || [ "$_SR_NB" -gt "$nmax" ]; then
-      _sr_err "移すファイルの名前（${f}）が長く、閉じた名前か一時の名前がファイル名の長さの上限（${nmax} バイト）を超えます。短い名前にしてから打ちます。何も書いていません"
+      _sr_err "移すファイルの名前（${f}）が長く、閉じた名前か一時の名前がファイル名の長さの上限（${nmax} バイト）を超えます。短い名前にしてから実行します。何も書いていません"
       return 1
     fi
   done <<EOF
@@ -354,9 +354,9 @@ _sr_rollback() { # <記録の JSON>
     0) ;;
     3)
       _sr_err "作業用のフォルダ（${work}）に、付け替えの記録に無いファイルがあるので、消さずに止まりました: $(printf '%s' "$out" | jq -r '.unknown | join(" ")' 2>/dev/null)"
-      _sr_err "中身を確かめてから、記録に無いファイルを別の場所へ動かし、oe register rename を打ち直すと戻します（ls -la $(_sr_q "$work")）"
+      _sr_err "中身を確かめてから、記録に無いファイルを別の場所へ動かし、oe register rename をもう一度実行すると戻します（ls -la $(_sr_q "$work")）"
       return 1 ;;
-    *) _sr_err "この回が作ったものを消せませんでした（rc=${rc}）。oe register rename を打ち直すと続けます"; return 1 ;;
+    *) _sr_err "この回が作ったものを消せませんでした（rc=${rc}）。oe register rename をもう一度実行すると続けます"; return 1 ;;
   esac
   rm -f "${SR_JF}".tmp.* 2>/dev/null || true
   rc=0; oe_supervisor_rename_journal remove "$SR_WSR" "$SR_LID" "$nonce" || rc=$?
@@ -393,13 +393,13 @@ _sr_run() {
   rc=0; oe_board_lock_hold "$SR_WSR" 30 || rc=$?
   if [ "$rc" -ne 0 ]; then
     oe_rename_jlock_release
-    if [ "$rc" -eq 75 ]; then _sr_err "判断ボードの書き込みのロックが30秒で取れませんでした（合わせ直しか台帳への書き込みが続いています）。もう一度打ちます。何も書いていません"
+    if [ "$rc" -eq 75 ]; then _sr_err "判断ボードの書き込みのロックが30秒で取れませんでした（合わせ直しか台帳への書き込みが続いています）。もう一度実行します。何も書いていません"
     else _sr_err "判断ボードの書き込みのロックを取れません（rc=${rc}）。何も書いていません"; fi
     return 1
   fi
   if [ -e "$SR_JF" ] || [ -L "$SR_JF" ]; then
     oe_board_lock_release; oe_rename_jlock_release
-    _sr_err "確かめたあとで、この lease の付け替えの記録ができていました。もう一度打ちます。何も書いていません"; return 1
+    _sr_err "確かめたあとで、この lease の付け替えの記録ができていました。もう一度実行します。何も書いていません"; return 1
   fi
   if ! _sr_file_checks; then oe_board_lock_release; oe_rename_jlock_release; return 1; fi
   nonce="$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
@@ -417,17 +417,17 @@ _sr_run() {
   # 記録は lease のロックの中で、lease が開いていて 1 で覚えた epoch のままであることを見てから置く（実装SO の1回目の指摘）。
   # oe-lease close は、記録が無ければ記録の横のロックを取らず、lease のロックの中で記録を見てから閉じる。記録を置くのと閉じるのを
   # lease のロックで前後に分け、閉じたあとなら記録を置かずに止まり、置いたあとなら close がロックの中で記録を見て止まるようにする
-  # （閉じた lease に途中の記録が残って打ち直せなくなる形を作らない）。
+  # （閉じた lease に途中の記録が残ってもう一度実行できなくなる形を作らない）。
   llock="$(_oe_lease_file "$SR_LID").lock"
   if ! _oe_lease_lock "$llock"; then
     oe_board_lock_release; oe_rename_jlock_release
-    _sr_err "lease（${SR_LID}）のロックを取れません。もう一度打ちます。何も書いていません"; return 1
+    _sr_err "lease（${SR_LID}）のロックを取れません。もう一度実行します。何も書いていません"; return 1
   fi
   lcur="$(cat "$(_oe_lease_file "$SR_LID")" 2>/dev/null)" || lcur=""
   if [ -z "$lcur" ] || [ "$(printf '%s' "$lcur" | jq -r '.state // ""')" != open ] \
      || [ "$(printf '%s' "$lcur" | jq -r '.epoch | tostring')" != "$SR_EPOCH" ]; then
     _oe_lease_unlock "$llock"; oe_board_lock_release; oe_rename_jlock_release
-    _sr_err "lease（${SR_LID}）が、確かめたあとで閉じたか書き換わりました。oe lease show ${SR_LID} で確かめてからもう一度打ちます。何も書いていません"
+    _sr_err "lease（${SR_LID}）が、確かめたあとで閉じたか書き換わりました。oe lease show ${SR_LID} で確かめてからもう一度実行します。何も書いていません"
     return 1
   fi
   rc=0; oe_supervisor_rename_journal create "$SR_WSR" "$SR_LID" "$j" || rc=$?
@@ -439,12 +439,12 @@ _sr_run() {
   _sr_crash_at 2; oe_rename_pause 2
   _sr_fail_at 2 && { _sr_abort "試験用の差し替えで、手順2で止めました"; return 1; }
   rc=0; _sr_other_decls_locked || rc=$?
-  [ "$rc" -eq 0 ] || { _sr_abort "退任の申告を確かめられないか、移すファイルを指す申告がありました。もう一度打つか、その交代が終わってから打ちます"; return 1; }
+  [ "$rc" -eq 0 ] || { _sr_abort "退任の申告を確かめられないか、移すファイルを指す申告がありました。もう一度実行するか、その交代が終わってから実行します"; return 1; }
 
   # 3: 作業用のフォルダに写し、ハッシュを確かめる
   oe_rename_pause 3
   rc=0; hashes="$(_sr_py copy "$SR_WORK" "$nonce" "$SR_OLD_DIR" "$SR_FILES_JSON")" || rc=$?
-  [ "$rc" -eq 0 ] || { _sr_abort "移すファイルを作業用のフォルダへ写せませんでした（写すあいだに元が書き換わったか、書けない）。もう一度打ちます"; return 1; }
+  [ "$rc" -eq 0 ] || { _sr_abort "移すファイルを作業用のフォルダへ写せませんでした（写すあいだに元が書き換わったか、書けない）。もう一度実行します"; return 1; }
   j="$(printf '%s' "$j" | jq -c --argjson h "$hashes" '.hashes = $h')"
   oe_supervisor_rename_journal update "$SR_WSR" "$SR_LID" "$j" || { _sr_abort "付け替えの記録を書き換えられません"; return 1; }
   _sr_crash_at 3
@@ -452,7 +452,7 @@ _sr_run() {
 
   # 4: 名前のロックの中で名前を確かめ直し、新しい置き場へ一度に移す
   oe_rename_pause 4
-  oe_lease_names_lock || { _sr_abort "名前のロックを取れません（ほかの統括の登録が続いています）。もう一度打ちます"; return 1; }
+  oe_lease_names_lock || { _sr_abort "名前のロックを取れません（ほかの統括の登録が続いています）。もう一度実行します"; return 1; }
   if _sr_fail_at 4; then oe_lease_names_unlock; _sr_abort "試験用の差し替えで、手順4で止めました"; return 1; fi
   rc=0; out="$(oe_lease_name_check "$SR_WSR" "$SR_NAME" "$SR_LID" 2>&1 >/dev/null)" || rc=$?
   if [ "$rc" -ne 0 ]; then oe_lease_names_unlock; _sr_abort "${out:-名前「${SR_NAME}」は使えなくなりました}"; return 1; fi
@@ -474,7 +474,7 @@ _sr_run() {
   oe_rename_pause 5
   rc=0; out="$(_sr_py check "$SR_OLD_DIR" "$j" "$(oe_supervisor_owned_files "$SR_OLD_DIR" "$SR_BOARD_ABS" | jq -Rnc '[inputs | select(length > 0)]')")" || rc=$?
   if [ "$rc" -ne 0 ]; then
-    _sr_abort "写すあいだに元が増えたか書き換わりました（増えた: $(printf '%s' "$out" | jq -r '.extra | join(" ")' 2>/dev/null)・書き換わった: $(printf '%s' "$out" | jq -r '.changed | join(" ")' 2>/dev/null)）。もう一度打ちます"
+    _sr_abort "写すあいだに元が増えたか書き換わりました（増えた: $(printf '%s' "$out" | jq -r '.extra | join(" ")' 2>/dev/null)・書き換わった: $(printf '%s' "$out" | jq -r '.changed | join(" ")' 2>/dev/null)）。もう一度実行します"
     return 1
   fi
   _sr_crash_at 5
@@ -486,8 +486,8 @@ _sr_run() {
   rc=0; oe_lease_set_supervisor_name "$SR_LID" "$SR_EPOCH" "$SR_GEN" "$SR_OLD" "$SR_NAME" "$SR_PID" "$SR_ST" || rc=$?
   case "$rc" in
     0) ;;
-    3)  _sr_abort "lease が、確かめたあとで書き換わりました（交代が進んだか、名前が変わった）。oe lease show ${SR_LID} で確かめてからもう一度打ちます"; return 1 ;;
-    4)  _sr_abort "lease のロックを取れません。もう一度打ちます"; return 1 ;;
+    3)  _sr_abort "lease が、確かめたあとで書き換わりました（交代が進んだか、名前が変わった）。oe lease show ${SR_LID} で確かめてからもう一度実行します"; return 1 ;;
+    4)  _sr_abort "lease のロックを取れません。もう一度実行します"; return 1 ;;
     5)  _sr_abort "lease のいまの binding が自分ではなくなりました"; return 1 ;;
     7)  _sr_abort "lease が閉じたか、いまの generation が active ではなくなりました"; return 1 ;;
     12) _sr_abort "lease に有効な退任の申告ができました（交代の途中）"; return 1 ;;
@@ -498,7 +498,7 @@ _sr_run() {
   _sr_finish_from 7
 }
 
-# --- 手順7〜12（境のあと。打ち直しもここから入る）---
+# --- 手順7〜12（境のあと。もう一度実行したときもここから入る）---
 _sr_finish_from() { # <手順>
   local step="$1" rc out j names nonce disp=0 jrm=0
   j="$(oe_supervisor_rename_journal read "$SR_WSR" "$SR_LID" 2>/dev/null)" || j="$SR_J"
@@ -506,7 +506,7 @@ _sr_finish_from() { # <手順>
   if [ "$step" -le 7 ]; then
     j="$(printf '%s' "$j" | jq -c '.phase = "committed"')"
     oe_supervisor_rename_journal update "$SR_WSR" "$SR_LID" "$j" \
-      || { _sr_err "付け替えの記録の段を committed にできません。名前は「${SR_NAME}」になりました。oe register rename を打ち直すと続けます"; oe_board_lock_release; oe_rename_jlock_release; return 1; }
+      || { _sr_err "付け替えの記録の段を committed にできません。名前は「${SR_NAME}」になりました。oe register rename をもう一度実行すると続けます"; oe_board_lock_release; oe_rename_jlock_release; return 1; }
     rm -f "${SR_NEW_DIR}/.supervisor-rename-op" 2>/dev/null || true
     _sr_crash_at 7; oe_rename_pause 7
   fi
@@ -527,7 +527,7 @@ _sr_finish_from() { # <手順>
   if [ "$step" -le 9 ]; then
     j="$(printf '%s' "$j" | jq -c '.phase = "closed"')"
     oe_supervisor_rename_journal update "$SR_WSR" "$SR_LID" "$j" \
-      || { oe_board_lock_release; oe_rename_jlock_release; _sr_err "付け替えの記録の段を closed にできません。名前は「${SR_NAME}」になりました。oe register rename を打ち直すと続けます"; return 1; }
+      || { oe_board_lock_release; oe_rename_jlock_release; _sr_err "付け替えの記録の段を closed にできません。名前は「${SR_NAME}」になりました。oe register rename をもう一度実行すると続けます"; return 1; }
     oe_board_lock_release
     _sr_times 9
     _sr_crash_at 9
@@ -539,7 +539,7 @@ _sr_finish_from() { # <手順>
     rc=0; oe_supervisor_rename_journal remove "$SR_WSR" "$SR_LID" "$nonce" closed || rc=$?
     # rc 1 は記録がもう無いことなので、消せたのと同じに扱う（_sr_rollback と同じ・実装SO の2回目の指摘）
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
-      _sr_err "付け替えの記録（${SR_JF}）を消せませんでした（rc=${rc}）。oe register rename を打ち直すと消します"; jrm=1
+      _sr_err "付け替えの記録（${SR_JF}）を消せませんでした（rc=${rc}）。oe register rename をもう一度実行すると消します"; jrm=1
     fi
     rm -f "${SR_JF}".tmp.* 2>/dev/null || true
   fi
@@ -558,9 +558,9 @@ _sr_close_conflict() { # <rc> <出力>
       [ -n "$n" ] || continue
       case "$r" in
         both-changed)
-          _sr_err "  ${n}: 元と新しい置き場の両方が書き換わっています。どちらを採るかを決め、2つを同じにしてから打ち直します（diff $(_sr_q "${SR_OLD_DIR}/${n}") $(_sr_q "${SR_NEW_DIR}/${n}")）" ;;
+          _sr_err "  ${n}: 元と新しい置き場の両方が書き換わっています。どちらを採るかを決め、2つを同じにしてからもう一度実行します（diff $(_sr_q "${SR_OLD_DIR}/${n}") $(_sr_q "${SR_NEW_DIR}/${n}")）" ;;
         new-missing)
-          _sr_err "  ${n}: 新しい置き場のファイルがありません。元を新しい置き場へ写してから打ち直します（cp -p $(_sr_q "${SR_OLD_DIR}/${n}") $(_sr_q "${SR_NEW_DIR}/${n}")）" ;;
+          _sr_err "  ${n}: 新しい置き場のファイルがありません。元を新しい置き場へ写してからもう一度実行します（cp -p $(_sr_q "${SR_OLD_DIR}/${n}") $(_sr_q "${SR_NEW_DIR}/${n}")）" ;;
         closed-name-exists)
           _sr_err "  ${n}: 元のファイルと、名前を変えた先（${n}.renamed-to-${SR_NAME}）の両方があり、別のファイルです。上書きせずに止まりました。どちらを残すかを確かめます（ls -li $(_sr_q "${SR_OLD_DIR}")）" ;;
         link-but-new-differs)
@@ -571,9 +571,9 @@ _sr_close_conflict() { # <rc> <出力>
     done <<EOF
 $(printf '%s' "$out" | jq -r '.conflicts[] | [.name, .reason] | @tsv' 2>/dev/null)
 EOF
-    _sr_err "このあいだ、ほかの統括の判断ボードの合わせ直しは、付け替えの記録で止まります。解けるのは、この統括が oe register rename --name ${SR_NAME} --board $(_sr_q "$SR_BOARD_ABS") を打ち直すことです"
+    _sr_err "このあいだ、ほかの統括の判断ボードの合わせ直しは、付け替えの記録で止まります。解けるのは、この統括が oe register rename --name ${SR_NAME} --board $(_sr_q "$SR_BOARD_ABS") をもう一度実行することです"
   else
-    _sr_err "元のファイルを閉じられませんでした（rc=${rc}）。oe register rename を打ち直すと続けます"
+    _sr_err "元のファイルを閉じられませんでした（rc=${rc}）。oe register rename をもう一度実行すると続けます"
   fi
 }
 
@@ -603,7 +603,7 @@ _sr_display() {
   key="$(_oe_reg_key "$SR_SELF")"; lf="${OE_DELEGATE_STATE_DIR}/${key}.json"
   if [ "$rc" -eq 0 ] && [ "$(jq -r '.label // ""' "$lf" 2>/dev/null)" = "cockpit ${SR_NAME}" ]; then :
   elif [ "$rc" -eq 3 ]; then
-    SR_DISP_NOTES="${SR_DISP_NOTES}登記の行（${lf}）が読めないので label を書いていません。oe register root --label 'cockpit ${SR_NAME}' --name ${SR_NAME} --force -w $(_sr_q "$SR_WSR") を打ってから oe register rename を打ち直します。"
+    SR_DISP_NOTES="${SR_DISP_NOTES}登記の行（${lf}）が読めないので label を書いていません。oe register root --label 'cockpit ${SR_NAME}' --name ${SR_NAME} --force -w $(_sr_q "$SR_WSR") を実行してから oe register rename をもう一度実行します。"
     ok=1
   else
     SR_DISP_NOTES="${SR_DISP_NOTES}登記の label を書けませんでした（rc=${rc}）。"; ok=1
@@ -651,7 +651,7 @@ _sr_report() { # <表示の反映が済まなかったら 1>
     _sr_say "統括の名前を「${SR_NAME}」にしました（lease ${SR_LID}・もとは ${SR_OLD:-名前なし}）。"
   else
     _sr_say "統括の名前は「${SR_NAME}」になりました（lease ${SR_LID}）。表示の反映が済んでいません: ${SR_DISP_NOTES}"
-    _sr_say "付け替えの記録（${SR_JF}）は段 closed のまま残しました。反映を直してから oe register rename --name ${SR_NAME} --board $(_sr_q "${SR_NEW_DIR}/${SR_BOARD_BASE}") を打ち直すと消します。"
+    _sr_say "付け替えの記録（${SR_JF}）は段 closed のまま残しました。反映を直してから oe register rename --name ${SR_NAME} --board $(_sr_q "${SR_NEW_DIR}/${SR_BOARD_BASE}") をもう一度実行すると消します。"
   fi
   [ -z "${SR_TITLE:-}" ] || _sr_say "セッション名の要求を書きました（${SR_TITLE}。次のプロンプトで付きます）。登記の label は cockpit ${SR_NAME} です。"
   _sr_say "新しいパス:"
@@ -674,11 +674,11 @@ _sr_report() { # <表示の反映が済まなかったら 1>
     _sr_say "  子に伝える1行の案: 統括の名前が ${SR_NAME} になった。oe tree の root は cockpit ${SR_NAME} と出る。宛先のペインは変わらない"
   fi
   _sr_say "次にやること:"
-  _sr_say "  - 判断ボードの合わせ直しは、judgment-board-flow スキルの merge.py で merge ${SR_WSR} --header ${SR_NAME} を打つ。付け替えのあとの最初の公開は、merge.py latest-url の URL へ出す"
+  _sr_say "  - 判断ボードの合わせ直しは、judgment-board-flow スキルの merge.py で merge ${SR_WSR} --header ${SR_NAME} を実行する。付け替えのあとの最初の公開は、merge.py latest-url の URL へ出す"
   _sr_say "  - OE_BOARD_FILE か OE_HANDOFF_FILE を使っていれば、新しいパスにする。引き継ぎ文書と席の宣言の本文に書いた古いパスは、手で直す"
 }
 
-# --- 落ちたあとの打ち直し（DJ-3 の「落ちたあと」）---
+# --- 落ちたあとの再実行（DJ-3 の「落ちたあと」）---
 _sr_resume() {
   local rc j ph old new nonce lname st cur2 jgen bpid2 bst2
   if [ "$SR_DRY" -eq 1 ]; then
@@ -697,7 +697,7 @@ _sr_resume() {
   rc=0; j="$(oe_supervisor_rename_journal read "$SR_WSR" "$SR_LID")" || rc=$?
   case "$rc" in
     0) ;;
-    1) oe_rename_jlock_release; _sr_err "付け替えの記録がもうありません（ほかの打ち直しが終えた）。oe lease show ${SR_LID} で名前を確かめます"; return 1 ;;
+    1) oe_rename_jlock_release; _sr_err "付け替えの記録がもうありません（ほかの再実行が終えた）。oe lease show ${SR_LID} で名前を確かめます"; return 1 ;;
     *) oe_rename_jlock_release; _sr_err "付け替えの記録（${SR_JF}）が読めません。中身は jq . $(_sr_q "$SR_JF") で確かめられます。何も書いていません"; return 1 ;;
   esac
   rm -f "${SR_JF}".tmp.* 2>/dev/null || true
@@ -717,7 +717,7 @@ _sr_resume() {
     _sr_err "ロックを待つあいだに、lease（${SR_LID}）の generation が変わりました。何も書いていません"
     return 1
   fi
-  # 同じ generation のまま binding を張り替えられていれば（別のペインの oe recover など）、ロックの前に確かめた本人ではないので
+  # 同じ generation のまま binding を更新されていれば（別のペインの oe recover など）、ロックの前に確かめた本人ではないので
   # 止まる（実装SO の2回目の指摘）。
   bpid2="$(printf '%s' "$cur2" | jq -r --argjson g "$SR_GEN" '.generations[] | select(.generation==$g) | (.binding.pid // "") | tostring')"
   bst2="$(printf '%s' "$cur2" | jq -r --argjson g "$SR_GEN" '.generations[] | select(.generation==$g) | (.binding.started // "")')"
@@ -730,7 +730,7 @@ _sr_resume() {
   jgen="$(printf '%s' "$j" | jq -r '.generation // "" | tostring')"
   if [ "$jgen" != "$SR_GEN" ]; then
     # 段が closed なら、残っているのは表示の反映（セッション名と登記の label）と記録を消すことだけで、どちらもいまの統括の
-    # ものを書く。前の回のあとで交代した（段 closed では take を止めない）後継が打ち直したときは、lease の名前が記録の新しい名前で
+    # ものを書く。前の回のあとで交代した（段 closed では take を止めない）後継がもう一度実行したときは、lease の名前が記録の新しい名前で
     # あることを確かめて、いまの generation で終える（実装SO の1回目の指摘）。
     if [ "$ph" != closed ] || [ "$(printf '%s' "$cur2" | jq -r '.supervisor_name // ""')" != "$new" ]; then
       oe_rename_jlock_release
@@ -749,12 +749,12 @@ _sr_resume() {
   if [ "$lname" = "$old" ] && [ "$ph" = copying ]; then
     rc=0; oe_board_lock_hold "$SR_WSR" 30 || rc=$?
     if [ "$rc" -ne 0 ]; then
-      oe_rename_jlock_release; _sr_err "判断ボードの書き込みのロックを取れません（rc=${rc}）。もう一度打ちます"; return 1
+      oe_rename_jlock_release; _sr_err "判断ボードの書き込みのロックを取れません（rc=${rc}）。もう一度実行します"; return 1
     fi
     SR_OLD="$old"
     if _sr_rollback "$j"; then
       oe_board_lock_release; oe_rename_jlock_release
-      _sr_err "前の付け替え（${old:-名前なし} から ${new} へ）が途中で止まっていたので、もとの名前に戻しました。もとの席の宣言は ${SR_BOARD_ABS} です。名前を付けるなら、もう一度打ちます"
+      _sr_err "前の付け替え（${old:-名前なし} から ${new} へ）が途中で止まっていたので、もとの名前に戻しました。もとの席の宣言は ${SR_BOARD_ABS} です。名前を付けるなら、もう一度実行します"
       return 1
     fi
     oe_board_lock_release; oe_rename_jlock_release
@@ -772,19 +772,19 @@ _sr_resume() {
     copying|committed)
       rc=0; oe_board_lock_hold "$SR_WSR" 30 || rc=$?
       if [ "$rc" -ne 0 ]; then
-        oe_rename_jlock_release; _sr_err "判断ボードの書き込みのロックを取れません（rc=${rc}）。もう一度打ちます"; return 1
+        oe_rename_jlock_release; _sr_err "判断ボードの書き込みのロックを取れません（rc=${rc}）。もう一度実行します"; return 1
       fi
       if [ "$ph" = copying ]; then rc=0; _sr_finish_from 7 || rc=$?; else rc=0; _sr_finish_from 8 || rc=$?; fi ;;
     closed) rc=0; _sr_finish_from 10 || rc=$? ;;
     *) oe_rename_jlock_release; _sr_err "付け替えの記録の段（${ph}）が読めません。何も書いていません"; return 1 ;;
   esac
   if [ "$want" != "$new" ]; then
-    _sr_say "名前は ${new} になりました（前の付け替えの続きを終えました）。さらに ${want} へ変えるなら、もう一度打ちます。"
+    _sr_say "名前は ${new} になりました（前の付け替えの続きを終えました）。さらに ${want} へ変えるなら、もう一度実行します。"
   fi
   return "$rc"
 }
 
-# --- 入口 ---
+# --- 最初に呼ぶ関数 ---
 oe_register_rename() {
   local rc=0
   _sr_parse "$@" || rc=$?

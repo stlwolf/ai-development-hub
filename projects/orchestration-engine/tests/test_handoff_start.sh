@@ -10,7 +10,7 @@
 #
 # tmux は OE_HANDOFF_TMUX のノブで stub に差し替える。**本物のペインを割らない。**
 set -uo pipefail
-# oe-handoff は jq を必須にしている（bin/oe-handoff の入口で exit 2）。依存が無い環境で
+# oe-handoff は jq を必須にしている（bin/oe-handoff が始めに exit 2）。依存が無い環境で
 # 「依存不足」を「テスト失敗」として報告しないよう、近隣の handoff テストと同じ形で skip する。
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq required"; exit 0; }
 
@@ -82,7 +82,7 @@ ck  "split-window を呼ばない" "0" "$(grep -c 'split-window' "$CALL_LOG" | t
 ckc "割る先を出す" "$out" "割る先"
 ckc "割る先が自分のペインである" "$out" "%11"
 
-echo "[4] 次にやることの take の行は、入口 oe から呼ぶ形で、パスを引用符で囲む（#710・Copilot）"
+echo "[4] 次にやることの take の行は、oe から呼ぶ形で、パスを引用符で囲む（#710・Copilot）"
 : > "$CALL_LOG"
 out="$(TMUX_PANE="%11" bash "$OE_HANDOFF" start -w "$WS" 2>&1)"; rc=$?
 ck  "exit 0 で終わる" "0" "$rc"

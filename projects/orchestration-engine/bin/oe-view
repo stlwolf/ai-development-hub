@@ -4,7 +4,7 @@
 # usage: oe-view [--here] [--from-link] [--json] [--] <path>
 #        oe-view --help
 #
-# パスから Finder/手動ペイン操作なしで即ビューする入口:
+# パスから Finder/手動ペイン操作なしで即ビューするコマンド:
 #   md（*.md・拡張子/大小無視）→ viewer ペインのプログラムとして glow を直接起動して描画
 #                                 （argv-spawn replace モデル・lib/oe-viewer.sh・DJ-4/§11）
 #   非 md → `open -- <path>`（既定のアプリで開く）

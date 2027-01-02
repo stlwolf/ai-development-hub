@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""supervisor_rename_files.py — 統括の名前の付け替え（#727）のファイルの操作（lib/supervisor-rename.sh から呼ぶ・直接打たない）
+"""supervisor_rename_files.py — 統括の名前の付け替え（#727）のファイルの操作（lib/supervisor-rename.sh から呼ぶ・直接実行しない）
 
 設計の正本は projects/orchestration-engine/docs/plans/2026-12-10-plan-727-supervisor-rename.md の DJ-3。
 ロックは呼ぶ側のシェルが持ち、このプロセスは fd を受け継ぐ（書き終えるまでロックが残る）。
@@ -111,7 +111,7 @@ def cmd_copy(work, nonce, old_dir, names):
             return 1
         hashes[n] = b
     # 作業用のフォルダは写すあいだ 0700 で作る。写し終えたら、新しい置き場になるフォルダの許可を元の置き場にそろえる
-    # （実装SO の1回目の指摘）。持ち主（付け替えを打つ人）の読み書きと実行は残す。このあとも、境の前に戻すときと手順8で
+    # （実装SO の1回目の指摘）。持ち主（付け替えを実行する人）の読み書きと実行は残す。このあとも、境の前に戻すときと手順8で
     # このフォルダに書くので、元の置き場の持ち主の許可が欠けていても書けるようにする（実装SO の2回目の指摘）。
     try:
         os.chmod(work, (os.stat(old_dir).st_mode & 0o7777) | 0o700)

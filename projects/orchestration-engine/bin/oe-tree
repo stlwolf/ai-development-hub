@@ -18,7 +18,7 @@
 #
 # --pick（対話ナビ・#227）: 森ツリーからノードを fzf で選び、その %N へ oe-jump で
 #   focus（jump ロジックは再利用・複製しない）→ 対象 window を resize-pane -Z で最大化する。
-#   prefix+g の session picker のトポロジ版 + 最大化。森構築/描画は本ツールの既存ロジックを
+#   prefix+g の session picker のトポロジ表示 + 最大化。森構築/描画は本ツールの既存ロジックを
 #   内部モード --pick-list（%N<TAB>表示行 を emit）で再利用し、新規に足すのは fzf 選択 +
 #   ensure-zoomed のみ。fzf 非在時は番号フォールバック（oe-select 同型）。
 #   jump/zoom は「ユーザーが明示的に命じるナビ」＝受動検出でも自動作用でもなく、registry/
@@ -157,7 +157,7 @@ if [[ "$MODE" == lease ]]; then
   source "${BIN_DIR}/../lib/lease.sh"
   [[ -n "${OE_LEASE_DIR:-}" ]] || env_fail "lease の置き場が決まりません（HOME 未設定・OE_LEASE_DIR も未指定）"
   if [[ ! -e "$OE_LEASE_DIR" ]]; then echo "(lease の記録はまだありません: ${OE_LEASE_DIR})"; exit 0; fi
-  # 置き場が在るのに読めないときは、「記録が無い」に畳まず止まる（Copilot の指摘・PR #590）
+  # 置き場が在るのに読めないときは、「記録が無い」として扱わず止まる（Copilot の指摘・PR #590）
   [[ -d "$OE_LEASE_DIR" ]] || env_fail "lease の置き場がディレクトリではありません: ${OE_LEASE_DIR}"
   [[ -r "$OE_LEASE_DIR" && -x "$OE_LEASE_DIR" ]] || env_fail "lease の置き場を読めません: ${OE_LEASE_DIR}"
   L_ID=(); L_PARENT=(); L_LINE=()
@@ -486,13 +486,13 @@ order_panes() {
 }
 
 # --- 現 server の entry 収集（US 区切り: pane<US>parent<US>workspace<US>label）---
-# 制御文字は jq 側で C0 全域 + DEL + C1（U+0000-001F / 007F / 0080-009F）を空白へ畳む:
+# 制御文字は jq 側で C0 全域 + DEL + C1（U+0000-001F / 007F / 0080-009F）を空白に置き換える:
 #   - US は行内プロトコルの区切りを壊す（event-bus と同根）・LF/CR は行指向出力の偽行注入
-#     （oe_reg_list L155-162 と同じ防御）・TAB は表示崩れ（oe-activity の畳み方針）。
+#     （oe_reg_list L155-162 と同じ防御）・TAB は表示崩れ（oe-activity の置き換え方針）。
 #   - ESC/CSI/OSC 等はツリー行の視覚偽装・画面消去・端末制御に到達し得る（oe-delegate の
 #     --label は LF/CR しか拒否しない＝registry 経由で到達可能・実装SO codex 指摘）。
 #     oe_reg_list は ANSI を「別軸・scope 外」と注記するが、oe-tree は人間向け cockpit
-#     表示そのものなので視覚偽装が本ツールの脅威モデルに入る — codepoint レベルで畳む。
+#     表示そのものなので視覚偽装が本ツールの脅威モデルに入る — codepoint レベルで置き換える。
 ENTRIES=""
 FOREIGN=0
 SKIPPED=0
@@ -761,7 +761,7 @@ render() { # <pane> <prefix> <child-prefix>
   live="$(liveness_of "$pane")"
   # 座標も出力チョークポイントを通す（session_name はユーザー入力由来）。座標が先頭列
   # （hg-2 ユーザー要望: 人間の導線 = window/pane 番号を %N より前に）。%-4s / %-5s は
-  # "1.2" / "%120" 級の最小揃え（長い値は溢れてよい — 表示ツールの正直な degrade）。
+  # "1.2" / "%120" 程度の最小揃え（長い値は溢れてよい — 表示ツールの正直な degrade）。
   coord="$(sanitize_out "$(coord_of "$pane")")"
   label="$(label_of "$pane")"
   ws="$(entry_field_of "$pane" 3)"
@@ -803,7 +803,7 @@ done <<< "$ROOTS"
 
 # 未到達 entry の sweep: 純粋 cycle（全ノードが entry 持ち parent を指す輪）は root を
 # 持たず上のループで描かれない。無言で消すと「登記に在るのに見えない」偽りになるため、
-# 最小 pane を擬似 root として描く（cycle guard が輪の閉じで [cycle] を打って止める）。
+# 最小 pane を擬似 root として描く（cycle guard は、輪が閉じる所で [cycle] を付けて止める）。
 while IFS= read -r _p; do
   [[ -n "$_p" ]] || continue
   [[ "$VISITED" == *" ${_p} "* ]] && continue

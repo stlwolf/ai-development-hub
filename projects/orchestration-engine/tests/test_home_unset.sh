@@ -9,7 +9,7 @@
 # 見落としだった）。verb は bin/oe-* の glob で列挙するので、**新しい verb は自動で対象になる**。
 #
 # 実験の規律: HOME を差し替える形（env -u HOME / HOME=<値>）だけを使い、state dir の変数を
-# 直接空にする実験はしない。後者は ${VAR:-} が空を未設定と畳むため実環境へ解決され、
+# 直接空にする実験はしない。後者は ${VAR:-} が空を未設定として扱うため実環境へ解決され、
 # 実際に registry を汚した事故がある（episode 参照）。
 set -uo pipefail
 
@@ -85,7 +85,7 @@ _rc=0; env -u HOME PATH="${_NOTMUX}:${PATH}" timeout 20 "$BIN_DIR/oe-tree" >/dev
 ck "oe-tree は空ツリーを成功で返さない" "2" "$_rc"
 
 echo "[3] lib: 4変数が空のままで、後段の再宣言に塗り替えられない（source の両順序）"
-# ${VAR:-既定} は未設定と空文字を畳むので、片方の順序でしか試さないと塗り替えを見逃す。
+# ${VAR:-既定} は未設定と空文字を同じに扱うので、片方の順序でしか試さないと塗り替えを見逃す。
 for _order in "delegate-registry.sh event-bus.sh" "event-bus.sh delegate-registry.sh"; do
   # shellcheck disable=SC2016  # 内側シェルで展開させるため単一引用符は意図
   _got="$(env -u HOME bash -c '
@@ -157,7 +157,7 @@ _rc=0; env -u HOME timeout 20 "$BIN_DIR/oe-view" --from-link "/tmp/nonexistent-3
 ck "空 allowlist で --from-link が通らない" "yes" "$( [[ "$_rc" -ne 0 ]] && echo yes || echo no )"
 
 echo "[5d] 重複した helper の定義が全ファイルで byte 一致している"
-# 定義の頭（`_oe_home_usable()` / `function _oe_home_usable`）を含む行を、`{` の位置を問わず拾う（#611）。
+# 定義の頭（`_oe_home_usable()` / `function _oe_home_usable`）を含む行を、`{` の位置を問わず検出する（#611）。
 # `{` を次の行に置いた定義は頭の行が1行の形と違うので、別の種類として数えて落ちる。本体は1行の定義どうしで比べる（#602）。
 _n="$(grep -rhE '_oe_home_usable[[:space:]]*\(\)|function[[:space:]]+_oe_home_usable' "$BIN_DIR" "$LIB_DIR" 2>/dev/null | sed 's/^ *//' | grep -v '^#' | sort -u | grep -c .)"
 ck "_oe_home_usable の定義は1種類" "1" "$_n"

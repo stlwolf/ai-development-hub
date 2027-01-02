@@ -8,7 +8,7 @@
 # （置かずに戻れば「検証できない」のまま残るので、書き忘れは閉じる側に倒れない）。
 #
 # 前提: lib/lease.sh を先に読み込んでいること。
-# 差し替えの口（テスト用）: OE_LEASE_FINISH_GH（既定 gh）・OE_LEASE_FINISH_GH_TIMEOUT（秒・既定 10）・
+# 差し替え用の環境変数（テスト用）: OE_LEASE_FINISH_GH（既定 gh）・OE_LEASE_FINISH_GH_TIMEOUT（秒・既定 10）・
 #   OE_LEASE_FINISH_EXIT_WAIT（プロセスの終了を待つ秒・既定 10）
 
 _OE_LF_CHECKS="caller grandchildren issue open_pr worktree process"
@@ -68,16 +68,16 @@ _oe_lf_called_by() {
 _oe_lf_check_caller() {
   local me mid p i=0 b pid
   [ "$(printf '%s' "$LF_CUR" | jq -r .kind)" = "delegation" ] || { _oe_lf_set ng "委譲の lease ではない"; return; }
-  me="$(oe_lease_whoami 2>/dev/null)" || { _oe_lf_set unknown "打った人の lease を決められない"; return; }
+  me="$(oe_lease_whoami 2>/dev/null)" || { _oe_lf_set unknown "実行した人の lease を決められない"; return; }
   mid="$(printf '%s' "$me" | jq -r .lease_id)"
   if [ "$(printf '%s' "$me" | jq -r '.lease_state + "/" + .state')" != "open/active" ]; then
-    _oe_lf_set ng "打った人の lease ${mid} が閉じているか、generation が退任している"; return
+    _oe_lf_set ng "実行した人の lease ${mid} が閉じているか、generation が退任している"; return
   fi
   # 環境変数の lease は、別のシェルにも残りうる。その generation のプロセスから実際に呼ばれているかを確かめる。
   b="$(oe_lease_get "$mid" 2>/dev/null | jq -c --argjson g "$(printf '%s' "$me" | jq -r .generation)" '(.generations[] | select(.generation==$g) | .binding) // {}' 2>/dev/null)" || b='{}'
   pid="$(printf '%s' "$b" | jq -r '.pid // ""')"
   if [ "$(oe_tpi_proc_state "$pid" "$(printf '%s' "$b" | jq -r '.started // ""')")" != "alive" ] || ! _oe_lf_called_by "$pid"; then
-    _oe_lf_set unknown "lease ${mid} の本人（pid ${pid:-なし}）から打たれたと確かめられない"; return
+    _oe_lf_set unknown "lease ${mid} の本人（pid ${pid:-なし}）から実行されたと確かめられない"; return
   fi
   p="$(printf '%s' "$LF_CUR" | jq -r .parent_lease_id)"
   while [ -n "$p" ] && [ "$i" -lt 50 ]; do
@@ -85,7 +85,7 @@ _oe_lf_check_caller() {
     p="$(oe_lease_get "$p" 2>/dev/null | jq -r '.parent_lease_id // ""')" || p=""
     i=$((i + 1))
   done
-  _oe_lf_set ng "打った人の lease ${mid} の子孫ではない"
+  _oe_lf_set ng "実行した人の lease ${mid} の子孫ではない"
 }
 
 _oe_lf_check_grandchildren() {
@@ -175,7 +175,7 @@ _oe_lf_worktree_clean() {
   # squash でマージしてブランチを消すと、commit はどのリモートのブランチにも残らない。マージ済みの PR に入っていれば届いている。
   if _oe_lf_gh api "repos/{owner}/{repo}/commits/${head}/pulls" \
      && printf '%s' "$LF_OUT" | jq -e 'any(.[]; .merged_at != null)' >/dev/null 2>&1; then return 0; fi
-  LF_WHY="いまのリモートのブランチにも、マージ済みの PR にも入っていると確かめられない commit がある（push 済みなら git fetch してから打ち直す）"; return 1
+  LF_WHY="いまのリモートのブランチにも、マージ済みの PR にも入っていると確かめられない commit がある（push 済みなら git fetch してからもう一度実行する）"; return 1
 }
 
 # issue の worktree を LF_WTS（1行に1つ）に、判定に入れないが知らせるものを LF_WT_OTHER に置く。失敗は 1（理由は LF_WHY）
@@ -293,7 +293,7 @@ oe_lease_finish_check() {
   LF_LABEL="$(printf '%s' "$LF_CUR" | jq -r .label)"
   LF_WS="$(printf '%s' "$LF_CUR" | jq -r .workspace)"
   LF_ISSUE="$(_oe_lf_issue_number "$LF_LABEL")" || LF_ISSUE=""
-  # 空や相対のパスで動かすと、打った人のいるリポジトリを見てしまう
+  # 空や相対のパスで動かすと、実行した人のいるリポジトリを見てしまう
   case "$LF_WS" in /*) ;; *) LF_WS=/nonexistent ;; esac
   b="$(printf '%s' "$LF_CUR" | jq -c '.current_generation as $g | (.generations[] | select(.generation==$g) | .binding) // {}')"
   LF_PID="$(printf '%s' "$b" | jq -r '.pid // ""')"; LF_STARTED="$(printf '%s' "$b" | jq -r '.started // ""')"
@@ -313,7 +313,7 @@ oe_lease_finish_check() {
 oe_lease_finish() {
   local rc=0 kids panes i=0 max
   oe_lease_finish_check "$1" || return $?
-  # gh を待つあいだに変わりうるので、閉じ始める前に確かめ直す（打った人の退任や親の付け替えは、対象の epoch に出ない）
+  # gh を待つあいだに変わりうるので、閉じ始める前に確かめ直す（実行した人の退任や親の付け替えは、対象の epoch に出ない）
   _oe_lf_check_caller
   [ "$LF_STATE" = "ok" ] || { echo "oe-lease: 検証のあとに親の条件が外れました（${LF_MSG}）。何も閉じていません" >&2; return 10; }
   _oe_lf_worktree_unchanged || { echo "oe-lease: 検証のあいだに worktree が変わりました。何も閉じていません" >&2; return 10; }
@@ -338,12 +338,12 @@ oe_lease_finish() {
       i=$((i + 1)); sleep 0.2
     done
     # 終わる間際に子が書いたものを見落とさない
-    _oe_lf_worktree_unchanged || { echo "oe-lease: 子が終わるまでに worktree が変わりました。lease は開いたままです。残りを片付けてから打ち直してください" >&2; return 1; }
+    _oe_lf_worktree_unchanged || { echo "oe-lease: 子が終わるまでに worktree が変わりました。lease は開いたままです。残りを片付けてからもう一度実行してください" >&2; return 1; }
   fi
   oe_lease_close "$LF_ID" finished "$LF_EPOCH" || rc=$?
   case "$rc" in
     0) printf 'lease %s（%s）を閉じた\n' "$LF_ID" "$LF_LABEL"; return 0 ;;
     1) return 7 ;;
-    *) echo "oe-lease: 閉じる直前の確かめが外れました（rc=${rc}）。lease は開いたままです。もう一度打つと検証からやり直します" >&2; return 1 ;;
+    *) echo "oe-lease: 閉じる直前の確認が外れました（rc=${rc}）。lease は開いたままです。もう一度実行すると検証からやり直します" >&2; return 1 ;;
   esac
 }

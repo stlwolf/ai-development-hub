@@ -32,8 +32,8 @@
 #   - 受領（PENDING/ack）: inbox の PENDING = 自分宛て message のうち未受領の数（0=すべて受領済み）。
 #                          report_received の frontier snapshot（covers_count/covers_last_ts）から
 #                          read 時導出: K = min(covers_count, |ts <= covers_last_ts|) の先頭 K 件が
-#                          received・複数 ack は max K（単調・巻き戻りなし）。受領は推論しない —
-#                          actor が oe-ack で打った印だけを数える。
+#                          received・複数 ack は max K（単調・戻ることはない）。受領は推論しない —
+#                          actor が oe-ack で付けた印だけを数える。
 #
 # read-only / 非検出: 触れるのは (1) oe-events.jsonl (2) tmux ペイン存在（mux query）のみ。
 #   ペイン出力は一切読まない（capture / polling はしない）。書込なし。
@@ -43,7 +43,7 @@
 #     振り直される（同じサーバの中では使い回されない）ので、いまのサーバの起動時刻より前の記録は別の時代として
 #     分け、既定では出さない（#508・lib/tmux-era.sh）。サーバを2つ同時に動かしているときの混線は分けられない。
 #     --all-eras の前の時代の行は、それより前のサーバを1つにまとめている。相手のペインはもう無いので LIVE は gone、
-#     受領印はもう打てない（oe-ack はいまの時代だけを数える）ので PENDING は - と出す。
+#     受領印はもう付けられない（oe-ack はいまの時代だけを数える）ので PENDING は - と出す。
 #   - 壊れた JSONL 行（外部編集等）は read 時に黙ってスキップする（degrade・下記 project）。
 
 set -euo pipefail
@@ -52,7 +52,7 @@ err() { echo "oe-activity: $*" >&2; }
 
 # #224: 会話到達面へ出す preview を read 側でも無害化する。write-time（event-bus）は新規 event しか
 # 覆えず、legacy / 外部編集で壊れた / write-time 失敗の raw preview が tool-call タグ列や box-drawing
-# を伴って会話へ再露出しうる（実装SO=oe-review 検出）。共有 helper を通し単一実装で塞ぐ。
+# を伴って会話へ再露出しうる（実装SO=oe-review 検出）。共有 helper を通し単一実装で防ぐ。
 _SANITIZE_LIB="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/../lib/sanitize.sh"
 # shellcheck source=../lib/sanitize.sh
 if [[ -r "$_SANITIZE_LIB" ]]; then source "$_SANITIZE_LIB"; fi
@@ -149,7 +149,7 @@ liveness_of() {
 }
 
 # --- 投影（jq・slurp）: overview/inbox=1 関係 1 行（新しい順）/ timeline=1 送信 1 行（時系列）---
-# フィールド区切りは US (\u001f)。tab だと IFS 空白扱いで連続 tab が折り畳まれ空フィールド（空 label 等）が
+# フィールド区切りは US (\u001f)。tab だと IFS 空白扱いで連続 tab が1つにまとめられ空フィールド（空 label 等）が
 # 消えて列ズレする（実装SO cursor 指摘）。US は非空白なので read -r が空フィールドを保持する。
 # overview/inbox 列順: era(cur|old), child_pane, parent_pane, child_label, parent_label, trips, deliv, pending, preview
 #                      （pending は inbox のみ意味を持つ。overview は "-"）
@@ -165,15 +165,15 @@ project() {
     --arg mode "$MODE" --arg self "$SELF" --argjson cur "$1" '
     # received 数の read 時導出（frontier snapshot 意味論・#206A）:
     # 候補 $cands（相手→自分宛て message の昇順）に対し、各 ack の
-    # K = min(covers_count, |ts <= covers_last_ts|) を取り、複数 ack は max（単調・巻き戻りなし）。
+    # K = min(covers_count, |ts <= covers_last_ts|) を取り、複数 ack は max（単調・戻ることはない）。
     # count cap により「ack 計算後に同秒で割り込んだ message」を received に含めない。
     def received_of($acks; $rcv; $org; $cands):
       ( [ $acks[] | select(.receiver==$rcv and .origin==$org) | . as $a
           | ([ $cands[] | select(.ts <= $a.frontier) ] | length) as $k1
           | (if $a.covers < $k1 then $a.covers else $k1 end) ] | max // 0 );
-    # #242: label も会話到達面へ出るので、US 区切りの join の前に制御文字を畳む（prev の cntrl→space と
+    # #242: label も会話到達面へ出るので、US 区切りの join の前に制御文字を空白に置き換える（prev の cntrl→space と
     # 同じ protocol 防御）。full な無害化は下流の bash ループの oe_sanitize_conversation。文字列のときだけ
-    # 畳む: gsub は文字列以外で失敗して投影全体を落とすが、join は数値・真偽値を通すので、壊れた記録の
+    # 置き換える: gsub は文字列以外で失敗して投影全体を落とすが、join は数値・真偽値を通すので、壊れた記録の
     # 数値 label でも従来どおり表示を続ける。
     def fold_cntrl: if type == "string" then gsub("[[:cntrl:]]"; " ") else . end;
     ( [ .[] | select(.type=="child_spawned") ] ) as $spawns
@@ -183,7 +183,7 @@ project() {
     # idx = イベント全体の append 順位置（global）。message と ack を同じ軸で並べ、秒精度 ts の
     # 同秒タイ時に turn/表示順を決定的にする（実装SO codex 指摘の idx を増分A で global 化）。
     | ( to_entries ) as $indexed
-    # 受領印（report_received・#206A）: receiver=from（ack を打った側）/ origin=to（報告元）。
+    # 受領印（report_received・#206A）: receiver=from（ack を付けた側）/ origin=to（報告元）。
     | ( [ $indexed[] | select(.value.type=="report_received")
         | { aidx:.key, ts:.value.ts,
             receiver:.value.from.pane, origin:.value.to.pane,
@@ -272,7 +272,7 @@ disp() {
 
 # #302: 配送欄の値を表示幅でそろえる。値が全角なので、printf の %-Ns（locale によってバイト数か
 # 文字数で数える）に任せると後ろの列がずれる。値は project の jq が出す 3 つと "-" だけなので、
-# 表示幅は決め打ちにする。
+# 表示幅は固定にする。
 pad_delivery() { # <value> <width>
   local cols
   case "$1" in
@@ -357,12 +357,12 @@ while IFS=$'\037' read -r era c p clab plab trips deliv pend prev; do
   clab="$(oe_sanitize_conversation "$clab")"
   plab="$(oe_sanitize_conversation "$plab")"
   live="$(liveness_of "$c")"     # 送信元 ＝ 子(worker)の生存
-  # 前の時代の子は、いま同じ番号のペインがあっても別のものである。受領印ももう打てない（oe-ack は数えない）。
+  # 前の時代の子は、いま同じ番号のペインがあっても別のものである。受領印ももう付けられない（oe-ack は数えない）。
   if [[ "$era" == "old" ]]; then live="gone"; pend="-"; fi
   # #302: suspected_miss の件数（×N）は出さない。反転していた値を数えていたためである。
   deliv_disp="$(pad_delivery "$deliv" 20)"
   if [[ "$MODE" == "inbox" ]]; then
-    # PENDING = 未受領数（0 = すべて受領済み・oe-ack が打った印だけを数える）
+    # PENDING = 未受領数（0 = すべて受領済み・oe-ack が付けた印だけを数える）
     relation="$(disp "$c" "$clab")"
     printf '%-6s  %-5s  %-7s  %s  %-30s  %s\n' "$live" "$trips" "$pend" "$deliv_disp" "$relation" "$prev"
   else

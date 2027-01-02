@@ -21,7 +21,7 @@ OE_CLASSIFY_STATE=""
 
 # _oe_normalize_capture_output — marker 走査前に capture/log 出力を正規化する共通ヘルパー
 #
-# CR 除去・ANSI エスケープ除去に加え、全角空白(U+3000)/NBSP(U+00A0) を ASCII 空白へ畳む。
+# CR 除去・ANSI エスケープ除去に加え、全角空白(U+3000)/NBSP(U+00A0) を ASCII 空白に置き換える。
 # `[[:space:]]` のマルチバイト空白判定はロケール依存（ja_JP.UTF-8 では U+3000 が真、
 # LC_ALL=C では偽）で marker 検知が割れるため、parse 前にここで環境差を消す。
 # capture 経路 (oe_capture_scan) と verify 経路 (verify.sh:_oe_verify_scan_log_file) の

@@ -65,7 +65,7 @@ ck "covers_count を持たない（report_received の意味を継がない）" 
 echo "[2] タグ無し prompt: 何も書かない・無音（データ不在は環境エラーではない）"
 new_env
 before="$(nlines)"
-out="$(run_hook '{"prompt":"ふつうの手打ちプロンプト"}')"
+out="$(run_hook '{"prompt":"ふつうの手で入力したプロンプト"}')"
 ck "追記しない"   "$before" "$(nlines)"
 ck "stdout 空"    ""        "$out"
 ck "stderr 空"    ""        "$(cat "$_TMP_DIR/err.txt")"
@@ -96,14 +96,14 @@ out="$(run_hook "$(jq -cn --arg a "$NONCE2" --arg b "$NONCE" \
   '{prompt:("引用 [oe:" + $a + "] のあと本物 [oe:" + $b + "]")}')")"
 ck "末尾のタグを採る" "$NONCE" "$(last_ev | jq -r .nonce)"
 
-echo "[6] 同じ nonce の重複: write は追記のみ・read で畳むと 1 件"
+echo "[6] 同じ nonce の重複: write は追記のみ・read でまとめると 1 件"
 new_env
 run_hook "$(jq -cn --arg n "$NONCE" '{prompt:("z [oe:" + $n + "]")}')" >/dev/null
 run_hook "$(jq -cn --arg n "$NONCE" '{prompt:("z [oe:" + $n + "]")}')" >/dev/null
 ck "2 行とも追記" "2" "$(jq -rs '[ .[] | select(.type=="prompt_received") ] | length' "$EVFILE")"
-ck "read で畳めば 1 件" "1" "$(jq -rs '[ .[] | select(.type=="prompt_received") | .nonce ] | unique | length' "$EVFILE")"
+ck "read でまとめれば 1 件" "1" "$(jq -rs '[ .[] | select(.type=="prompt_received") | .nonce ] | unique | length' "$EVFILE")"
 
-echo "[7] 壊れたタグ（ULID でない）は拾わない"
+echo "[7] 壊れたタグ（ULID でない）は読み取らない"
 new_env
 before="$(nlines)"
 out="$(run_hook '{"prompt":"w [oe:not-a-ulid]"}')"
@@ -174,7 +174,7 @@ if [[ -x "$SELFCHECK" ]]; then
 
   echo "[9] oe-selfcheck: 送信が在るのに受領印が 0 件なら broken（陽性対照が在るときは断定する）"
   # 配備先は $HOME/.claude/hooks/ である。ここを間違えると「配線はあるが実行可能でない」で
-  # broken になり、**別の理由で期待どおりの verdict が出てしまう**（初版のテストがこれで
+  # broken になり、**別の理由で期待どおりの verdict が出てしまう**（最初のバージョンのテストがこれで
   # 前段だけ通っていた）。理由まで検証して取り違えを防ぐ。
   WIRED="$_TMP_DIR/wired"; mkdir -p "$WIRED/state" "$WIRED/.claude/hooks"
   cp "$HOOK" "$WIRED/.claude/hooks/oe-prompt-receipt.sh"
@@ -182,7 +182,7 @@ if [[ -x "$SELFCHECK" ]]; then
   jq -cn '{hooks:{UserPromptSubmit:[{hooks:[{type:"command",command:"$HOME/.claude/hooks/oe-prompt-receipt.sh"}]}]}}' \
     > "$WIRED/settings.json"
   # 時刻は過去の固定 epoch を使う。未来の ts だと猶予判定で母集団から外れ indeterminate になる
-  # （初版のテストがこれで落ちた。実装ではなく fixture の誤り）。
+  # （最初のバージョンのテストがこれで落ちた。実装ではなく fixture の誤り）。
   # 2026-07-02T00:00:00+00:00 = 1782950400 / now は +1h の 1782954000。
   jq -cn --arg n "$NONCE" \
     '{ts:"2026-07-02T00:00:00+00:00",type:"message_sent",
@@ -231,7 +231,7 @@ if [[ -x "$SELFCHECK" ]]; then
     > "$DEC/settings.json"
   OLD=01KZ1VQA1979K4S2MMH5YY24ZN; NEW1=01KZ1VQA1979K4S2MMH5YY24ZP
   {
-    # 過去: 送信 + 受領印あり（初版はこれだけで永久に ok になっていた）
+    # 過去: 送信 + 受領印あり（最初のバージョンはこれだけで永久に ok になっていた）
     jq -cn --arg n "$OLD" '{ts:"2026-07-01T00:00:00+00:00",type:"message_sent",from:{pane:"%59",role:"",label:""},to:{pane:"%66",role:"",label:""},preview:"old",delivery_signal:"unknown",delivery_receipt:{nonce:$n}}'
     jq -cn --arg n "$OLD" '{ts:"2026-07-01T00:00:05+00:00",type:"prompt_received",from:{pane:"%66",role:"",label:""},to:{pane:"",role:"",label:""},nonce:$n}'
     # 直近: 送信のみ（hook が死んだ状態）
@@ -390,7 +390,7 @@ if [[ -x "$SELFCHECK" ]]; then
   # (a) 目印が最下部（走査窓の中）= リポジトリの scr_proc と同じ配置 → ok
   printf '── ws ──\n❯ \n──────\n  esc to interrupt\n' > "$_TMP_DIR/cap_bottom"
   mk_tmux_stub "$SD" "$_TMP_DIR/cap_bottom"
-  ck "目印が下3行に在れば ok（初版はここへ到達できなかった）" "ok" "$(sc_run "$SD")"
+  ck "目印が下3行に在れば ok（最初のバージョンはここへ到達できなかった）" "ok" "$(sc_run "$SD")"
 
   # (b) 目印が入力欄より上（走査窓の外）→ broken
   printf '  esc to interrupt\n(a)\n(b)\n(c)\n── ws ──\n❯ \n──────\n' > "$_TMP_DIR/cap_top"
@@ -519,7 +519,7 @@ echo "[#336-4] 診断の detail に制御文字が混じっても JSONL を壊�
 # 同じ event_dir へ mkdir するため）ので、そこを狙っても診断は残らない。代わりに
 # **append-failed** を踏ませる。ディレクトリは書けるがイベントログへの追記だけが失敗する状態を
 # 作れば、detail にそのパス（＝制御文字入り）が載った診断が実際に書かれる。
-# 初版はここを踏ませておらず、書き込める EVDIR を渡したまま「受領印が読める」ことだけを
+# 最初のバージョンはここを踏ませておらず、書き込める EVDIR を渡したまま「受領印が読める」ことだけを
 # 見ていた＝通るが何も確かめていないテストだった（Copilot 指摘）。
 EVIL_DIR="$_TMP_DIR/$(printf 'evil\033x\010y')"
 if ! mkdir -p "$EVIL_DIR" 2>/dev/null; then

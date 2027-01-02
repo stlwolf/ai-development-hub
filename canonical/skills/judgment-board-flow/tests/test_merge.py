@@ -12,7 +12,7 @@
   - カードの key と Q の番号が統括どうしで重なれば止まる
   - やめた統括（board.closed.json）は合わせない
   - 番号は共有のカウンタからロックの中で振り、使った番号より小さい番号を振らない・同時に振っても重ならない
-  - 最新の URL は全員の台帳の published の最も新しいもの。同じ時刻に URL か版の違うものがあれば決まらない（#727）
+  - 最新の URL は全員の台帳の published の最も新しいもの。同じ時刻に URL か version の違うものがあれば決まらない（#727）
   - #727: 判断ボードの書き込みのロックを待ち、取れなければ止まる。merge は付け替えが途中で止まっているとき・閉じた置き場に
     データか台帳があるとき・--header の統括のデータが無いとき・出力のパスが閉じた置き場か別のワークスペースの作業層か
     まだ無い統括のフォルダにあるとき・出力の名前が . で始まるときに止まる。build.py check はロックを外してから写しに当てる
@@ -465,15 +465,15 @@ class TestLatestUrl(unittest.TestCase):
         self.assertIn("決まらない", err)
 
     def test_tie_with_same_url_and_different_versions_is_undecided(self):
-        """#727: 版を台帳のパスの順で選ぶと、付け替えでパスの順が変わったときに返る版が変わる。"""
+        """#727: version を台帳のパスの順で選ぶと、付け替えでパスの順が変わったときに返る version が変わる。"""
         self.w.ledger("", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1", "v1")])
         self.w.ledger("beta", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1", "v2")])
         rc, _, err = run("latest-url", self.w.ws)
         self.assertEqual(rc, 1)
-        self.assertIn("URL か版の違う published が 2 件", err)
+        self.assertIn("URL か version の違う published が 2 件", err)
 
     def test_tie_with_same_url_and_version_is_one(self):
-        """#727: 付け替えが途中で止まり、両方の置き場に同じ台帳があっても、同じ URL と版は1件と数える。"""
+        """#727: 付け替えが途中で止まり、両方の置き場に同じ台帳があっても、同じ URL と version は1件と数える。"""
         self.w.ledger("", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1", "v1")])
         self.w.ledger("engine", [self.pub("2026-12-02T00:00:00Z", "https://claude.ai/artifact/u1", "v1")])
         rc, out, err = run("latest-url", self.w.ws)
@@ -715,7 +715,7 @@ class TestRenameGuard(unittest.TestCase):
                     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
                         rc = merge_mod.main(argv)
                     self.assertEqual(rc, 2, argv)
-                    self.assertIn("もう一度打つ", err.getvalue())
+                    self.assertIn("もう一度実行する", err.getvalue())
         finally:
             p.terminate()
             p.wait()
@@ -751,7 +751,7 @@ class TestAfterRename(unittest.TestCase):
 
     形は付け替えの verb（engine の oe register rename）が残すものを直に置く: 元の置き場（.oe/ の直下）の集合のファイルは
     閉じた名前（<名前>.renamed-to-engine）になり、閉じた印（.oe/.renamed-to）があり、新しい置き場に同じ中身がある。
-    付け替えを打つ通しの形は engine の tests/test_multi_supervisor.sh の M9 にある。
+    付け替えを通しで実行するテストは engine の tests/test_multi_supervisor.sh の M9 にある。
     """
 
     def setUp(self):

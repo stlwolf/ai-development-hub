@@ -2,7 +2,7 @@
 # oe-viewer.sh — viewer ペイン解決ロジック（oe-view 用・source 専用）
 #
 # Sourced by bin/oe-view. Not intended for standalone execution.
-# 責務: viewer ペイン（md を glow で描画する固定ペイン）の記録の追跡・閉じてよいかの確かめ・
+# 責務: viewer ペイン（md を glow で描画する固定ペイン）の記録の追跡・閉じてよいかの確認・
 #       argv-spawn の replace モデル（同じ GUI のプロセスにあると確かめられたときだけ kill→新規
 #       spawn / 確かめられない・無いときは閉じずに spawn・#509）。
 # Naming: oe_viewer_* for public, _oe_viewer_* for private。wez（engine）ペインの操作は
@@ -19,10 +19,10 @@
 #   glow -p はページャ（シェルではない）ため send による再利用ができない。よって再利用は
 #   **replace**: 記録（OE_VIEW_STATE_FILE）の viewer が同じ GUI のプロセスにあると確かめられた
 #   ときだけ kill → 新 glow ペインを spawn → 記録の更新 / 確かめられない・無いときは閉じずに
-#   spawn + 記録の更新（#509・下の「前の viewer を閉じてよいかの確かめ」）。spawn 後に source ペイン
+#   spawn + 記録の更新（#509・下の「前の viewer を閉じてよいかの確認」）。spawn 後に source ペイン
 #   （WEZTERM_PANE）へ activate して focus 奪取を回避（#111）。
 #
-# 前の viewer を閉じてよいかの確かめ（#509・plan 2026-11-18-plan-509 の DJ-1）:
+# 前の viewer を閉じてよいかの確認（#509・plan 2026-11-18-plan-509 の DJ-1）:
 #   WezTerm のペイン番号はプロセスの中のカウンタで 0 から増やすだけで、同じプロセスの中では
 #   使い回さない（wezterm の mux/src/pane.rs）。起動し直すと 0 から振り直す。そこで記録には番号と
 #   一緒に「どの GUI のプロセスの番号か」（ソケットの実体のパスと、その GUI のプロセスの開始時刻）を

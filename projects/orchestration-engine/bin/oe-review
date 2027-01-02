@@ -177,7 +177,7 @@ DIFF_CONTENT="$(git -C "$WORKSPACE" diff "$DIFF_RANGE" 2>/dev/null || true)"
 # 自分の出力先で毎回 true になる。追跡済みのファイルにまで除外をかけると、出力先と同じ形のパスの
 # 追跡済みのファイルの変更を見落とす。
 # 未追跡のファイルは ls-files --others で1つずつ出す。status.showUntrackedFiles=no の設定に左右されず、
-# 古い git（2.25.1 で観測）で除外が `?? tmp/` のまとまりに効かない穴もない。gitignore 済みのものは数えない。
+# 古い git（2.25.1 で観測）で除外が `?? tmp/` のまとまりに効かない抜けもない。gitignore 済みのものは数えない。
 if ! WORKTREE_TRACKED="$(git -C "$WORKSPACE" status --porcelain --untracked-files=no -- . 2>/dev/null)"; then
   err "git status failed in ${WORKSPACE}; cannot tell whether the worktree matches ${REVIEWED_SHA}"; exit 2
 fi

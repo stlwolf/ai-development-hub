@@ -104,7 +104,7 @@ class TestPlace(Base):
                 self.assertEqual(got, want, "engine: " + p)
 
     def test_dotdot_after_symlinked_oe(self):
-        """.oe 自体が symlink で、その先で `..` を通るパス。`..` を文字の上で畳むと通った .oe を見失う（実装SO の2回目の指摘）。"""
+        """.oe 自体が symlink で、その先で `..` を通るパス。`..` を文字列のまま解決すると通った .oe を見失う（実装SO の2回目の指摘）。"""
         data = os.path.join(self.td, "data")
         store = os.path.join(data, "store")
         os.makedirs(store)
@@ -121,7 +121,7 @@ class TestPlace(Base):
             r = subprocess.run(["bash", "-c", '. "$1"; oe_supervisor_place_of "$2" "$3"', "_", sd, os.path.realpath(p), p],
                                capture_output=True, text=True)
             self.assertEqual(tuple(r.stdout.rstrip("\n").split("\t")), want, "engine")
-        # まだ無いフォルダの `..` を通るパスは、畳んだパスで .oe に届く（実装SO の3回目の指摘）
+        # まだ無いフォルダの `..` を通るパスは、解決したパスで .oe に届く（実装SO の3回目の指摘）
         q = os.path.join(ws3, "missing", "..", ".oe", "board-ledger.jsonl")
         self.assertEqual(boardlock.place_of_target(q), want)
         if os.path.isfile(sd) and shutil.which("bash"):

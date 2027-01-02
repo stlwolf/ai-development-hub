@@ -43,7 +43,7 @@ echo ""
 PANE_ID="$(wez pane split --bottom --percent 25 --wait-ready --timeout 10)"
 echo "pane_id     : ${PANE_ID}"
 
-# 2) 末尾に終端マーカーを独立行で送出（spawn.sh の marker emit 注入の手動版）
+# 2) 末尾に終端マーカーを独立行で送出（spawn.sh の marker emit 注入を手動で行うもの）
 wez pane send "$PANE_ID" "printf '\\n@@OE_EXIT:0\\n'"
 sleep 2
 

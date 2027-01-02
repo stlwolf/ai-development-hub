@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oe-jump — 通知/ラベルから対象 tmux ペインへワンアクションで focus（activate）する入口
+# oe-jump — 通知/ラベルから対象 tmux ペインへワンアクションで focus（activate）するコマンド
 #
 # usage: oe-jump [--print|-p] [--] [<target>]
 #        oe-jump --record [--] <target>

@@ -194,7 +194,7 @@ el_tl="$(row_of "$EL_TL" "EMPTYLABEL-PREVIEW")"
 ckc "timeline 空label: RELATION=%59 → %66" "$el_tl" "%59 → %66"
 ck "timeline 空label: turn=1" "1" "$(printf '%s' "$el_tl" | awk '{print $1}')"
 
-echo "[16] preview の制御文字（ESC 等）は空白へ畳む（端末注入防止・実装SO codex 指摘）"
+echo "[16] preview の制御文字（ESC 等）は空白に置き換える（端末注入防止・実装SO codex 指摘）"
 mkdir -p "$_TMP_DIR/ctrl"
 {
   printf '%s\n' '{"ts":"2026-06-22T16:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"p"},"to":{"pane":"%66","role":"child","label":"c"}}'
@@ -202,7 +202,7 @@ mkdir -p "$_TMP_DIR/ctrl"
 } > "$_TMP_DIR/ctrl/oe-events.jsonl"
 CT="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/ctrl" bash "$OE_ACTIVITY" --timeline)"
 ESC="$(printf '\033')"
-if printf '%s' "$CT" | LC_ALL=C grep -q "$ESC"; then echo "  FAIL: ESC 未畳み込み"; FAIL=$((FAIL+1)); else echo "  PASS: ESC folded to space"; PASS=$((PASS+1)); fi
+if printf '%s' "$CT" | LC_ALL=C grep -q "$ESC"; then echo "  FAIL: ESC を置き換えていない"; FAIL=$((FAIL+1)); else echo "  PASS: ESC folded to space"; PASS=$((PASS+1)); fi
 ckc "ctrl: 周辺テキスト CTRL 残存" "$CT" "CTRL"
 ckc "ctrl: 周辺テキスト INJECT 残存" "$CT" "INJECT"
 
@@ -242,11 +242,11 @@ printf '%s\n' '{"ts":"2026-07-02T12:11:00+00:00","type":"report_received","from"
 AIN2="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/acked" bash "$OE_ACTIVITY" --inbox)"
 ck "%66 全ack pending=0" "0" "$(printf '%s' "$(row_of "$AIN2" "ACK-R3-SAMESEC")" | awk '{print $3}')"
 
-echo "[19] PENDING 続き: 複数 ack は max（巻き戻りなし）/ ack 後の新着 / kick は数えない"
+echo "[19] PENDING 続き: 複数 ack は max（戻ることはない）/ ack 後の新着 / kick は数えない"
 # 古い ack（covers=1）を後から追記しても received は max のまま → pending=0 を維持
 printf '%s\n' '{"ts":"2026-07-02T12:12:00+00:00","type":"report_received","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"#206A"},"covers_count":1,"covers_last_ts":"2026-07-02T12:01:00+00:00"}' >> "$_TMP_DIR/acked/oe-events.jsonl"
 AIN3="$(env PATH="$STUB_BIN:$PATH" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/acked" bash "$OE_ACTIVITY" --inbox)"
-ck "古い ack 追記でも pending=0（max・巻き戻りなし）" "0" "$(printf '%s' "$(row_of "$AIN3" "ACK-R3-SAMESEC")" | awk '{print $3}')"
+ck "古い ack 追記でも pending=0（max・戻ることはない）" "0" "$(printf '%s' "$(row_of "$AIN3" "ACK-R3-SAMESEC")" | awk '{print $3}')"
 # ack 後の新着 → pending=1 に戻る。kick（%59→%66）は自分宛てでないので inbox/pending に影響しない
 printf '%s\n' '{"ts":"2026-07-02T12:20:00+00:00","type":"message_sent","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"#206A"},"preview":"ACK-KICK","delivery_signal":"none"}' >> "$_TMP_DIR/acked/oe-events.jsonl"
 printf '%s\n' '{"ts":"2026-07-02T12:21:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"#206A"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"ACK-R4-NEW","delivery_signal":"none"}' >> "$_TMP_DIR/acked/oe-events.jsonl"
@@ -288,10 +288,10 @@ _BOXC="$(printf '\342\224\200')"
 if printf '%s' "$RT" | LC_ALL=C grep -qF "$_BOXC"; then echo "  FAIL: box-drawing 残存"; FAIL=$((FAIL+1)); else echo "  PASS: box-drawing 除去"; PASS=$((PASS+1)); fi
 ckc "read: 周辺テキスト BOX 残存" "$RT" "BOX"
 
-echo "[23] #242: label も会話到達面で無害化（俯瞰・inbox・timeline の3表示・spawn/message/受領印の3出どころ）"
+echo "[23] #242: label も会話到達面で無害化（俯瞰・inbox・timeline の3表示・spawn/message/受領印の3つの由来）"
 mkdir -p "$_TMP_DIR/labelctrl"
 # 子 label = CSI + tool-call タグ列、親 label = US（列区切り）+ OSC + BEL。JSON の \uXXXX 形で書く。
-# US は jq 側の cntrl 畳みが無いと bash の read で列がずれる（TRIPS 列で見る）。<invoke は bash 側の
+# US は jq 側の cntrl の置き換えが無いと bash の read で列がずれる（TRIPS 列で見る）。<invoke は bash 側の
 # oe_sanitize_conversation でしか無害化されないので、label が bash ループで通っていることを確かめる。
 {
   printf '%s\n' '{"ts":"2026-06-22T19:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"boss\u001fB\u001b]0;T\u0007"},"to":{"pane":"%66","role":"child","label":"kid\u001b[31mK<invoke X"}}'
@@ -330,7 +330,7 @@ ck "overview: label の US で列がずれない（TRIPS=1）" "1" "$(row_of "$L
 ck "inbox: label の US で列がずれない（PENDING=0）" "0" "$(row_of "$LC_IN" "LBL-REPORT" | awk '{print $3}')"
 ckc "timeline: 受領印の行が出る（ack 行の label も通る）" "$LC_TL" "受領印 covers=1"
 
-echo "[24] #242: 文字列でない label（壊れた記録の数値）でも表示を続ける（jq の畳みは文字列だけに当てる）"
+echo "[24] #242: 文字列でない label（壊れた記録の数値）でも表示を続ける（jq の置き換えは文字列だけに当てる）"
 mkdir -p "$_TMP_DIR/labelnum"
 {
   printf '%s\n' '{"ts":"2026-06-22T20:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"p"},"to":{"pane":"%66","role":"child","label":42}}'
@@ -480,7 +480,7 @@ ck  "--all-eras: 前の %66 は、番号がいま在っても gone（3往復）"
 ck  "--all-eras: いまの時代の行が先" "NEW-1 OLD-3 OLD-77" "$(printf '%s\n' "$OUT" | grep -oE '(OLD|NEW)-[0-9]+' | tr '\n' ' ' | sed 's/ $//')"
 ckn "--all-eras: 出していない件数の行は出さない" "$OUT" "出していません"
 IN="$(runera "$ERA_START" --inbox --all-eras)"
-ck  "--inbox --all-eras: 前の時代は PENDING を - と出す（受領印はもう打てない）" "gone/3/-" "$(cols "$IN" "OLD-3" 3)"
+ck  "--inbox --all-eras: 前の時代は PENDING を - と出す（受領印はもう付けられない）" "gone/3/-" "$(cols "$IN" "OLD-3" 3)"
 ck  "--inbox --all-eras: いまの関係の PENDING は 1 のまま" "alive/1/1" "$(cols "$IN" "NEW-1" 3)"
 ck  "--all-eras --inbox（順が逆）でも同じ" "$IN" "$(runera "$ERA_START" --all-eras --inbox)"
 TL="$(runera "$ERA_START" --timeline --all-eras)"

@@ -212,10 +212,10 @@ mk_lease sid-pred >/dev/null
 
 echo "[3] 生きた委譲子が居ても閉じる（owner 裁定 2026-09-13）"
 # 以前はここが必須条件2で、子が居ると閉じなかった。**子が生きたままの交代が正常系**であり、
-# 止めているほうが不具合だという裁定で要求をやめた。数えて出し、穴の在り処を明示して閉じる。
+# 止めているほうが不具合だという裁定で要求をやめた。数えて出し、抜けの在り処を明示して閉じる。
 mk_child "%12" "%10"; printf '%%12\n' >> "$ALIVE"
 set +e
-# 入口 oe が PATH に在るかで案内の形が変わるので、oe だけを隠した PATH で走らせる（#621）。
+# oe が PATH に在るかで案内の形が変わるので、oe だけを隠した PATH で走らせる（#621）。
 # oe と同じディレクトリにある jq などは残すため、そのディレクトリは oe を除いた写し
 # （ほかの実行ファイルへの symlink を並べたもの）に差し替える。
 PATH_NO_OE=""; _shadow_n=0
@@ -236,15 +236,15 @@ ck  "0 で終わる"            "0" "$rc3"
 ckc "件数を言う"            "$out3" "生きた委譲子が 1 件ある"
 ckc "閉じない理由にしない"  "$out3" "閉じない理由にはしない"
 ckc "引き受けるものとして出す" "$out3" "後継が引き受けるもの"
-ckc "穴の在り処を出す"      "$out3" "残る穴: 生きた委譲子が自分から出す報告"
-ckc "塞ぎ方を出す"          "$out3" "報告の宛先は後継の pane である"
-ckc "挨拶では塞がらないと出す" "$out3" "挨拶では塞がりません"
-# **停止の直後がつけかえの打ち時である。** 前任が生きているうちは guard が拒むので、
-# ここでしか打てない。間が空くほど %N が別のペインへ再利用される窓が広がる。
-ckc "つけかえを打つよう案内する" "$out3" "いま打つこと: 引き受けた子の登記を自分の下へつけかえる"
-# **素の名前では案内しない。** oe-register は PATH に無いので、入口 oe から呼ぶ形で出す。
-# 入口が PATH に無いときは、隣の bin/oe を指す（#621）。
-ckc "打つ verb を出す"           "$out3" "oe register link"
+ckc "抜けの在り処を出す"      "$out3" "残る抜け: 生きた委譲子が自分から出す報告"
+ckc "防ぎ方を出す"          "$out3" "報告の宛先は後継の pane である"
+ckc "挨拶では防げないと出す" "$out3" "挨拶では防げません"
+# **停止の直後がつけかえを実行する時点である。** 前任が生きているうちは guard が拒むので、
+# ここでしか実行できない。間が空くほど %N が別のペインへ再利用される窓が広がる。
+ckc "つけかえを実行するよう案内する" "$out3" "いま実行すること: 引き受けた子の登記を自分の下へつけかえる"
+# **素の名前では案内しない。** oe-register は PATH に無いので、oe から呼ぶ形で出す。
+# oe が PATH に無いときは、隣の bin/oe を指す（#621）。
+ckc "実行する verb を出す"           "$out3" "oe register link"
 ckc "解決できるパスで出す"       "$out3" "bin/oe register link"
 ck  "PATH に無い oe-register の名前で出さない" "0" "$(printf '%s\n' "$out3" | grep -c 'oe-register link' | tr -d ' ')"
 ckc "間を空けるなと言う"         "$out3" "間に別の作業を挟まないでください"
@@ -260,11 +260,11 @@ set -e
 ck  "0 で終わる"          "0" "$rc4"
 ckc "数えられないと言う"  "$out4" "数えられない"
 nck "居ないとは言わない"  "$out4" "前任に生きた委譲子は居ない"
-# **unknown を 0 に畳まない。** 数え直せていないのに案内を出さないと、
+# **unknown を 0 として扱わない。** 数え直せていないのに案内を出さないと、
 # 「確かめられていない」が「つけかえ不要」に化ける（設計SO の指摘・2026-09-14）。
-ckc "unknown でもつけかえを案内する" "$out4" "いま打つこと: 引き受けた子の登記を自分の下へつけかえる"
+ckc "unknown でもつけかえを案内する" "$out4" "いま実行すること: 引き受けた子の登記を自分の下へつけかえる"
 ckc "誰を引き受けたか不明だと断る"   "$out4" "誰を引き受けたかは数え直せていません"
-ckc "拾い方を示す"                   "$out4" "oe tree で前任の下を拾ってから"
+ckc "調べ方を示す"                   "$out4" "oe tree で前任の下を調べてから"
 nck "居ない前提の文面にしない"       "$out4" "上に挙げた子の pane ごとに"
 ck  "前任は閉じた"        "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
@@ -362,7 +362,7 @@ ck "登記の mtime が動かない"         "$REG_M_BEFORE"    "$(date -r "$REG
 ck "イベントログの mtime が動かない" "$EV_M_BEFORE"     "$(date -r "$EV/oe-events.jsonl" +%s)"
 ckc "後始末はしないと言う"           "$out12" "後始末（登記の掃除・worktree の掃除・issue の close）はしていません"
 # 子0件の交代では、つけかえる相手が居ないので案内を出さない。
-nck "子0件ならつけかえの案内を出さない" "$out12" "いま打つこと: 引き受けた子の登記"
+nck "子0件ならつけかえの案内を出さない" "$out12" "いま実行すること: 引き受けた子の登記"
 
 echo "[14] 引き継ぎ文書が無ければ呼び方の誤り"
 set +e
@@ -466,7 +466,7 @@ ck  "kill-pane を呼ぶ"              "1" "$(grep -c 'kill-pane' "$CALL_LOG" | 
 ck  "前任は閉じた"                  "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
 # **最初の検査では子が見えていなかったこと**を確かめる。見えていたなら、あとから現れた子を
-# 数え直しで拾ったことの証拠にならない（この test は数え直しが走ることを見るためのものである）。
+# 数え直しで見つけたことの証拠にならない（この test は数え直しが走ることを見るためのものである）。
 nck "早い方の検査には出ていない"    "$out19" "前任に生きた委譲子が 1 件ある"
 rm -f "$LATE" "$REG"/*.json
 cat > "$STUB/gh" <<'EOF'
@@ -570,7 +570,7 @@ set +e
 out24="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc24=$?
 set -e
 ck  "0 で終わる"                  "0" "$rc24"
-ckc "閉じる直前に確かめたと言う"  "$out24" "閉じる直前の確かめ: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
+ckc "閉じる直前に確かめたと言う"  "$out24" "閉じる直前の確認: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
 ck  "前任は閉じた"                "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 ck  "kill-pane を呼ぶ"            "1" "$(grep -c 'kill-pane' "$CALL_LOG" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
@@ -591,7 +591,7 @@ fake_proc_del 910; fake_proc_add 910 "$S910" claude ttys010 910
 
 echo "[26] 引き継ぎ文書に pid の行が無くても（古い形式）、lease の記録で判定して閉じる"
 # #577 PR-4: 以前は pid の行が無いと閉じなかった。いまは機械の節を読まないので、文書の形に関係なく判定する。
-# pid の行が無い引き継ぎ文書を作る。**「無い」を「一致した」に畳まない。**
+# pid の行が無い引き継ぎ文書を作る。**「無い」を「一致した」として扱わない。**
 OLDFMT="$WS/.oe/handoff-oldfmt.md"
 {
   printf '%s\n' '<!-- oe-handoff:machine:begin -->'
@@ -658,7 +658,7 @@ ckc "処分が無いと言う"        "$out28" "処分が付いていない（�
 ck  "前任は生きたまま"        "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 
 echo "[29] 申告の表: 字下げされた行を黙って落とさない"
-# `/^\|/` で錨を打つと、字下げされた行（Markdown では有効な表の行）が数から消える。
+# `/^\|/` で錨を付けると、字下げされた行（Markdown では有効な表の行）が数から消える。
 # **一部だけ字下げされていると、その行の未処分を見逃す**（自分で試して見つけた・2026-09-13）。
 IND="$WS/.oe/handoff-indent.md"
 {
@@ -684,7 +684,7 @@ set +e
 out29="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$IND" --execute 2>&1)"; rc29=$?
 set -e
 ck  "非0 で終わる"            "1" "$rc29"
-ckc "字下げされた行を拾う"    "$out29" "PR #393"
+ckc "字下げされた行を読み取る"    "$out29" "PR #393"
 ckc "処分が無いと言う"        "$out29" "処分が付いていない（または語彙の外の）項目がある"
 ck  "前任は生きたまま"        "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 
@@ -782,7 +782,7 @@ echo "[33] 同一性の検査と kill のあいだに何も挟まない"
 # 以前は pid の突合が子の数え直しより前にあり、**確かめてから閉じるまでに別の処理が入っていた**。
 # そのあいだにペイン番号が再利用されると、確かめた相手と閉じる相手がずれる（実装SO の指摘）。
 # **窓を0にはできないが、あいだに何も挟まないことは機械で見られる。**
-# #577 PR-4: CALL_LOG の `kill-pane` の直前の呼び出しが、フォアグラウンドのプロセスの確かめ（開始時刻を
+# #577 PR-4: CALL_LOG の `kill-pane` の直前の呼び出しが、フォアグラウンドのプロセスの確認（開始時刻を
 # 読む ps）であることを見る（偽の ps と tmux の呼び出しも同じ CALL_LOG に書く）。
 mk_board "$BOARD"; mk_handoff "$HANDOFF" "sid-pred" "済んだ"
 : > "$CALL_LOG"
@@ -790,7 +790,7 @@ set +e
 FAKE_PROC_LOG="$CALL_LOG" "$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute >/dev/null 2>&1
 set -e
 prev_call="$(awk '/^tmux kill-pane/{print prev; exit} {prev=$0}' "$CALL_LOG")"
-ckc "kill の直前はフォアグラウンドのプロセスの確かめ" "$prev_call" "tpi-ps -o lstart= -p 910"
+ckc "kill の直前はフォアグラウンドのプロセスの確認" "$prev_call" "tpi-ps -o lstart= -p 910"
 ck  "kill-pane は1回だけ"              "1" "$(grep -c '^tmux kill-pane' "$CALL_LOG" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
 
@@ -902,7 +902,7 @@ ckc "件数は1件"                   "$out36" "申告の全項目に処分が�
 nck "区切り行を落とさない"        "$out36" ":---"
 
 echo "[37] worktree を数えられなければ、無いことにしない"
-# `git worktree list` の失敗を `wt_now=""` に畳んでいたので、**観測できていないのに未処分の
+# `git worktree list` の失敗を `wt_now=""` として扱っていたので、**観測できていないのに未処分の
 # worktree が無いことにして閉じた**（実装SO の指摘・2026-09-13）。git でない場所を渡して作る。
 NOGIT="$_TMP_DIR/not-a-repo"; mkdir -p "$NOGIT/.oe"
 cp "$HANDOFF" "$NOGIT/.oe/handoff.md"
@@ -1006,7 +1006,7 @@ set +e
 out40="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$NOLEAD" --execute 2>&1)"; rc40=$?
 set -e
 ck  "非0 で終わる"              "1" "$rc40"
-ckc "省略形の行を拾う"          "$out40" "PR #501 → 処分[]"
+ckc "省略形の行を読み取る"          "$out40" "PR #501 → 処分[]"
 ckc "処分が無いと言う"          "$out40" "処分が付いていない（または語彙の外の）項目がある"
 ck  "前任は生きたまま"          "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 
@@ -1020,7 +1020,7 @@ out41="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$CBLK" 2>&1)"
 set -e
 ck  "下見は 0 で終わる"         "0" "$rc41"
 ckc "件数は1件（にせの行を数えない）" "$out41" "申告の全項目に処分が付いている（1 件）"
-nck "にせの行を拾わない"        "$out41" "にせの行"
+nck "にせの行を読み取らない"        "$out41" "にせの行"
 
 echo "[42] worktree の照合が部分一致で通らない"
 # `grep -F` だったので、basename が別の項目の部分文字列であるだけで一致した
@@ -1072,7 +1072,7 @@ set +e
 out43="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc43=$?
 set -e
 ck  "0 で終わる"                    "0" "$rc43"
-ckc "フォアグラウンドで確かめたと言う" "$out43" "閉じる直前の確かめ: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
+ckc "フォアグラウンドで確かめたと言う" "$out43" "閉じる直前の確認: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
 ck  "kill-pane を呼ぶ"              "1" "$(grep -c 'kill-pane' "$CALL_LOG" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
 
@@ -1170,7 +1170,7 @@ ck  "非0 で終わる"                  "1" "$rc47"
 ckc "空白込みの basename で言う"    "$out47" "main 以外の worktree に処分が付いていない（foo bar）"
 ck  "前任は生きたまま"              "1" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 
-echo "[48] 閉じる直前の確かめが通ったことを出す"
+echo "[48] 閉じる直前の確認が通ったことを出す"
 # 緩めたことで「引けなかった」経路が通るようになった。**一致した側も出さないと、画面で
 # 区別できない**（緩めた結果を記録し損ねる形・自分で見つけた・2026-09-13）。
 mk_board "$BOARD"; mk_handoff "$HANDOFF" "sid-pred" "済んだ"
@@ -1178,12 +1178,12 @@ set +e
 out48="$("$OE_HANDOFF" retire -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --execute 2>&1)"; rc48=$?
 set -e
 ck  "0 で終わる"                "0" "$rc48"
-ckc "確かめたと出す"            "$out48" "閉じる直前の確かめ: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
+ckc "確かめたと出す"            "$out48" "閉じる直前の確認: %10 のフォアグラウンドのプロセスは前の generation の binding（pid 910）である"
 ckc "resume の案内を出す"       "$out48" "claude --resume sid-pred で開き直せます"
 ck  "前任は閉じた"              "0" "$(grep -cxF -- '%10' "$ALIVE" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
 
-echo "[49] 退任した generation のプロセスが retire を打っても閉じない"
+echo "[49] 退任した generation のプロセスが retire を実行しても閉じない"
 # DJ-8: 前任（退任した generation）のプロセスは、lease のいまの generation の binding ではない。
 mk_board "$BOARD"; mk_handoff "$HANDOFF" "sid-pred" "済んだ"
 : > "$CALL_LOG"
@@ -1219,7 +1219,7 @@ nck "世代で止めない"          "$out50" "tmux server の世代が変わっ
 ck  "kill-pane を呼ぶ"        "1" "$(grep -c 'kill-pane' "$CALL_LOG" | tr -d ' ')"
 printf '%%10\n' >> "$ALIVE"
 
-echo "[51] #495: 前任が初めて prepare を打ったときのままの申告では閉じない"
+echo "[51] #495: 前任が初めて prepare を実行したときのままの申告では閉じない"
 # 前の generation に控えた指紋（inherited_claim_sha256）と、いまの申告の節を比べる。前任が1文字も書いていなければ、
 # 表の行に処分が付いていても、それは前の世代の申告である。
 claim_sha() { awk '/^## 前任の自己申告/,/^## [^前]/' "$1" | awk 'NR == 1 || !/^## /' | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -c1-64; }
@@ -1229,7 +1229,7 @@ note_prev() { # <sha256> — 前の generation（14）に、控えた指紋を�
   f="$(find "$OE_LEASE_DIR" -name '*.json' | head -1)"
   jq --arg s "$1" '.generations |= map(if .generation == 14 then .inherited_claim_sha256 = $s else . end)' "$f" > "$f.n" && mv "$f.n" "$f"
 }
-STOP51="自己申告の節が、前任が初めて prepare を打ったときから1文字も変わっていない"
+STOP51="自己申告の節が、前任が初めて prepare を実行したときから1文字も変わっていない"
 mk_board "$BOARD"; mk_handoff "$HANDOFF" "sid-pred" "済んだ"
 mk_lease sid-pred >/dev/null; note_prev "$(claim_sha "$HANDOFF")"
 : > "$CALL_LOG"

@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # usage: oe-capture <pane_id> [--session-id <id>] [--lines <N>]
 #
-# bin/oe の spawn フローとは独立した読み取り専用入口（Issue #109 / Slice A）。
+# bin/oe の spawn フローとは独立した読み取り専用のコマンド（Issue #109 / Slice A）。
 # ペインの kill / cleanup は行わない（対話中ペインを壊さない）ため spawn/monitor/cleanup は source しない。
 #
 # viewport-only 制約: 読めるのは対象 pane の viewport 末尾 N 行（既定 50）のみ。

@@ -5,13 +5,13 @@ set -euo pipefail
 #                 scripts/validate-lease.sh の検証（#577 PR-1）
 #
 # 見るもの:
-#   (1) プロセスの生死を、ある・無い・分からないの3つで返す（ps の失敗を「無い」に畳まない・DJ-9）
+#   (1) プロセスの生死を、ある・無い・分からないの3つで返す（ps の失敗を「無い」として扱わない・DJ-9）
 #   (2) ペインのフォアグラウンドのプロセスの発見と、binding との照合を分けて返す（DJ-19）
 #   (3) heartbeat の候補の選び方（server の一致・鮮度の窓・lease と generation か session_id・同率は分かれた）
-#   (4) binding の張り替えの決まり（前が無い・本人・前が死んでいるときだけ。生きている・分からないは断る・epoch）
+#   (4) binding の更新の決まり（前が無い・本人・前が死んでいるときだけ。生きている・分からないは断る・epoch）
 #   (5) session_id の登録は本人だけで、開いた lease のあいだで重ならない（DJ-18・DJ-5）
 #   (6) generation を進める（planned・recover）・親の書き換えで epoch が増える・閉じる
-#   (7) whoami（環境変数・session_id・退任）と resolve（送る前の確かめ）
+#   (7) whoami（環境変数・session_id・退任）と resolve（送る前の確認）
 #   (8) gc は閉じた古い lease と古い sidecar だけを消し、.hb.* と参照されている sidecar を残す
 #   (9) 検査のスクリプトが正しい記録を通し、壊れた記録を落とす
 #   (9d) #727: 統括の名前の書き換え（境で確かめること・落ちた書き手の一時ファイル）・付け替えが走っているあいだの lease の書き込み・
@@ -32,7 +32,7 @@ _TMP_DIR="$(mktemp -d)"
 # shellcheck source=lib/exit-guard.sh
 source "$SCRIPT_DIR/lib/exit-guard.sh"
 trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
-# 本物の置き場を書き換えていないかを比べる印。テストの開始時に作り、以後は触らない（偽の道具の呼び出しの記録は
+# 本物の置き場を書き換えていないかを比べる印。テストの開始時に作り、以後は触らない（偽のツールの呼び出しの記録は
 # 呼ぶたびに更新されるので、比べる相手にすると途中で書いたものを見逃す・Copilot の指摘・PR #581）。
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
 
@@ -117,7 +117,7 @@ ck "空白の数が違っても同じ開始時刻なら生きている" "alive" 
 ck "pid が無ければ死んでいる" "dead" "$(oe_tpi_proc_state 999 "$S1")"
 ck "同じ pid で開始時刻が違えば別のプロセス（死んでいる）" "dead" "$(oe_tpi_proc_state 101 "$S2")"
 ck "ps が失敗したら分からない" "unknown" "$(FAKE_PS_FAIL=1 oe_tpi_proc_state 101 "$S1")"
-ck "ps が rc 1 とエラーを返しても、プロセスがあれば分からない（無いに畳まない）" "unknown" "$(FAKE_PS_RC1=1 FAKE_KILL_EXISTS=1 oe_tpi_proc_state 999 "$S1")"
+ck "ps が rc 1 とエラーを返しても、プロセスがあれば分からない（無いとして扱わない）" "unknown" "$(FAKE_PS_RC1=1 FAKE_KILL_EXISTS=1 oe_tpi_proc_state 999 "$S1")"
 ck "ps が rc 1 で kill -0 も No such process なら死んでいる" "dead" "$(FAKE_PS_RC1=1 oe_tpi_proc_state 999 "$S1")"
 ck "開始時刻が無ければ分からない" "unknown" "$(oe_tpi_proc_state 101 "")"
 ck "コマンド名" "claude" "$(oe_tpi_proc_comm 101)"
@@ -189,7 +189,7 @@ ck "先頭が 0 の時刻の拍動は外す（呼ぶ側の算術が八進数と�
 rm -f "${OE_HEARTBEAT_DIR:?}/sid-z.json"
 rm -f "${OE_HEARTBEAT_DIR:?}/sid-r.json"
 
-echo "=== (4) binding の張り替え ==="
+echo "=== (4) binding の更新 ==="
 L1="$(oe_lease_create delegation '#577' /ws "")"
 ck "作った記録が検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L1.json")"
 ck "作った直後の epoch は 0" "0" "$(oe_lease_epoch "$L1")"
@@ -202,12 +202,12 @@ ck "epoch が合わなければ rc 3" "3" "$(rc_of oe_lease_bind "$L1" 0 201 "$S
 ck "前が生きていれば断る" "5" "$(rc_of oe_lease_bind "$L1" 1 201 "$S2" claude)"
 ck "前が生きているか分からなければ断る" "5" "$(FAKE_PS_FAIL=1 rc_of oe_lease_bind "$L1" 1 201 "$S2" claude)"
 sed -i.bak "s/^101|/111|/" "$PS_TABLE"
-ck "前が死んでいれば張り替えられる" "0" "$(rc_of oe_lease_bind "$L1" 1 201 "$S2" claude)"
-ck "張り替えた binding" "201" "$(oe_lease_get "$L1" | jq -r '.generations[0].binding.pid')"
-ck "張り替える前の binding を rebinds に残す（#355）" "1:101:Fri Nov 6 02:44:37 2026" "$(oe_lease_get "$L1" | jq -r '.generations[0].rebinds | "\(length):\(.[0].pid):\(.[0].started)"')"
-ck "rebinds の要素に張り替えた時刻がある" "1" "$(oe_lease_get "$L1" | jq -r '.generations[0].rebinds[0] | if (.replaced_at | length) > 0 and (.bound_at | length) > 0 then 1 else 0 end')"
+ck "前が死んでいれば更新できる" "0" "$(rc_of oe_lease_bind "$L1" 1 201 "$S2" claude)"
+ck "更新した binding" "201" "$(oe_lease_get "$L1" | jq -r '.generations[0].binding.pid')"
+ck "更新する前の binding を rebinds に残す（#355）" "1:101:Fri Nov 6 02:44:37 2026" "$(oe_lease_get "$L1" | jq -r '.generations[0].rebinds | "\(length):\(.[0].pid):\(.[0].started)"')"
+ck "rebinds の要素に更新した時刻がある" "1" "$(oe_lease_get "$L1" | jq -r '.generations[0].rebinds[0] | if (.replaced_at | length) > 0 and (.bound_at | length) > 0 then 1 else 0 end')"
 mv "$PS_TABLE.bak" "$PS_TABLE"
-ck "張り替えたあとも検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L1.json")"
+ck "更新したあとも検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L1.json")"
 
 echo "=== (4b) ロックの引き取り ==="
 L7="$(oe_lease_create delegation '#lock' /ws "")"
@@ -243,9 +243,9 @@ ck "claim のあと" "302:sid-6:1" "$(oe_lease_get "$L6" | jq -r '"\(.generation
 ck "claim: binding が無いところに書いたときは rebinds を作らない" "absent" "$(oe_lease_get "$L6" | jq -r 'if .generations[0] | has("rebinds") then "present" else "absent" end')"
 ck "claim: 本人がもう一度取っても rebinds は増えない" "0:absent" "$(r="$(rc_of oe_lease_claim "$L6" 1 302 "$S3" claude sid-6)"; printf '%s:%s' "$r" "$(oe_lease_get "$L6" | jq -r 'if .generations[0] | has("rebinds") then "present" else "absent" end')")"
 sed -i.bak "s/^302|/312|/" "$PS_TABLE"
-ck "claim: 前が死んでいれば別のプロセスへ張り替える（#355 の復帰の形）" "0" "$(rc_of oe_lease_claim "$L6" 1 201 "$S2" claude sid-6)"
-ck "claim: 張り替える前の binding が rebinds に1つ入る" "1:302:201" "$(oe_lease_get "$L6" | jq -r '.generations[0] | "\(.rebinds | length):\(.rebinds[0].pid):\(.binding.pid)"')"
-ck "claim: 張り替えたあとも generation は進まない" "1:1" "$(oe_lease_get "$L6" | jq -r '"\(.current_generation):\(.generations | length)"')"
+ck "claim: 前が死んでいれば別のプロセスのものに更新する（#355 の復帰の形）" "0" "$(rc_of oe_lease_claim "$L6" 1 201 "$S2" claude sid-6)"
+ck "claim: 更新する前の binding が rebinds に1つ入る" "1:302:201" "$(oe_lease_get "$L6" | jq -r '.generations[0] | "\(.rebinds | length):\(.rebinds[0].pid):\(.binding.pid)"')"
+ck "claim: 更新したあとも generation は進まない" "1:1" "$(oe_lease_get "$L6" | jq -r '"\(.current_generation):\(.generations | length)"')"
 ck "claim: rebinds のある記録も検査を通る" "0" "$(rc_of "$VALIDATE" "$OE_LEASE_DIR/$L6.json")"
 mv "$PS_TABLE.bak" "$PS_TABLE"
 oe_lease_close "$L6"
@@ -353,9 +353,9 @@ sed -i.bak "s/^201|/211|/" "$PS_TABLE"
 oe_lease_bind "$R2" "$ER" 101 "$S1" claude
 mv "$PS_TABLE.bak" "$PS_TABLE"
 cp "$OE_LEASE_DIR/$R2.json" "$_TMP_DIR/r2.before"
-ck "recover が binding を張り替えたら 3" "3" "$(rc_of oe_lease_advance "$R2" "$ER" planned 302 "$S3" claude "$H1")"
-ck "3 のときは記録を書き換えない（張り替え）" "0" "$(rc_of cmp -s "$_TMP_DIR/r2.before" "$OE_LEASE_DIR/$R2.json")"
-ck "張り替えたあとの申告は rebound" "rebound" "$(oe_lease_declaration_state "$(oe_lease_get "$R2")" "$H1")"
+ck "recover が binding を更新したら 3" "3" "$(rc_of oe_lease_advance "$R2" "$ER" planned 302 "$S3" claude "$H1")"
+ck "3 のときは記録を書き換えない（更新）" "0" "$(rc_of cmp -s "$_TMP_DIR/r2.before" "$OE_LEASE_DIR/$R2.json")"
+ck "更新したあとの申告は rebound" "rebound" "$(oe_lease_declaration_state "$(oe_lease_get "$R2")" "$H1")"
 R3="$(race_lease)"; ER="$(oe_lease_epoch "$R3")"
 oe_lease_clear_retire "$R3" 201 "$S2"
 cp "$OE_LEASE_DIR/$R3.json" "$_TMP_DIR/r3.before"
@@ -444,7 +444,7 @@ ck "whoami（session_id）" "$out" "$(CLAUDE_CODE_SESSION_ID=sid-root "$OE_LEASE
 ck "whoami: 退任した generation は exit 7" "7" "$(CLAUDE_CODE_SESSION_ID=sid-1 rc_of "$OE_LEASE_BIN" whoami)"
 ck "bind: 前が生きていれば exit 5" "5" "$(CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-new rc_of "$OE_LEASE_BIN" bind "$out" -w "$_TMP_DIR/wsx" --owner-confirmed)"
 sed -i.bak "s/^302|/322|/" "$PS_TABLE"
-ck "bind: 前が死んでいれば張り替えて session_id を登録する" "0" "$(CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-new rc_of "$OE_LEASE_BIN" bind "$out" -w "$_TMP_DIR/wsx" --owner-confirmed)"
+ck "bind: 前が死んでいれば更新して session_id を登録する" "0" "$(CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-new rc_of "$OE_LEASE_BIN" bind "$out" -w "$_TMP_DIR/wsx" --owner-confirmed)"
 ck "bind（方法2）: もう記録にある session_id なら確かめを求めない" "0" "$(CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-new rc_of "$OE_LEASE_BIN" bind "$out" -w /nonexistent)"
 ck "bind のあとの session_id" "sid-root,sid-new" "$(oe_lease_get "$out" | jq -r '.generations[0].session_ids | join(",")')"
 mv "$PS_TABLE.bak" "$PS_TABLE"
@@ -603,11 +603,11 @@ oe_lease_bind "$LN1" 0 501 "$S5" claude >/dev/null 2>&1 || true
 oe_lease_register_session "$LN1" sid-alpha 501 "$S5" >/dev/null 2>&1 || true
 ck "whoami は統括の名前を出す" "alpha" "$(CLAUDE_CODE_SESSION_ID=sid-alpha oe_lease_whoami | jq -r '.supervisor_name')"
 ck "whoami: 名前の無い lease は空の文字列" "" "$(CLAUDE_CODE_SESSION_ID=sid-root oe_lease_whoami | jq -r '.supervisor_name')"
-ck "名前の確かめ: 同じワークスペースの開いた lease と重なれば rc 11" "11" "$(rc_of oe_lease_name_check "$WSA" alpha)"
-ck "名前の確かめ: 別のワークスペースなら使える" "0" "$(rc_of oe_lease_name_check "$WSB" alpha)"
-ck "名前の確かめ: 名前の形が違えば rc 2" "2" "$(rc_of oe_lease_name_check "$WSA" cockpit)"
+ck "名前の確認: 同じワークスペースの開いた lease と重なれば rc 11" "11" "$(rc_of oe_lease_name_check "$WSA" alpha)"
+ck "名前の確認: 別のワークスペースなら使える" "0" "$(rc_of oe_lease_name_check "$WSB" alpha)"
+ck "名前の確認: 名前の形が違えば rc 2" "2" "$(rc_of oe_lease_name_check "$WSA" cockpit)"
 mkdir -p "$WSB/.oe/supervisors/delta"
-ck "名前の確かめ: フォルダが残っている名前は予約として rc 11" "11" "$(rc_of oe_lease_name_check "$WSB" delta)"
+ck "名前の確認: フォルダが残っている名前は予約として rc 11" "11" "$(rc_of oe_lease_name_check "$WSB" delta)"
 ck "名前のある統括がいるワークスペース（lease）" "0" "$(rc_of oe_lease_named_in_workspace "$WSA")"
 ck "名前のある統括がいるワークスペース（フォルダ）" "0" "$(rc_of oe_lease_named_in_workspace "$WSB")"
 WSC="$_TMP_DIR/ws-c"; mkdir -p "$WSC"
@@ -620,19 +620,19 @@ ck "create --root --name は名前つきの lease を作る" "beta" "$(oe_lease_
 ck "create --root --name は自分を binding に書く" "502" "$(oe_lease_get "$outb" | jq -r '.generations[0].binding.pid')"
 ck "同じワークスペースの同じ名前は exit 11" "11" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-beta2 rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
 ck "断ったときは lease を作らない" "1" "$(nlease beta)"
-ck "同じ session_id で打ち直すと、いまと同じく exit 8（名前を見る前に止まる）" "8" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
-# 同じプロセスが別の session_id で打つ（自分のプロセスを binding に持つ lease を使う経路）
-ck "同じプロセスが違う名前で打つと exit 11（付け替えない）" "11" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name other)"
-ck "同じプロセスが同じ名前で打つと同じ lease（冪等）" "$outb" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+ck "同じ session_id でもう一度実行すると、いまと同じく exit 8（名前を見る前に止まる）" "8" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
+# 同じプロセスが別の session_id で実行する（自分のプロセスを binding に持つ lease を使う経路）
+ck "同じプロセスが違う名前で実行すると exit 11（付け替えない）" "11" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name other)"
+ck "同じプロセスが同じ名前で実行すると同じ lease（冪等）" "$outb" "$(CLAUDE_PID=502 CLAUDE_CODE_SESSION_ID=sid-beta-r "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name beta)"
 ck "付け替えを断ったあとも名前は元のまま" "beta" "$(oe_lease_get "$outb" | jq -r '.supervisor_name')"
 ck "--name は --root が無ければ exit 2" "2" "$(rc_of "$OE_LEASE_BIN" create --label '#9' --name beta)"
 ck "--name の形が違えば exit 2" "2" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name i900)"
 ck "予約されたフォルダの名前は exit 11" "11" "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-x rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSB" --name delta)"
-# 自分を binding に書けなかったら、作った名前つきの lease を閉じる（作りかけの lease が名前を塞がない・実装SO の指摘）
+# 自分を binding に書けなかったら、作った名前つきの lease を閉じる（作りかけの lease が名前を使えなくしない・実装SO の指摘）
 ck "claude でないプロセスの名前つきの作成は失敗する" "6" "$(CLAUDE_PID=401 CLAUDE_CODE_SESSION_ID=sid-eps rc_of "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)"
 ck "失敗したときは名前つきの開いた lease を残さない" "0" "$(nlease eps)"
 ck "同じ名前でやり直せる" "eps" "$(oe_lease_get "$(CLAUDE_PID=503 CLAUDE_CODE_SESSION_ID=sid-eps2 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSC" --name eps)" | jq -r '.supervisor_name')"
-# 2つのプロセスが同時に同じ名前で作っても、通るのは1つだけ（名前の確かめと作成を共通のロックで囲む）
+# 2つのプロセスが同時に同じ名前で作っても、通るのは1つだけ（名前の確認と作成を共通のロックで囲む）
 WSD="$_TMP_DIR/ws-d"; mkdir -p "$WSD"
 ( CLAUDE_PID=504 CLAUDE_CODE_SESSION_ID=sid-g1 OE_LEASE_LOCK_RETRY=100 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSD" --name gamma >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g1.rc" ) &
 ( CLAUDE_PID=505 CLAUDE_CODE_SESSION_ID=sid-g2 OE_LEASE_LOCK_RETRY=100 "$OE_LEASE_BIN" create --root --label cockpit -w "$WSD" --name gamma >/dev/null 2>&1; echo "$?" > "$_TMP_DIR/g2.rc" ) &
@@ -701,7 +701,7 @@ ck "付け替えが走っていれば親の書き換えは 13" "13" "$(rc_of oe_
 ck "付け替えが走っていれば閉じるのも 13" "13" "$(rc_of oe_lease_close "$RU")"
 ck "13 のときは記録を1バイトも書き換えない" "0" "$(rc_of cmp -s "$_TMP_DIR/ru.run" "$RUF")"
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
-ck "付け替えのプロセスが死んでいれば、記録があっても lib は書く（打ち直しは verb が扱う）" "0" "$(rc_of oe_lease_register_session "$RU" sid-r4 601 "$S6")"
+ck "付け替えのプロセスが死んでいれば、記録があっても lib は書く（再実行は verb が扱う）" "0" "$(rc_of oe_lease_register_session "$RU" sid-r4 601 "$S6")"
 oe_rename_jlock_hold "$WSR" "$RU" 0
 bash -c '. "$1/lib/supervisor-dir.sh"; sleep 0' _ "$PROJECT_DIR"
 ck "このシェルが記録の横のロックを持っていれば、自分に阻まれない" "0" "$(rc_of oe_lease_set_parent "$RU" "$(oe_lease_epoch "$RU")" "")"
@@ -838,7 +838,7 @@ n0="$(nfiles)"
 out="$(CLAUDE_PID=701 CLAUDE_CODE_SESSION_ID=sid-e1 "$OE_LEASE_BIN" create --root --label cockpit -w "$WE" 2>&1)" && r=0 || r=$?
 ck "create --root: 名前が無ければ exit 11" "11" "$r"
 ck "create --root: 断ったときは lease を作らない" "$n0" "$(nfiles)"
-ck "create --root: 目的ごとに打つものを出す" "3" "$(printf '%s' "$out" | grep -c '^  - ' || true)"
+ck "create --root: 目的ごとに実行するコマンドを出す" "3" "$(printf '%s' "$out" | grep -c '^  - ' || true)"
 out="$("$OE_LEASE_BIN" create --kind supervisor --label cockpit -w "$WE" 2>&1)" && r=0 || r=$?
 ck "create --kind supervisor: 名前が要るワークスペースでは exit 11" "11" "$r"
 ck "create --kind supervisor: --root --name を案内する" "1" "$(printf '%s' "$out" | grep -c 'oe lease create --root --label cockpit --name' || true)"
@@ -848,7 +848,7 @@ WN3="$_TMP_DIR/ws-n3"; mkdir -p "$WN3/.oe"
 mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
 out="$(OE_LEASE_LOCK_RETRY=2 CLAUDE_PID=703 CLAUDE_CODE_SESSION_ID=sid-e3 "$OE_LEASE_BIN" create --root --label cockpit -w "$WN3" 2>&1)" && r=0 || r=$?
 ck "create --root: 名前の無い統括でも、名前のロックが取れなければ exit 4" "4" "$r"
-ck "create --root: ロックが取れなければ、もう一度打つように出す" "1" "$(printf '%s' "$out" | grep -c 'もう一度打って' || true)"
+ck "create --root: ロックが取れなければ、もう一度実行するように出す" "1" "$(printf '%s' "$out" | grep -c 'もう一度実行して' || true)"
 ck "create --root: ロックが取れなければ lease を作らない" "0" "$(nopen_unnamed "$WN3")"
 ck "create --kind supervisor も名前のロックを取る（取れなければ exit 4）" "4" "$(OE_LEASE_LOCK_RETRY=2 rc_of "$OE_LEASE_BIN" create --kind supervisor --label cockpit -w "$WN3")"
 ck "委譲の lease の作成は名前のロックを取らない" "0" "$(OE_LEASE_LOCK_RETRY=2 rc_of "$OE_LEASE_BIN" create --label '#11' -w "$WN3")"
@@ -899,7 +899,7 @@ ck "記録が無ければ、いままでどおり閉じる" "0:closed" "$(fclose
 ck "記録が無ければ、記録の横のロックのファイルを作らない" "no" "$([ -e "$(oe_supervisor_rename_journal lockfile "$WF" "$F2")" ] && echo yes || echo no)"
 F3="$(nf fd)"; fj "$F3" copying
 ck "lib: stopped-rename を付けると、段 copying の記録では閉じない（15）" "15:open" "$(r=0; oe_lease_close "$F3" stopped-rename >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
-ck "lib: 付けなければ、いままでどおり閉じる（打ち直しは verb が扱う）" "0:closed" "$(r=0; oe_lease_close "$F3" >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
+ck "lib: 付けなければ、いままでどおり閉じる（再実行は verb が扱う）" "0:closed" "$(r=0; oe_lease_close "$F3" >/dev/null 2>&1 || r=$?; printf '%s:%s' "$r" "$(fstate "$F3")")"
 rm -f "$(fjp "$F3")"
 
 echo "=== (9g) #449: ID を作れないときは、欠けた ID を返さず、lease も作らない ==="

@@ -96,7 +96,7 @@ ck "lease_id は無い" "null" "$(jq -r '.lease_id' "$HB/sid-x.json")"
 echo "[7] 100% を超えない・agent は上書きできる"
 P7="$(jq -cn --arg t "$T" '{hook_event_name:"PostModelRequest", session_id:"sid-w", model:"m", transcript_path:$t, token_usage:{input_tokens:900000, cached_input_tokens:0, output_tokens:0}}')"
 run_hook "$P7" OE_HB_AGENT=other >/dev/null
-ck "100 で頭打ち" "100.0" "$(jq -r '.context_pct' "$HB/sid-w.json")"
+ck "100 を上限にする" "100.0" "$(jq -r '.context_pct' "$HB/sid-w.json")"
 ck "agent の上書き" "other" "$(jq -r '.agent' "$HB/sid-w.json")"
 
 echo "[9] #562 マージ後: ペインの主の会話だけを書く（サブエージェント・記録の無い内部の会話・codex exec は書かない）"
@@ -107,7 +107,7 @@ mk() { jq -cn --arg sid "$1" --arg t "$2" '{hook_event_name:"UserPromptSubmit", 
 run_hook "$(mk m-cli "$_TMP_DIR/cli.jsonl")" >/dev/null
 ck "source が cli の会話は書く" "yes" "$([[ -f "$HB/m-cli.json" ]] && echo yes || echo no)"
 run_hook "$(mk m-exec "$_TMP_DIR/exec.jsonl")" >/dev/null
-ck "source が exec の会話（ペインから打った codex exec）は書かない" "no" "$([[ -f "$HB/m-exec.json" ]] && echo yes || echo no)"
+ck "source が exec の会話（ペインから実行した codex exec）は書かない" "no" "$([[ -f "$HB/m-exec.json" ]] && echo yes || echo no)"
 run_hook "$(mk m-sub "$_TMP_DIR/sub.jsonl")" >/dev/null
 ck "source がサブエージェントの会話は書かない" "no" "$([[ -f "$HB/m-sub.json" ]] && echo yes || echo no)"
 run_hook "$(mk m-none "")" >/dev/null

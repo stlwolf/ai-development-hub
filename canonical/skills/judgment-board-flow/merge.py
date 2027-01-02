@@ -16,7 +16,7 @@
                html-one-pager の build.py check を通す（カードの key と Q・候補 の番号の統括どうしの重なりは、そこで止まる）。
   next-number  問いの番号（Q<数字>）か選ぶ表の候補の番号（候補<数字>）を、全員で共有のカウンタ（.oe/board-numbers.json）
                からロックの中で振る。全員のデータと台帳で使った最大の番号より小さい番号は振らない。
-  latest-url   全員の台帳の published のうち、時刻が最も新しいものの URL と版を出す（読むだけ）。統括が1人なら、
+  latest-url   全員の台帳の published のうち、時刻が最も新しいものの URL と version を出す（読むだけ）。統括が1人なら、
                その台帳の最後の published と同じ結果になる。
 
 3つのサブコマンドは、ワークスペースの判断ボードの書き込みのロック（.oe/ のフォルダに掛ける flock。同じフォルダの
@@ -381,7 +381,7 @@ def cmd_merge(args):
         out = os.path.join(oe_dir(ws), "board-merged.json")
     check_out_path(ws, out, early=True)
     # 判断ボードの書き込みのロックを、データを読む前に取り、書き終えるまで持つ（#727・DJ-9）。build.py check は、
-    # 書いた内容の写しに対して、ロックを外してから行う（ロックを持ったまま検査を待たず、次の merge が置いた版を検査しない）。
+    # 書いた内容の写しに対して、ロックを外してから行う（ロックを持ったまま検査を待たず、次の merge が置いた内容を検査しない）。
     fd = lock_ws(ws)
     try:
         stop_if_renaming(ws)
@@ -484,7 +484,7 @@ def _remove_dir(path):
 
 
 def numbers_in_history(ws):
-    """作業層に残る出したページ（page-board*.html）とデータの写し（board*.json*）から、Q と候補の最大の番号を拾う。"""
+    """作業層に残る出したページ（page-board*.html）とデータの写し（board*.json*）から、Q と候補の最大の番号を読み取る。"""
     mq, mr = 0, 0
     dirs = [oe_dir(ws)]
     sdir = os.path.join(oe_dir(ws), SUPERVISORS_DIR)
@@ -585,8 +585,8 @@ def cmd_next_number(args):
         mq, mr = used_numbers(ws)
         if not os.path.exists(counter):
             # カウンタを初めて作るときは、取り下げた問いなど、いまのデータと台帳に番号が残っていないものも数える。
-            # 出したページと、データの写し（*.bak*）に残る番号を拾う（多めに数えても番号を飛ばすだけで害は無い・
-            # Copilot の指摘・PR #700）。それでも拾えない過去の番号は --at-least で渡す。Q と候補の両方をカウンタに残す。
+            # 出したページと、データの写し（*.bak*）に残る番号を読み取る（多めに数えても番号を飛ばすだけで害は無い・
+            # Copilot の指摘・PR #700）。それでも読み取れない過去の番号は --at-least で渡す。Q と候補の両方をカウンタに残す。
             pq, pr = numbers_in_history(ws)
             cur["q"] = max(cur["q"], mq, pq)
             cur["row"] = max(cur["row"], mr, pr)
@@ -630,12 +630,12 @@ def cmd_latest_url(args):
         return 1
     best.sort(key=lambda t: t[0])
     top = best[-1]
-    # 同じ時刻の候補の中で、URL か版のどちらかが食い違えば決まらない（#727・DJ-9）。版を台帳のパスの順で選ぶと、
-    # 付け替えでパスの順が変わったときに返る版が変わるため。同じ URL と版は1件と数える（付け替えが途中で止まり、
+    # 同じ時刻の候補の中で、URL か version のどちらかが食い違えば決まらない（#727・DJ-9）。version を台帳のパスの順で選ぶと、
+    # 付け替えでパスの順が変わったときに返る version が変わるため。同じ URL と version は1件と数える（付け替えが途中で止まり、
     # 両方の置き場に同じ台帳があるとき）。
     ties = {(b[1], b[2]) for b in best if b[0] == top[0]}
     if len(ties) > 1:
-        print("merge.py: 同じ時刻（%s）に URL か版の違う published が %d 件ある。最新の URL が決まらない" % (top[0], len(ties)), file=sys.stderr)
+        print("merge.py: 同じ時刻（%s）に URL か version の違う published が %d 件ある。最新の URL が決まらない" % (top[0], len(ties)), file=sys.stderr)
         return 1
     print("%s\t%s\t%s\t%s" % (top[1], top[2], top[0], top[3]))
     return 0
@@ -655,7 +655,7 @@ def parser():
     n.add_argument("--kind", choices=("q", "row"), default="q", help="q は Q<数字>、row は 候補<数字>")
     n.add_argument("--count", type=int, default=1)
     n.add_argument("--at-least", type=int, default=0, help="この番号より小さい番号は振らない（カウンタを初めて作るとき、前に案内した番号の続きを渡す）")
-    u = sub.add_parser("latest-url", help="全員の台帳の published のうち最も新しい URL と版を出す")
+    u = sub.add_parser("latest-url", help="全員の台帳の published のうち最も新しい URL と version を出す")
     u.add_argument("workspace")
     return p
 

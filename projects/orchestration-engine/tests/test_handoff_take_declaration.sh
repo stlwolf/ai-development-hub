@@ -93,7 +93,7 @@ mk_board() { # <path> <pane> <代目>
   # shellcheck disable=SC2016  # backtick は席の宣言の Markdown 記法
   printf '# START HERE\n\n鮮度: 2026-12-08 / 現統括: pane `%s`（統括%s代目・2026-12-08 着任）\n' "$2" "$3" > "$1"
 }
-mk_old_doc() { # <path> <前の交代の前任の lease> — 前の交代で前任が prepare を打った文書（いまの generation の1つ前を指す）
+mk_old_doc() { # <path> <前の交代の前任の lease> — 前の交代で前任が prepare を実行した文書（いまの generation の1つ前を指す）
   cat > "$1" <<EOF
 # 引き継ぎ（前の交代）
 <!-- oe-handoff:machine:begin -->
@@ -127,7 +127,7 @@ rc=0; out="$(take_as 911 %11 --board "$BOARD_A" --handoff "$DOC_A")" || rc=$?
 show_take "$out"
 ck  "[1] 1 で止まる" "1" "$rc"
 ckc "[1] 前任がいまの generation で退任を申告していないと言う" "$out" "いまの generation で退任を申告していません"
-ckc "[1] 前任のセッションで prepare を打ち直すと言う" "$out" "前任のセッションで prepare を打ち直してもらってから"
+ckc "[1] 前任のセッションで prepare をもう一度実行すると言う" "$out" "前任のセッションで prepare をもう一度実行してもらってから"
 unchanged "[1]" "$P" "$BOARD_A"
 
 echo "=== [1b] 機械の節がほぼ空の文書でも、take は止まる ==="
@@ -140,7 +140,7 @@ rc=0; out="$(take_as 911 %11 --board "$BOARD_A" --handoff "$DOC_A")" || rc=$?
 show_take "$out"
 ck  "[1b] 1 で止まる" "1" "$rc"
 ckc "[1b] 前任がいまの generation で退任を申告していないと言う" "$out" "いまの generation で退任を申告していません"
-ckc "[1b] 前任のセッションで prepare を打ち直すと言う" "$out" "前任のセッションで prepare を打ち直してもらってから"
+ckc "[1b] 前任のセッションで prepare をもう一度実行すると言う" "$out" "前任のセッションで prepare をもう一度実行してもらってから"
 unchanged "[1b]" "$P" "$BOARD_A"
 
 # (a)・(b) の前提の状態: 名前の無い統括 A（%10・pid 910）と名前 beta の統括 B（%20・pid 920）。A の前の交代の文書が既定の置き場に残り、

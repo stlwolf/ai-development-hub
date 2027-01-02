@@ -19,7 +19,7 @@
     },
     "from": {
       "$ref": "#/definitions/endpoint",
-      "description": "発生元（child_spawned=親 / message_sent=送信元 / report_received=受領者=ack を打った側）。pane/role/label を emit 時に焼き込む。"
+      "description": "発生元（child_spawned=親 / message_sent=送信元 / report_received=受領者=ack を付けた側）。pane/role/label を emit 時に焼き込む。"
     },
     "to": {
       "$ref": "#/definitions/endpoint",
@@ -57,7 +57,7 @@
     },
     "nonce": {
       "type": "string",
-      "description": "prompt_received のみ（#299）: 取り込んだ prompt に埋まっていた相関 ID。message_sent.delivery_receipt.nonce と1対1で突き合わせる。同じ nonce の prompt_received が複数来ても受領は1件として畳む（冪等）。",
+      "description": "prompt_received のみ（#299）: 取り込んだ prompt に埋まっていた相関 ID。message_sent.delivery_receipt.nonce と1対1で突き合わせる。同じ nonce の prompt_received が複数来ても受領は1件として数える（冪等）。",
       "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
     },
     "covers_count": {
@@ -77,7 +77,7 @@
     },
     "server_pid": {
       "type": "string",
-      "description": "supervisor_succession のみ（#390）: 交代した時点の tmux server の pid。pane 番号は server をまたぐと再利用されるので、これが無いと別世代の同番号 pane と区別できない（#290 §7.2 が『server identity を持たせると2つの穴が同時に閉じる』と書いた位置）。supervisor_recovery（#355）でも、復帰した時点の tmux server の pid を入れる。"
+      "description": "supervisor_succession のみ（#390）: 交代した時点の tmux server の pid。pane 番号は server をまたぐと再利用されるので、これが無いと別世代の同番号 pane と区別できない（#290 §7.2 が『server identity を持たせると2つの抜けが同時に無くなる』と書いた位置）。supervisor_recovery（#355）でも、復帰した時点の tmux server の pid を入れる。"
     },
     "covers_last_ts": {
       "type": "string",
@@ -87,7 +87,7 @@
     "covers_since_ts": {
       "type": "string",
       "format": "date-time",
-      "description": "report_received のみ・任意（#485）: covers_count を数え始めた時刻（受領印を打ったときの tmux サーバの起動時刻）。covers_count は、この時刻より前の message_sent を含まない。ペイン番号はサーバを起動し直すと振り直されるので、2つ以上前のサーバの記録が残っていても、どの message をカバーするかが決まる。省略時（従来イベント・起動時刻が引けなかったとき）はログの先頭から数えたものとして読む。"
+      "description": "report_received のみ・任意（#485）: covers_count を数え始めた時刻（受領印を付けたときの tmux サーバの起動時刻）。covers_count は、この時刻より前の message_sent を含まない。ペイン番号はサーバを起動し直すと振り直されるので、2つ以上前のサーバの記録が残っていても、どの message をカバーするかが決まる。省略時（従来イベント・起動時刻が引けなかったとき）はログの先頭から数えたものとして読む。"
     }
   },
   "definitions": {
@@ -132,7 +132,7 @@
           "lease_id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
           "bind_reason": { "enum": ["spawn", "root", "rebind", "adopt"] }
         },
-        "description": "lease_bound（#577）は lease の binding を書いた・張り替えたことを残す。from=binding したプロセスのペイン、to は空。bind_reason は spawn（oe-delegate が子を起こした）・root（手で立てた統括の oe-lease create --root）・rebind（本人の oe-lease bind）・adopt（一度だけの取り込み）。"
+        "description": "lease_bound（#577）は lease の binding を書いた・更新したことを残す。from=binding したプロセスのペイン、to は空。bind_reason は spawn（oe-delegate が子を起こした）・root（手で立てた統括の oe-lease create --root）・rebind（本人の oe-lease bind）・adopt（一度だけの取り込み）。"
       }
     },
     {
@@ -181,7 +181,7 @@
           "from": { "properties": { "role": { "const": "" } } },
           "to": { "properties": { "role": { "const": "" } } }
         },
-        "description": "supervisor_recovery（#355）は oe-recover が復帰の1回ごとに1行書く。from=復帰したペイン（lease_id と generation を持つ）、to は空。kind は lease の種類。recovery_id はその1回を見分ける ULID（作れなければ空）。prev_binding は張り替える前の binding（lease の rebinds の最後の要素・無ければ項目ごと無い）。complete=false の行は「復帰の変換が終わっていない」で、undone に済んでいない工程の名前が並ぶ。role はどちらも空にする（復帰は spawn の親子ではない）。"
+        "description": "supervisor_recovery（#355）は oe-recover が復帰の1回ごとに1行書く。from=復帰したペイン（lease_id と generation を持つ）、to は空。kind は lease の種類。recovery_id はその1回を見分ける ULID（作れなければ空）。prev_binding は更新する前の binding（lease の rebinds の最後の要素・無ければ項目ごと無い）。complete=false の行は「復帰の変換が終わっていない」で、undone に済んでいない工程の名前が並ぶ。role はどちらも空にする（復帰は spawn の親子ではない）。"
       }
     },
     {
@@ -193,7 +193,7 @@
           "brief": { "type": "string" },
           "preview": { "type": "string" }
         },
-        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確かめで外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由（no_lease_record=親の lease の記録が無い・no_heartbeat=いまの generation の拍動の候補が無い・ambiguous_heartbeat=いちばん新しい候補が同じ時刻で別のペインに分かれた。#639 の前はこの3つを unresolved に書いていたので、古い行には unresolved が残る・screen_dialog=親の画面で選択の問いか許可の確認が開いたまま・screen_draft=親の入力欄に書きかけが残ったまま。この2つは宛先を引けていて、上限まで待っても空かなかったので送らなかった・target_changed=空くのを待つあいだに親の lease の持ち主が別のペインかプロセスに替わった・#486・#490）、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
+        "description": "delivery_held（#355・decision #577 の D15 の申し送り）は、子が oe-send --to-parent で親の lease へ送ろうとして、送る前の確認で外れて送らなかったときに書く。from=子（lease_id と generation を持つ）、to=親の lease（to.lease_id・pane は空）。held_reason は外れた理由（no_lease_record=親の lease の記録が無い・no_heartbeat=いまの generation の拍動の候補が無い・ambiguous_heartbeat=いちばん新しい候補が同じ時刻で別のペインに分かれた。#639 の前はこの3つを unresolved に書いていたので、古い行には unresolved が残る・screen_dialog=親の画面で選択の問いか許可の確認が開いたまま・screen_draft=親の入力欄に書きかけが残ったまま。この2つは宛先を引けていて、上限まで待っても空かなかったので送らなかった・target_changed=空くのを待つあいだに親の lease の持ち主が別のペインかプロセスに替わった・#486・#490）、brief は --brief のパス、preview は送ろうとした1行の先頭。送れなかった送信の履歴であって、未回収の報告の集合ではない（再送で届いたもの・同じ報告の繰り返しを含みうる）。"
       }
     }
   ]

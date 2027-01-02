@@ -20,7 +20,7 @@ owner が「会話面の応答が読みづらい」と観測した。output styl
 
 ## 使い方
 
-腕別の集計（R-2 で最初に打つコマンド）:
+腕別の集計（R-2 で最初に実行するコマンド）:
 
 ```bash
 cd projects/orchestration-engine/scripts/register-metrics
@@ -57,7 +57,7 @@ runners/run-fork-batch.sh <RUN> oe348-empty readable-conversation
 
 runner は `is_error` と `rc` を読み、manifest の末尾に `status` / `rc` / `is_error` の3列を足す。失敗した run では runner 自身も非0で終わる。`run-fork-batch.sh` は失敗が1本でもあれば非0で終わる。
 
-`verify-style-injection.py` は、全行が `ok` のときだけ0を返す。1行も確認できなければ2を返す（母集団が空でも緑になる穴を塞ぐため）。検証の門として使える。
+`verify-style-injection.py` は、全行が `ok` のときだけ0を返す。1行も確認できなければ2を返す（母集団が空でも緑になるのを防ぐため）。検証の門として使える。
 
 ## 凍結した閾値（2026-09-05 の HG-2 承認時に固定）
 
@@ -70,7 +70,7 @@ runner は `is_error` と `rc` を読み、manifest の末尾に `status` / `rc`
 
 1軸でも超えたら「フラグ」を立て、**フラグ率**を腕の間で比べる。閾値は後の腕を見てから動かさない。
 
-内部語の**拡張リスト**（`jargon2_*`）は参考列であり、**採用ゲートには使わない**。指摘された文から語を拾って足すと、その文に合わせた物差しになるためである。
+内部語の**拡張リスト**（`jargon2_*`）は参考列であり、**採用ゲートには使わない**。指摘された文から語を取り出して足すと、その文に合わせた物差しになるためである。
 
 ## 分かっている限界
 

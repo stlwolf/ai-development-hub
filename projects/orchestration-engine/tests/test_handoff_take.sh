@@ -9,7 +9,7 @@ set -euo pipefail
 # OE_HANDOFF_* のノブで stub に差し替える。稼働中の統括の席を動かさないための境界である。
 #
 # 見るもの:
-#   (1) 席の張替が DJ-8 の不変条件を満たす（最後の marker より後ろで後継の pane が前任より先）
+#   (1) 席の書き換えが DJ-8 の不変条件を満たす（最後の marker より後ろで後継の pane が前任より先）
 #   (2) 前提を満たさないときは **board を1バイトも書き換えない**（fail-closed）
 #   (3) 何度実行しても同じ結果になる
 #   (4) 途中で落ちたとき、何が済んで何が済んでいないかが出る
@@ -36,10 +36,10 @@ unset CLAUDE_PID CLAUDE_CODE_SESSION_ID OE_LEASE_ID OE_GENERATION 2>/dev/null ||
 # shellcheck source=lib/exit-guard.sh
 source "$SCRIPT_DIR/lib/exit-guard.sh"
 trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
-# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb を入口 bin/oe 越しの呼び出しに差し替える（既定では何も変えない）。
+# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb をbin/oe 経由の呼び出しに差し替える（既定では何も変えない）。
 # shellcheck source=fixtures/via-entry.sh
 . "$SCRIPT_DIR/fixtures/via-entry.sh"
-# 下の [11b] は実物の oe-selfcheck を直に呼ぶ。既定の回でも入口越しの回でも HOME を一時ディレクトリへ向け、
+# 下の [11b] は実物の oe-selfcheck を直に呼ぶ。既定の回でも oe 経由の回でも HOME を一時ディレクトリへ向け、
 # 実物の oe-selfcheck が本物の ~/.claude を読む経路を残さない（#605 の設計SO の指摘 2・#611）。
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
 OE_HANDOFF="$(via_entry_verb "$OE_HANDOFF" "$_TMP_DIR")"
@@ -144,12 +144,12 @@ lease_lib oe_lease_bind "$PRED_LEASE" 0 910 'Sat Nov  7 09:00:00 2026' claude
 HAB="$(cd -P "$WS/.oe" && pwd)/handoff.md"
 lease_lib oe_lease_declare_retire "$PRED_LEASE" 910 'Sat Nov  7 09:00:00 2026' "$HAB" || { echo "FAIL: 前提の状態として前任の退任の申告を書けない"; exit 1; }
 
-echo "[1] 席の張替と検算（正常系）"
+echo "[1] 席の書き換えと検算（正常系）"
 out="$("$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" --reason context_exhaustion 2>&1)" || true
-ckc "張り替えたと言う"     "$out" "board の宣言を自分（%11）へ張り替えた"
+ckc "書き換えたと言う"     "$out" "board の宣言を自分（%11）に書き換えた"
 ckc "検算したと言う"       "$out" "読み直して自分が返る"
 ckc "委譲子0件を確かめた"  "$out" "前任に生きた委譲子は居ない"
-# 子が居ないのにつけかえを案内すると、打つ相手が無い指示になる。
+# 子が居ないのにつけかえを案内すると、実行する相手が無い指示になる。
 nck "つけかえの案内を出さない" "$out" "登記を自分の下へつけかえていない"
 ckc "session_id を確かめた" "$out" "前任の session_id を確かめた"
 ckc "自己登記した"         "$out" "root として登記した"
@@ -209,13 +209,13 @@ ckc "件数を出す"            "$out3" "生きた委譲子: 1 件"
 ckc "子を一覧で出す"        "$out3" "%12"
 ckc "引き受けたと言う"      "$out3" "引き受けた委譲子を確かめた（1 件・交代は止めない）"
 ckc "新しい報告先を伝えていないと言う" "$out3" "新しい報告先を伝えていない"
-ckc "機構では塞がらないと言う"         "$out3" "PARENT_TMUX_PANE は差し替えられない"
+ckc "機構では防げないと言う"         "$out3" "PARENT_TMUX_PANE は差し替えられない"
 # **登記のつけかえは宛先の通知とは別の工程である。** 片方をやっても他方は動かない。
 # 一覧を出すだけだと「見せられた＝処理された」と読まれる（実地で統括が飛ばした）。
 ckc "登記のつけかえが未了だと言う"     "$out3" "登記を自分の下へつけかえていない"
-ckc "打つ verb を言う"                 "$out3" "oe register link"
-ckc "打ち時が retire のあとだと言う"   "$out3" "retire --execute\` のあと"
-ckc "席は動いた"            "$out3" "board の宣言を自分（%11）へ張り替えた"
+ckc "実行する verb を言う"                 "$out3" "oe register link"
+ckc "実行する時点が retire のあとだと言う"   "$out3" "retire --execute\` のあと"
+ckc "席は動いた"            "$out3" "board の宣言を自分（%11）に書き換えた"
 ck  "board は書き換わった"  "%11" "$(oe_seat_resolve "$BOARD")"
 rm -f "$REG"/*.json
 
@@ -290,7 +290,7 @@ stub_sc="$("$STUB/selfcheck" 2>/dev/null; true)"
 real_shape="$(printf '%s' "$real_sc" | shape_of)"
 stub_shape="$(printf '%s' "$stub_sc" | shape_of)"
 if [ -z "$real_shape" ]; then
-  # **取れなかったことを「同じだった」に畳まない。** 形を確かめられていないなら落とす。
+  # **取れなかったことを「同じだった」として扱わない。** 形を確かめられていないなら落とす。
   echo "  FAIL: 実物の oe-selfcheck --json から形を取れない（jq が無い / 出力が JSON でない）"
   FAIL=$((FAIL+1))
 else
@@ -324,7 +324,7 @@ mk_board "$BOARD"
 perl -i -pe 's/統括\*\*14代目\*\*/統括/' "$BOARD"
 rm -f "$EV/oe-events.jsonl"
 out9="$("$OE_HANDOFF" take -w "$WS" --board "$BOARD" --handoff "$HANDOFF" 2>&1)" || true
-ckc "席は取れている"           "$out9" "張り替えた"
+ckc "席は取れている"           "$out9" "書き換えた"
 ckc "イベントは書いていないと言う" "$out9" "世代が分からない"
 ck  "ログに交代イベントが無い"   "0" "$(grep -c 'supervisor_succession' "$EV/oe-events.jsonl" 2>/dev/null | tr -d ' ' || echo 0)"
 
@@ -350,7 +350,7 @@ set -e
 ck "非0 で終わる" "1" "$rc11"
 ck "ペインを起こしていない" "0" "$(grep -c '^split' "$CALL_LOG" | tr -d ' ')"
 
-echo "[16] seat: pane が無い board は張り替えない"
+echo "[16] seat: pane が無い board は書き換えない"
 NOPANE="$_TMP_DIR/nopane.md"; printf '鮮度: 2026-01-01 / 現統括: まだ居ない\n' > "$NOPANE"
 set +e
 oe_seat_rewrite "$NOPANE" "%11" 2 "2026-01-01" ""; rc12=$?
@@ -405,13 +405,13 @@ set -e
 ckc "書けていないと言う" "$(cat "$_TMP_DIR/out16.txt")" "交代イベントが記録されていない"
 ck  "ログは増えていない"  "$n_before" "$(grep -c '' "$EV/oe-events.jsonl" | tr -d ' ')"
 
-echo "[22] 別イベントの文字列に型名が入っていても拾わない"
+echo "[22] 別イベントの文字列に型名が入っていても読み取らない"
 : > "$EV/oe-events.jsonl"
 jq -cn '{ts:"2026-01-01T00:00:00+00:00", type:"message_sent", from:{pane:"%10",role:"",label:""}, to:{pane:"%11",role:"",label:""}, preview:"supervisor_succession の話", delivery_signal:"none"}' >> "$EV/oe-events.jsonl"
 set +e
 ( source "$PROJECT_DIR/lib/event-bus.sh"; oe_event_succession_recorded "%10" "%11" ) >/dev/null 2>&1; rc17=$?
 set -e
-ck "型で選ぶので拾わない" "1" "$rc17"
+ck "型で選ぶので読み取らない" "1" "$rc17"
 
 echo "[23] start: ペインが現れなければ送らない"
 cat > "$STUB/tmux" <<EOF
@@ -459,8 +459,8 @@ set +e
 ( source "$PROJECT_DIR/lib/event-bus.sh"; oe_event_succession_recorded "" "%11" 0 "" "900" ) >/dev/null 2>&1; rc20=$?
 ( source "$PROJECT_DIR/lib/event-bus.sh"; oe_event_succession_recorded "" "%11" 0 "" "111" ) >/dev/null 2>&1; rc21=$?
 set -e
-ck "server_pid が違えば拾わない" "1" "$rc20"
-ck "server_pid が合えば拾う"     "0" "$rc21"
+ck "server_pid が違えば読み取らない" "1" "$rc20"
+ck "server_pid が合えば読み取る"     "0" "$rc21"
 
 echo "[27] 世代と理由の値を検証してから書き換える（board の部分更新を作らない）"
 mk_board "$BOARD"; before="$(cat "$BOARD")"
@@ -474,7 +474,7 @@ ck "0 の世代は 2"           "2" "$rc23"
 ck "未知の理由は 2"         "2" "$rc24"
 ck "board を書き換えない"    "$before" "$(cat "$BOARD")"
 
-echo "[28] 置き去りのロックで board を永久に塞がない"
+echo "[28] 置き去りのロックで board を永久に使えなくしない"
 ST="$_TMP_DIR/stale.md"; mk_board "$ST"
 mkdir -p "${ST}.lock"; printf '%s' '999999' > "${ST}.lock/pid"   # 生きていない pid
 set +e
@@ -506,7 +506,7 @@ SCH="$PROJECT_DIR/schemas/oe-events.schema.json"
 ck "from.role の const が空" '""' "$(jq -c '.allOf[] | select(.if.properties.type.const == "supervisor_succession") | .then.properties.from.properties.role.const' "$SCH")"
 ck "to.role の const が空"   '""' "$(jq -c '.allOf[] | select(.if.properties.type.const == "supervisor_succession") | .then.properties.to.properties.role.const' "$SCH")"
 
-echo "[32] 張り替えた行が、人に自己矛盾して読めない"
+echo "[32] 書き換えた行が、人に自己矛盾して読めない"
 RD="$_TMP_DIR/readable.md"; mk_board "$RD"
 oe_seat_rewrite "$RD" "%11" 15 "2026-09-12" "%10" "%10" >/dev/null 2>&1 || true
 rline="$(grep -m1 -- '現統括:' "$RD")"
@@ -550,8 +550,8 @@ ck "old が pane でなければ 2"    "2" "$rc27"
 ck "expect が pane でなければ 2" "2" "$rc28"
 ck "board を書き換えない"        "$vl_before" "$(cat "$VL")"
 
-echo "[36] 末尾に改行の無い board でも席を張り替える（#496）"
-# Write の道具や手の編集では、board の最後の行が改行で終わらないことがよくある。
+echo "[36] 末尾に改行の無い board でも席を書き換える（#496）"
+# Write のツールや手の編集では、board の最後の行が改行で終わらないことがよくある。
 # 以前は行数の検査が wc -l（改行の数）で、書き換え後が1つ多く数えられて必ず rc=2 になっていた。
 NL="$_TMP_DIR/nonl.md"; mk_board "$NL"
 printf '%s' "$(cat "$NL")" > "$NL.tmp" && mv "$NL.tmp" "$NL"
@@ -560,7 +560,7 @@ nl_lines="$(awk 'END { print NR }' "$NL")"
 set +e
 oe_seat_rewrite "$NL" "%11" 15 "2026-09-12" "%10" "%10"; rc36=$?
 set -e
-ck "張替は 0 で終わる"   "0"   "$rc36"
+ck "書き換えは 0 で終わる"   "0"   "$rc36"
 ck "宣言は後継を指す"     "%11" "$(oe_seat_resolve "$NL")"
 ck "行数が変わらない"     "$nl_lines" "$(awk 'END { print NR }' "$NL")"
 ckc "最後の行が残る"      "$(tail -n1 "$NL")" "本文は触られてはならない。"
@@ -571,9 +571,9 @@ set +e
 oe_seat_rewrite "$RC" "%11" 15 "2026-11-08" "%10" "%10" recover; rc37=$?
 set -e
 rcline="$(grep -m1 -- '現統括:' "$RC")"
-ck  "張替は 0 で終わる"        "0"   "$rc37"
+ck  "書き換えは 0 で終わる"        "0"   "$rc37"
 ck  "宣言は復帰したペインを指す" "%11" "$(oe_seat_resolve "$RC")"
-ckc "復帰の註を書く"            "$rcline" "前のペイン \`%10\` は応答なし・復帰で張り替え"
+ckc "復帰の註を書く"            "$rcline" "前のペイン \`%10\` は応答なし・復帰で書き換え"
 ckc "過去の記録だと分かる印がある" "$rcline" "これより後ろは前のペインまでの記録である"
 nck "交代の註を書かない"        "$rcline" "退任申告済み"
 # retire は「前任 `%N`」の形の最初の一致を閉じる相手として読む（bin/oe-handoff の cmd_retire）。
@@ -642,10 +642,10 @@ set +e
 out40="$(take_v)"; rc40=$?
 set -e
 ck  "take は 0 で終わる" "0" "$rc40"
-ckc "席を取った" "$out40" "board の宣言を自分（%11）へ張り替えた"
+ckc "席を取った" "$out40" "board の宣言を自分（%11）に書き換えた"
 ckc "最後の終了の経路で job を置いた" "$out40" "見張りの job の再登録: oe-vitals install: installed"
 ckc "済んだことに入れる" "$out40" "見張りの job（oe-vitals）を確かめた（installed"
-ckc "置いた plist は全員を見る走査を打つ" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$VPLIST" 2>/dev/null)" '"vitals","--all","--write-latest"'
+ckc "置いた plist は全員を見る走査を実行する" "$(/usr/bin/plutil -extract ProgramArguments json -o - "$VPLIST" 2>/dev/null)" '"vitals","--all","--write-latest"'
 set +e
 out40b="$(take_v)"; rc40b=$?
 set -e
@@ -660,7 +660,7 @@ out41="$(take_v)" || true
 ckc "早く終了する経路を通った" "$out41" "席は既に自分"
 ckc "ロードされていない job を登録し直す" "$out41" "見張りの job の再登録: oe-vitals install: installed"
 
-echo "[42] #726: job の再登録に失敗しても席を取ることは止めず、打ち直した take（早く終了する経路）が登録し直す"
+echo "[42] #726: job の再登録に失敗しても席を取ることは止めず、再実行した take（早く終了する経路）が登録し直す"
 VS42="$_TMP_DIR/vlc42"; mkdir -p "$VS42"; printf 'bootstrap_fail=2\n' > "$_TMP_DIR/script42"
 set +e
 out42="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)"; rc42=$?
@@ -669,7 +669,7 @@ ck  "job の再登録に失敗しても take は 0" "0" "$rc42"
 ckc "失敗を済んでいないことに入れる" "$out42" "見張りの job（oe-vitals）を登録し直せていない（rc=1"
 : > "$_TMP_DIR/script42"
 out42b="$(VSTATE="$VS42" VSCRIPT="$_TMP_DIR/script42" take_v)" || true
-ckc "打ち直した take が job を登録し直す" "$out42b" "見張りの job の再登録: oe-vitals install: installed"
+ckc "再実行した take が job を登録し直す" "$out42b" "見張りの job の再登録: oe-vitals install: installed"
 
 echo "[43] #726: job の再登録の verb が無くても take は止まらない（差し替え用の環境変数 OE_HANDOFF_VITALS）"
 set +e
@@ -679,8 +679,8 @@ ck  "take は 0 で終わる" "0" "$rc43"
 ckc "job を登録し直せなかったことを出す" "$out43" "見張りの job（oe-vitals）を登録し直せていない（rc=127"
 
 if [ "${OE_TEST_VIA_ENTRY:-}" = "1" ]; then
-  echo "=== 入口越しに呼んだ（#605 の T-9） ==="
-  ck "verb を入口越しに呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
+  echo "=== oe 経由で呼んだ（#605 の T-9） ==="
+  ck "verb を oe 経由で呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
 fi
 
 echo

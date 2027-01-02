@@ -17,16 +17,16 @@
 #   oe-lease gc [--days <N>] [--dry-run]
 #   oe-lease adopt [--dry-run]
 #
-#   create --root  手で立てた統括が、自分の Bash から打つ。lease を作り、自分を binding に書き、
+#   create --root  手で立てた統括が、自分の Bash から実行する。lease を作り、自分を binding に書き、
 #                  自分の session_id を登録する（DJ-18）。--name は統括の名前（#671）で、同じワークスペースの
 #                  開いた統括の lease と重なるか、.oe/supervisors/<名前>/ がもうあれば、作らずに exit 11 で止まる。
 #                  --name が無いとき、名前が要るワークスペース（名前のある統括がいる・名前の無い置き場を付け替えで閉じた・
 #                  名前の無い統括の付け替えの途中）では、名前の無い統括の lease を作らずに exit 11 で止まる（#727）。
 #                  統括の lease は、名前の有無によらず、名前を確かめてから自分を binding に書くまでを名前のロックの中で作る。
-#                  ロックが取れなければ exit 4（もう一度打つ）。
-#   bind           本人が自分の Bash から打つ。いまの generation の binding を自分に張り替え（前の binding が
+#                  ロックが取れなければ exit 4（もう一度実行する）。
+#   bind           本人が自分の Bash から実行する。いまの generation の binding を自分に更新し（前の binding が
 #                  生きていないと確かめられたときか、もう自分のときだけ）、自分の session_id を登録する。
-#                  張り替えと登録は1回の書き込みで、session_id がほかにあれば binding も変えない。
+#                  更新と登録は1回の書き込みで、session_id がほかにあれば binding も変えない。
 #                  自分の session_id がまだその lease に無いとき（名乗る方法3・会話の記録の lease_id を渡すとき）は、
 #                  lease の workspace が自分の workspace と一致することを確かめ、統括の lease なら
 #                  --owner-confirmed（owner が確かめた）を求める（DJ-7）。
@@ -35,7 +35,7 @@
 #   close          統括の lease の付け替えの記録があれば（#727・DJ-3）、記録の横のロックを待たずに試してから、lease のロックの
 #                  中で記録を確かめる。付け替えが走っているか、途中で止まっていれば閉じずに exit 13 で止まる。段が closed なら
 #                  閉じたあとで記録を消す（閉じた lease の表示は要らない）。
-#   finish         作業を終えた子を、親が閉じる（#821）。打ったのが親・孫が無い・issue が閉じている・その issue の開いた PR が
+#   finish         作業を終えた子を、親が閉じる（#821）。実行したのが親・孫が無い・issue が閉じている・その issue の開いた PR が
 #                  無い・worktree に残りが無い・プロセスの本人を確かめられる、をすべて検証し、通ればペインと lease を閉じる。
 #                  1つでも外れるか検証できなければ、何も変えずに exit 10。--check は検証の結果だけを出す。閉じていれば exit 7、
 #                  閉じる途中で失敗すれば lease を開いたまま exit 1。ラベルの先頭が #番号 でない子は検証できない。
@@ -48,8 +48,8 @@
 #
 # exit: lib/lease.sh の戻り値の決まりをそのまま返す。
 #   0 成功 / 1 対象が無い / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない / 4 ロックが取れない
-#   5 張り替えを断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している
-#   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確かめ）
+#   5 更新を断った・本人を確かめられない / 6 エージェントか会話を確かめられない / 7 閉じている・退任している
+#   8 session_id がほかの lease にある / 9 binding が無い / 10 確かめが要る（workspace・起動時の lease または generation の不一致、owner の確認）
 #   11 統括の名前が使えない（重なる・予約されている・自分の lease の名前と違う・名前が要るワークスペースで名前が無い）
 #   13 統括の名前の付け替えが走っているか、途中で止まっている（#727）
 set -euo pipefail
@@ -74,7 +74,7 @@ self_proc() {
   local pid started comm
   oe_agent_self >/dev/null 2>&1 || true
   pid="$OE_AGENT_SELF_PID"
-  [ -n "$pid" ] || { err "自分の pid が分かりません（claude なら CLAUDE_PID、codex なら CODEX_THREAD_ID と親をたどった codex の pid。エージェントの Bash から打ってください）"; return 2; }
+  [ -n "$pid" ] || { err "自分の pid が分かりません（claude なら CLAUDE_PID、codex なら CODEX_THREAD_ID と親をたどった codex の pid。エージェントの Bash から実行してください）"; return 2; }
   started="$(oe_tpi_proc_started "$pid")" || { err "自分のプロセスの開始時刻を読めません（pid ${pid}）"; return 6; }
   comm="$(oe_tpi_proc_comm "$pid")" || { err "自分のプロセスのコマンド名を読めません（pid ${pid}）"; return 6; }
   local sid="$OE_AGENT_SELF_SID"
@@ -122,13 +122,13 @@ case "$cmd" in
     if [ "$root" -eq 1 ]; then
       # 自分のプロセスを binding に持つ lease がもうあれば（adopt で取り込まれた統括など）、新しく作らずに
       # それを使い、自分の session_id を登録する。作ると同じプロセスに lease が2つでき、子の親が分かれる
-      # （実装SO の指摘・PR-2）。binding が自分と一致するので、名乗る方法3 の確かめは要らない。
+      # （実装SO の指摘・PR-2）。binding が自分と一致するので、名乗る方法3 の確認は要らない。
       if have="$(oe_lease_find_by_binding "$SELF_PID" "$SELF_STARTED" 2>/dev/null)"; then
         [ "$(printf '%s\n' "$have" | grep -c .)" -eq 1 ] || { err "自分のプロセスを binding に持つ lease が複数あります: $(printf '%s' "$have" | tr '\n' ' ')"; exit 3; }
         # 名前は書き換えない（付け替えは #671 の範囲の外）。渡された名前が違えば止まる。
         hname="$(oe_lease_get "$have" | jq -r '.supervisor_name // ""')"
         if [ -n "$sname" ] && [ "$sname" != "$hname" ]; then
-          err "自分の lease ${have} の統括の名前は「${hname:-なし}」で、渡された名前「${sname}」と違います（ここでは名前を付け替えません。付け替えるには oe register rename --name ${sname} --board <席の宣言> を打ちます）"; exit 11
+          err "自分の lease ${have} の統括の名前は「${hname:-なし}」で、渡された名前「${sname}」と違います（ここでは名前を付け替えません。付け替えるには oe register rename --name ${sname} --board <席の宣言> を実行します）"; exit 11
         fi
         rc=0; oe_lease_claim "$have" "$(oe_lease_epoch "$have")" "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$SELF_SID" || rc=$?
         [ "$rc" -eq 0 ] || { err "lease ${have} に自分の session_id を登録できませんでした（rc=${rc}）"; exit "$rc"; }
@@ -141,7 +141,7 @@ case "$cmd" in
     locked=0
     if [ "$kind" = "supervisor" ]; then
       rc=0; oe_lease_names_lock || rc=$?
-      [ "$rc" -eq 0 ] || { err "統括の名前のロックを取れません（rc=${rc}）。少し待ってもう一度打ってください"; exit 4; }
+      [ "$rc" -eq 0 ] || { err "統括の名前のロックを取れません（rc=${rc}）。少し待ってもう一度実行してください"; exit 4; }
       locked=1
       if [ -n "$sname" ]; then
         rc=0; oe_lease_name_check "$ws" "$sname" || rc=$?
@@ -154,8 +154,8 @@ case "$cmd" in
     if [ "$rc" -ne 0 ]; then [ "$locked" -eq 0 ] || oe_lease_names_unlock; exit "$rc"; fi
     if [ "$root" -eq 1 ]; then
       rc=0; oe_lease_claim "$id" 0 "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$SELF_SID" || rc=$?
-      # ロックの中で作った統括の lease は、自分を binding に書けなければ閉じてから止まる（作りかけの lease が名前を塞がない
-      # ように・実装SO の指摘。#727 から名前の無い統括も同じ。打ち直しで binding の無い lease が増えないように）。
+      # ロックの中で作った統括の lease は、自分を binding に書けなければ閉じてから止まる（作りかけの lease が名前を使えなくしない
+      # ように・実装SO の指摘。#727 から名前の無い統括も同じ。再実行で binding の無い lease が増えないように）。
       if [ "$rc" -ne 0 ] && [ "$locked" -eq 1 ]; then oe_lease_close "$id" >/dev/null 2>&1 || true; fi
       [ "$locked" -eq 0 ] || oe_lease_names_unlock
       [ "$rc" -eq 0 ] || { err "作った lease ${id} に自分を binding できませんでした（rc=${rc}）"; exit "$rc"; }
@@ -188,7 +188,7 @@ case "$cmd" in
         err "起動時の generation ${OE_GENERATION} は lease ${id} の現在の generation ではありません"; exit 10
       fi
     fi
-    # 名乗る方法2（自分の session_id がもうこの lease にある）なら追加の確かめは要らない。方法3 なら確かめる。
+    # 名乗る方法2（自分の session_id がもうこの lease にある）なら追加の確認は要らない。方法3 なら確かめる。
     if ! printf '%s' "$cur" | jq -e --arg s "$SELF_SID" 'any(.generations[]; (.session_ids // []) | index($s))' >/dev/null; then
       lws="$(printf '%s' "$cur" | jq -r '.workspace')"
       lws_real="$(cd "$lws" 2>/dev/null && pwd -P)" || lws_real=""
@@ -198,14 +198,14 @@ case "$cmd" in
         err "lease ${id} の workspace（${lws}）が自分の workspace（${ws}）と一致しません。lease_id を読み違えていないか確かめてください"; exit 10
       fi
       if [ "$(printf '%s' "$cur" | jq -r '.kind')" = "supervisor" ] && [ "$confirmed" -ne 1 ]; then
-        err "統括の lease ${id} に、記録に無い session_id で名乗ります。owner に確かめてから --owner-confirmed を付けて打ってください"; exit 10
+        err "統括の lease ${id} に、記録に無い session_id で名乗ります。owner に確かめてから --owner-confirmed を付けて実行してください"; exit 10
       fi
     fi
     rc=0; oe_lease_claim "$id" "$epoch" "$SELF_PID" "$SELF_STARTED" "$SELF_COMM" "$SELF_SID" || rc=$?
     case "$rc" in
       0) ;;
       3) err "lease ${id} は読んだあとに書き換えられました（取り合いに負けた）。もう一度確かめてください"; exit 3 ;;
-      5) err "前の binding のプロセスが生きているか、生きているか分からないので張り替えません"; exit 5 ;;
+      5) err "前の binding のプロセスが生きているか、生きているか分からないので更新しません"; exit 5 ;;
       6)
         if [ "$OE_AGENT_SELF" = "codex" ]; then
           err "lease ${id} に Codex の会話 ${SELF_SID} を登録できません"
@@ -287,7 +287,7 @@ case "$cmd" in
     rc=0; oe_lease_close "$id" stopped-rename || rc=$?
     case "$rc" in
       0) ;;
-      1) # 閉じたあと、段 closed の記録を消す前に落ちた形の打ち直しでは、記録だけを消す（実装SO の1回目の指摘）
+      1) # 閉じたあと、段 closed の記録を消す前に落ちた形の再実行では、記録だけを消す（実装SO の1回目の指摘）
          if [ -n "$cnonce" ] && oe_supervisor_rename_journal remove "$cws" "$id" "$cnonce" closed 2>/dev/null; then
            printf '%s\n' "lease ${id} の付け替えの記録（段 closed）を消しました" >&2
          fi
@@ -324,7 +324,7 @@ case "$cmd" in
     if [ "$check" -eq 1 ]; then oe_lease_finish_check "$id" || rc=$?; else oe_lease_finish "$id" || rc=$?; fi
     case "$rc" in
       7)  err "lease ${id} はもう閉じています" ;;
-      10) err "閉じてよいと検証できないので、lease ${id} を閉じていません。通らなかった条件を片付けてから打ち直してください" ;;
+      10) err "閉じてよいと検証できないので、lease ${id} を閉じていません。通らなかった条件を片付けてからもう一度実行してください" ;;
       1)  oe_lease_get "$id" >/dev/null 2>&1 || err "lease ${id} がありません" ;;
     esac
     exit "$rc"
@@ -352,7 +352,7 @@ case "$cmd" in
     [ -n "${OE_DELEGATE_STATE_DIR:-}" ] && [ -d "$OE_DELEGATE_STATE_DIR" ] || { err "registry の置き場がありません"; exit 1; }
     spid="${OE_LEASE_SERVER_PID:-}"
     if [ -z "$spid" ]; then spid="${TMUX:-}"; spid="${spid#*,}"; spid="${spid%%,*}"; fi
-    case "$spid" in ''|*[!0-9]*) err "tmux server の pid が分かりません（tmux の中で打ってください）"; exit 6 ;; esac
+    case "$spid" in ''|*[!0-9]*) err "tmux server の pid が分かりません（tmux の中で実行してください）"; exit 6 ;; esac
     map=""   # "<pane> <lease_id>" の行
     rows=""  # "<pane> <parent_pane>" の行
     for f in "$OE_DELEGATE_STATE_DIR/${spid}"_*.json; do

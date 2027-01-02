@@ -143,7 +143,7 @@ def main():
                             picked=picked), ensure_ascii=False, indent=1))
         os.makedirs(os.path.join(a.out, 'prompts'), exist_ok=True)
         for i, c in enumerate(picked):
-            # **題は発話の全文を書く。** 切り詰めた版を書くと、モデルが切れた質問に答える。
+            # **題は発話の全文を書く。** 切り詰めた文を書くと、モデルが切れた質問に答える。
             io.open(os.path.join(a.out, 'prompts', f'q{i:02d}.txt'), 'w',
                     encoding='utf-8').write(c['request'])
         # 送った題が元の発話と同じ長さかを、書いた直後に検査する。

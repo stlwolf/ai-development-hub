@@ -400,7 +400,7 @@ ck "lease の環境変数が付かない" "PARENT_TMUX_PANE='%1' claude" "$(cat 
 . "$PROJECT_DIR/lib/agent.sh"
 DI_ARG="developer_instructions=\"${OE_AGENT_CODEX_DEVELOPER_INSTRUCTIONS}\""
 CODEX_HEAD="PARENT_TMUX_PANE='%1' codex '--no-daemon' '-c' 'check_for_update_on_startup=false'"
-# H10: Codex の子の sandbox の権限。状態の置き場とソケットは差し替えの口で固定する（ws は git でないので git の分は出ない）。
+# H10: Codex の子の sandbox の権限。状態の置き場とソケットは差し替え用の環境変数で固定する（ws は git でないので git の分は出ない）。
 mkdir -p "$_TMP_DIR/cstate" "$_TMP_DIR/csock"
 export OE_AGENT_CODEX_STATE_DIR="$_TMP_DIR/cstate" OE_AGENT_CODEX_TMUX_SOCKET="$_TMP_DIR/csock/default"
 _cstate_real="$(cd "$_TMP_DIR/cstate" && pwd -P)"; _csock_real="$(cd "$_TMP_DIR/csock" && pwd -P)/default"
@@ -523,7 +523,7 @@ _lid2="$(sed -nE "s/^OE_LEASE_ID='([0-9A-HJKMNP-TV-Z]{26})' OE_GENERATION='1' .*
 ck "claude の子にも床を書く（agent: claude）" "claude" "$(jq -r '.agent' "$OE_HEARTBEAT_DIR/${_lid2}.json" 2>/dev/null)"
 ck "本物の置き場には書いていない" "yes" "$( [[ "$OE_HEARTBEAT_DIR" == "$_TMP_DIR"/* ]] && echo yes || echo no )"
 
-echo "[A9] #562 T-8: 子が oe-send を打つたびに、自分の lease の名前で床を書き直す（子の環境: OE_LEASE_ID・OE_GENERATION・TMUX_PANE）"
+echo "[A9] #562 T-8: 子が oe-send を実行するたびに、自分の lease の名前で床を書き直す（子の環境: OE_LEASE_ID・OE_GENERATION・TMUX_PANE）"
 rm -f "$OE_HEARTBEAT_DIR/${_lid}.json"
 rm -f "$_TMP_DIR/logs/"*.log
 rc=0; OE_LEASE_ID="$_lid" OE_GENERATION=1 TMUX_PANE="%9" CODEX_THREAD_ID=thr-1 OE_TPI_PS=/usr/bin/false \

@@ -351,7 +351,7 @@ oe_verify_spawn() {
 
   # 送信コマンド: ai_cli ディスパッチャ経由で組み立て + サブシェルで @@OE_EXIT 付与 + tee で file 出力。
   # Step 4-4 Phase C.5 反映: wez pane capture 経路 (viewport-only + tail 後処理) では
-  # 長文 review markdown 中の @@OE_VERIFY 行が scrollback に押し出されて拾えない。
+  # 長文 review markdown 中の @@OE_VERIFY 行が scrollback に押し出されて読み取れない。
   # `( cmd 2>&1 ; printf @@OE_EXIT ) | tee log_path` の形にすることで:
   #   - claude/cursor の stdout/stderr と @@OE_EXIT の両方を 1 つの log file に同順序で記録
   #   - pane (TTY) には引き続き出力されるので人間可視性は維持
@@ -567,7 +567,7 @@ oe_verify_emit_completed() {
 # 設計背景:
 #   wez pane capture --lines N は wezterm cli get-text の viewport-only 出力に tail -n N を
 #   適用する実装 (wezterm-ai-mode ADR-004:65)。長文 markdown では @@OE_VERIFY が viewport 外に
-#   押し出されて拾えない。reviewer 送信側で `( cmd ; printf @@OE_EXIT ) | tee log_path` に
+#   押し出されて読み取れない。reviewer 送信側で `( cmd ; printf @@OE_EXIT ) | tee log_path` に
 #   切替えており、本関数は log file 経路で同じ parse を行う。
 #
 # #114/#98: log-file 走査の実体は capture.sh:_oe_scan_log_file に集約済み (target 経路と共有する
@@ -671,7 +671,7 @@ oe_verify_run_phase() {
 
     # Step 4-4 Phase C.5: reviewer 出力は file redirect (tee) で /tmp に書かれる。
     # wez pane capture (viewport-only + tail 後処理) では scrollback に押し出された
-    # @@OE_VERIFY 行を拾えないため、file 経路で走査する。
+    # @@OE_VERIFY 行を読み取れないため、file 経路で走査する。
     local reviewer_log_path="/tmp/oe-${reviewer_session_id}-reviewer.log"
 
     # 独立ポーリングループ

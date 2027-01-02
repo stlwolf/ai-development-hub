@@ -42,7 +42,7 @@
 #   読む側ごとに規則が違うと、同じペインの session が verb によって違って見えるので、1つにそろえた。
 #
 # 列（DJ-E）: PANE / CTX / AGE / MODEL / LABEL。MODEL は幅で切らない（display_name の末尾に
-#   1M 版の区別が載るため）。可変幅が2列あるので、切らない MODEL に最小幅を与え、溢れは最後の
+#   1M のモデルの区別が載るため）。可変幅が2列あるので、切らない MODEL に最小幅を与え、溢れは最後の
 #   LABEL 側へ逃がす（oe-tree:529 と同じ「長い値は溢れてよい」degrade）。
 #   記録に reasoning effort（#570）があれば MODEL の値の後ろに空白で足す（例: Opus 5.5 xhigh）。列は増やさない。
 #   effort は producer と同じ low / medium / high / xhigh / max に限り、それ以外は無いものとして扱う。
@@ -118,7 +118,7 @@ if [[ -z "$BEAT_DIR" ]]; then
   exit 2
 fi
 # 置き場が「読めない」ことを glob の 0 件と混ぜない（実装SO 指摘）。nullglob は探索不能も 0 件に
-# 畳むので、ここで明示的に落とす。まだ一度も走っていない環境（dir 未作成）と、権限で読めない
+# まとめるので、ここで明示的に落とす。まだ一度も走っていない環境（dir 未作成）と、権限で読めない
 # 環境は区別する — 前者は正当な 0 件、後者は観測不能である。
 if [[ -e "$BEAT_DIR" && ! -d "$BEAT_DIR" ]]; then
   err "sidecar の置き場がディレクトリではありません: ${BEAT_DIR}"
@@ -138,9 +138,9 @@ _oe_reg_label_out=""
 _oe_reg_source_out=""
 
 # --- 表示用 sanitize ---
-# 制御文字は tr の8進レンジで空白へ畳む（jq の \u レンジ表記を使わない＝生バイト混入の経路を避ける）。
+# 制御文字は tr の8進レンジで空白に置き換える（jq の \u レンジ表記を使わない＝生バイト混入の経路を避ける）。
 # その後 codepoint 上限で切る。上限は表示崩れの防止であって MODEL の幅切りではない（実データは
-# 19 文字級で上限に当たらない）。jq -Rrs は末尾改行を含むので rtrimstr で落とす。
+# 19 文字程度で上限に当たらない）。jq -Rrs は末尾改行を含むので rtrimstr で落とす。
 _out() { # <text> [max_cp]
   local max="${2:-200}" s
   s="$(printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ')"
@@ -173,7 +173,7 @@ _age() { # <seconds>
 # --- sidecar を1件ずつ投影して集める（壊れた JSON は個別に skip・oe-vitals と同型）---
 # レコードの区切りは US(0x1f)。@tsv で1行1レコードにしてから TAB を US へ変換する。
 #   - @tsv は値の中の TAB / 改行 / バックスラッシュをエスケープするので、変換後の US は区切りだけになる。
-#   - 区切りに TAB を使ってはいけない。TAB は IFS の空白文字なので read が連続する区切りを1つに畳み、
+#   - 区切りに TAB を使ってはいけない。TAB は IFS の空白文字なので read が連続する区切りを1つにまとめ、
 #     空フィールド（pane 空の unbound / server_pid 空の旧 sidecar / ctx 非数値）で列がずれる。US は
 #     非空白なので空フィールドが保たれる（oe-tree の ENTRIES と同じ区切り）。
 _US="$(printf '\037')"

@@ -42,7 +42,7 @@ if [[ -r "${_SC_BIN_DIR}/../lib/tmux-pane-identity.sh" ]]; then source "${_SC_BI
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
 # _oe_state_dir <変数名> <suffix> — 明示指定（空文字も含む）を尊重 / 無ければ HOME 由来 /
 # それも無ければ空。値ではなく**変数名**を受けるのは、${VAR:-} で渡すと明示的な空文字が
-# 「未設定」に畳まれて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
+# 「未設定」として扱われて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
 declare -F _oe_state_dir >/dev/null 2>&1 || _oe_state_dir() {
   local _n="$1"
   if   [ -n "${!_n+x}" ]; then printf '%s' "${!_n}"
@@ -113,7 +113,7 @@ add() { # add <name> <verdict> <detail>
 
 # --- 1. 画面 scrape: 処理中の目印が finalize の走査窓（画面下 3 行）に入るか ---
 #
-# **初版はここで「目印は入力欄より上に描かれる」という前提を置いていたが、これは誤りだった。**
+# **最初のバージョンはここで「目印は入力欄より上に描かれる」という前提を置いていたが、これは誤りだった。**
 # リポジトリ自身の fixture（tests/test_delegate_send.sh の scr_proc）は目印を最終行に描くし、
 # #144 の計画書 S1 は実機 capture を根拠に「`❯` 行と別行（**最下部** status 行）」と記録している。
 # つまり設計時のバージョンでは目印は入力欄より**下**だった。いま観測できるバージョンで上に見えるのは、
@@ -132,7 +132,7 @@ add() { # add <name> <verdict> <detail>
 # これが無いと「目印が見えない」を「全ペインが idle」と区別できない。
 #
 # 対象のペインは、前面のプロセスが claude で、画面に `❯` で始まる行があるものに限る（#527）。
-# 初版は `❯` の行だけで選んでいた。starship や zsh の既定のプロンプトも `❯` なので、シェルのペインも対象に入り、
+# 最初のバージョンは `❯` の行だけで選んでいた。starship や zsh の既定のプロンプトも `❯` なので、シェルのペインも対象に入り、
 # 目印の文字列を grep した出力が下3行に残るだけで ok になった（claude の画面から目印が消えても気づけない）。
 # 逆に `tail -f` のように出力が流れ続けるシェルは稼働中と数えられ、broken の誤検知になった。
 # 前面のプロセスは lease の binding と同じ部品（lib/tmux-pane-identity.sh）で引く。引けないペインは対象にせず、
@@ -195,7 +195,7 @@ check_marker_window() {
 # --- 2. hook 契約: 受領印 hook が配線され、いまも印を出しているか ---
 # 陽性対照: **直近の** nonce 付き送信（既定 20 件・猶予 60 秒を過ぎたもの）。
 #
-# 初版は「全期間で受領印が 1 件でもあれば ok」にしていた。これは marker が踏んだのと**同じ罠**で、
+# 最初のバージョンは「全期間で受領印が 1 件でもあれば ok」にしていた。これは marker が踏んだのと**同じ罠**で、
 # 一度でも成功していればその後 hook が死んでも永久に緑のままになる（実装SO cursor 指摘）。
 # 検査器自身が「静かに嘘を吐く」側へ回るので、直近の窓で見る形へ直した。
 #
@@ -297,7 +297,7 @@ check_hook_contract() {
 #
 # `find ... | xargs ls -t | head -1` を使わない。理由が2つある。
 #   - pipefail の下で head が早期終了すると上流が SIGPIPE で落ち、パイプライン全体が非 0 になる。
-#     `|| var=""` を付けていると、**正しく取れていた値を消す**（本 verb の初版が実際にこれで
+#     `|| var=""` を付けていると、**正しく取れていた値を消す**（本 verb の最初のバージョンが実際にこれで
 #     transcript を「無い」と誤判定した。持ち越し NK 01KYA7C9M4EN1EZM3HBEN5WDRP）。
 #   - xargs は入力が多いと複数回に分割して起動するので、`ls -t` の結果はバッチ内の順序でしかない。
 #     先頭行が全体の最新である保証が無い（ARG_MAX 由来・NK 01KYA7C9MWDKQK79FGDWRC8W6H と同根）。
@@ -323,7 +323,7 @@ scan_transcripts() {
 }
 
 # --- 3. transcript の JSONL 形式: typed な user ターンを取り出せるか ---
-# 陽性対照は「user ターンを持つ transcript が在ること」に置く。最新 1 本だけを見る初版は、
+# 陽性対照は「user ターンを持つ transcript が在ること」に置く。最新 1 本だけを見る最初のバージョンは、
 # **プロンプトを 1 度も受けていない新しいセッション**を掴んだだけで broken を出した（誤爆を実測）。
 # 新しい順に数本を見て、user ターンを持つ本が在るのに typed が 1 件も無いときだけ broken とする。
 check_transcript_format() {
@@ -358,7 +358,7 @@ check_transcript_format() {
 # --- 4. pane↔session の橋: 直近に書かれた heartbeat sidecar が pane を持っているか ---
 # 陽性対照: statusLine か hook が直近に書いた sidecar が1つでも在ること。1つも無ければ indeterminate。
 #
-# 初版は置き場の sidecar を全部数え、1件でも pane を持てば ok にしていた（#525）。sidecar は session ごとに
+# 最初のバージョンは置き場の sidecar を全部数え、1件でも pane を持てば ok にしていた（#525）。sidecar は session ごとに
 # 1ファイルで、書き手は消さない。そのため `$TMUX_PANE` が伝わっていた頃の1件が残っていれば、伝播が止まって
 # いまの sidecar がすべて `pane:""` になっても ok のままだった。hook-contract が直近の窓で避けたのと同じ罠である。
 #
@@ -437,7 +437,7 @@ check_retention_horizon() {
 # --- 6. 常駐の見張りが黙っていないか（#336）---
 # **停止を報告する主体を、停止しうる当人に置かない。** 送信の到達を見張る `oe-confirm` は
 # launchd で回るが、その job 自身が止まったことを job 自身は言えない。ここで **別の主体**が
-# 最終走査時刻の陳腐化として拾う。
+# 最終走査時刻の陳腐化として検出する。
 #
 # 判定を 3 値に分けるのが肝である:
 #   - latest.json が無い     → indeterminate（**ok ではない**）。常駐が一度も走っていないか
@@ -447,8 +447,8 @@ check_retention_horizon() {
 #   - 読めない / 壊れている  → indeterminate
 #
 # 限界（正直に）: **この検査自身を誰がいつ走らせるかは本 verb の外である。** 定期実行の配線は
-# #301 が park 中で、人が打つまで動かない。つまり「別の主体が拾える」ことは示せるが、
-# 「常に自動で拾う」までは本増分では言えない。輪の最後は人に残っている。
+# #301 が park 中で、人が実行するまで動かない。つまり「別の主体が検出できる」ことは示せるが、
+# 「常に自動で検出する」までは本増分では言えない。輪の最後は人に残っている。
 check_watchdog_freshness() {
   local latest max_age scanned age
   latest="${EVENT_DIR}/oe-confirm/latest.json"

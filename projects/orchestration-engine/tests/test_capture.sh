@@ -400,7 +400,7 @@ _oe_scan_log_file "${_SCAN_TMPDIR}/exit0.log"
 assert_eq "MARKER_TYPE=EXIT" "EXIT" "$OE_SCAN_MARKER_TYPE"
 assert_eq "EXIT_CODE=0" "0" "$OE_SCAN_EXIT_CODE"
 
-echo "-- 多数行の末尾に marker（tail で確実に拾う＝viewport-only 非依存） --"
+echo "-- 多数行の末尾に marker（tail で確実に読み取る＝viewport-only 非依存） --"
 { for i in $(seq 1 300); do echo "verbose line $i"; done; printf '@@OE_EXIT:1\n'; } > "${_SCAN_TMPDIR}/long.log"
 _oe_scan_log_file "${_SCAN_TMPDIR}/long.log"
 assert_eq "MARKER_TYPE=EXIT（長文でも検出）" "EXIT" "$OE_SCAN_MARKER_TYPE"

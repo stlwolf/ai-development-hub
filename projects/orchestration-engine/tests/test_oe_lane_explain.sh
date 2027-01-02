@@ -4,7 +4,7 @@
 # 固定する事象（すべて実物で踏んだ・または設計SO が指摘した）:
 #   - N1: 故障の文言が散文の中にエコーされているだけのものを故障と読まない（実物で誤検出した）
 #   - N2: exit 0 のレーンにはシグネチャを当てない（回答が文言を引用しただけのもの）
-#   - D1: 「ファイルが不在」と「ファイルが空」を畳まない（バージョンの証拠を落とさないため）
+#   - D1: 「ファイルが不在」と「ファイルが空」を1つにまとめない（バージョンの証拠を落とさないため）
 #   - U1: 分けられない形（claude の無言の空返し）に usage_limit と書かない
 #   - E1: レーンの記録が1件も無いときに exit 0 で成功に化かさない
 set -uo pipefail
@@ -59,7 +59,7 @@ echo "[5] N2: exit 0 のレーンにはシグネチャを当てない"
 ck "回答が文言を引用しただけ = none" "none" "$(val_of success-quoting-limit-phrase failure_reason)"
 ck "証拠も none"                     "none" "$(val_of success-quoting-limit-phrase failure_evidence)"
 
-echo "[6] D1: 「不在」と「空」を畳まない"
+echo "[6] D1: 「不在」と「空」を1つにまとめない"
 ck "旧経路は raw.json が不在"   "absent"  "$(val_of claude-session-limit-legacy raw_state)"
 ck "新経路は raw.json が空で実在" "empty" "$(val_of claude-timeout-silent raw_state)"
 ck "バージョンの目印（旧）" "claude-raw-absent,limit-not-recorded"  "$(val_of claude-session-limit-legacy era_markers)"

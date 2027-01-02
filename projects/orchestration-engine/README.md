@@ -4,10 +4,10 @@
 
 いま持っている面は次の5つである。
 
-| 面 | 主な入口 | 何をするか |
+| 面 | 主なコマンド | 何をするか |
 |----|----------|------------|
 | 本体のエンジン | `oe run`（`bin/oe-run`） | wez のペインに agent を起こし、1 サイクル（envelope→spawn→capture→verify→monitor）を非対話で自律に回す（Phase 4 の MVP） |
-| 親子の委譲 | `oe-delegate` / `oe-kick` / `oe-send` / `oe-list` / `oe-register`（どれも入口から `oe <verb>` で呼ぶ） | 統括から tmux の子セッションを起こしてタスクを渡し、子から報告を受ける |
+| 親子の委譲 | `oe-delegate` / `oe-kick` / `oe-send` / `oe-list` / `oe-register`（どれも `oe <verb>` の形で呼ぶ） | 統括から tmux の子セッションを起こしてタスクを渡し、子から報告を受ける |
 | cockpit の観測と見張り | `oe-tree` / `oe-activity` / `oe-threads` / `oe-status` / `oe-vitals` / `oe-undelivered` / `oe-confirm` | 誰が動いているか・届いたか・統括が生きているかを read-only で見る |
 | 統括の交代と lease | `oe-handoff` / `oe-lease` / `oe-recover` | 統括を計画的に交代する。応答しなくなった統括を resume のあとに復帰させる（#355）。統括と子の「誰か」を、tmux のペインと切り離した lease の記録で持つ（#577 で移行中） |
 | SO のゲート | `oe-refute` / `oe-review` | 確定前の設計の反証と、実装のレビューを so-compare で回して判定を記録する |
@@ -58,12 +58,12 @@ projects/orchestration-engine/
 │   ├── oe-register            # 手動起動ペインの自己 root 登記 / 既存ペインの委譲 link（#259）
 │   ├── oe-handoff             # 統括の計画的な交代（prepare / start / take / retire・#390）
 │   ├── oe-lease               # 統括と委譲子の lease の記録を作る・名乗る・引く・閉じる・掃除する（#577）
-│   ├── oe-recover             # 応答しない統括が resume のあとに打つ復帰（hint・#355）
+│   ├── oe-recover             # 応答しない統括が resume のあとに実行する復帰（hint・#355）
 │   ├── oe-select              # oe-list + fzf の対話ペインセレクタ（cockpit 最小 UI・#176）
 │   ├── oe-jump                # 通知/ラベルから対象 tmux ペインへ focus（--record で直近 target を replay・#179）
-│   ├── oe-view                # 生成 doc のビューア入口（md→viewer ペインで glow / 非 md→open・#210）
+│   ├── oe-view                # 生成 doc のビューアを開くコマンド（md→viewer ペインで glow / 非 md→open・#210）
 │   ├── oe-report              # 親へ申し送り/レビュー依頼（legacy・戻しは oe-send に一本化。送信は oe_send_line 経由=活動ログに載る）
-│   ├── oe-ack                 # 自分宛て報告への受領印（report_received）を打つ actor verb（#206A・frontier snapshot）
+│   ├── oe-ack                 # 自分宛て報告への受領印（report_received）を付ける actor verb（#206A・frontier snapshot）
 │   ├── oe-status              # cockpit 観測UI: read-only 俯瞰（ENGINE=audit-terminal state / DELEGATE=liveness）+ 監査ログ閲覧（#177）
 │   ├── oe-ident               # ペインのオーケストレーション識別子を read 時投影（pane-border-format 用・#202）
 │   ├── oe-activity            # 親子活動ログ（oe-events.jsonl）の read 時投影ビュー: 往復/配送/preview/子生存/受領（inbox PENDING・timeline ack 行）（#206）
@@ -93,7 +93,7 @@ projects/orchestration-engine/
 │   ├── tmux-era.sh            # いまの tmux サーバの起動時刻で、活動ログの記録を時代に分ける（#485）
 │   ├── oe-viewer.sh           # viewer ペイン解決（argv-spawn replace モデル・oe-view が使用・#210）
 │   ├── handoff-state.sh       # 統括の交代で引き継ぎ文書に書く「機械で取れる状態」の収集（#390）
-│   ├── seat.sh                # board の「現統括」の席を読む・張り替える・検算する（#390）
+│   ├── seat.sh                # board の「現統括」の席を読む・書き換える・検算する（#390）
 │   ├── lease.sh               # lease の記録の読み書き（#577）
 │   ├── target-resolve.sh      # 送る・飛ぶ・選ぶの宛先を lease の記録から引き、本人を確かめる（#577）
 │   ├── tmux-pane-identity.sh  # ペインにいまいるのが誰か・プロセスが生きているかの確認（#577）
@@ -126,12 +126,12 @@ docs 配置は [`projects/wezterm-ai-mode/docs/`](../wezterm-ai-mode/docs/) の�
 
 本プロジェクトには目的の異なる 2 系統がある。
 
-| 系統 | 入口 | 性質 |
+| 系統 | コマンド | 性質 |
 |------|------|------|
 | **本体エンジン** | `oe run`（`bin/oe-run`） | 非対話・wez + `claude -p` の自律オーケストレーションループ（Phase 4 MVP）。envelope→spawn→capture→verify→monitor を1サイクル回す |
 | **親子委譲 CLI（delegate-task 系）** | `bin/oe-delegate` / `bin/oe-send` / `bin/oe-list` | 対話セッション間の軽量な委譲プリミティブ。tmux `send-keys` の1行注入で、統括スレッド（親）→ 子のエージェント（claude / codex）N 個のスター型委譲を行う |
 
-どちらの系統の verb も、入口 `bin/oe` から `oe <verb> [引数...]` で呼ぶ（#605）。入口は同じディレクトリの `oe-<verb>` を `exec` するだけで、`~/bin` には入口 `oe` を配る（verb の一覧は `oe --help`）。
+どちらの系統の verb も、`bin/oe` から `oe <verb> [引数...]` で呼ぶ（#605）。`oe` は同じディレクトリの `oe-<verb>` を `exec` するだけで、`~/bin` には `oe` を配る（verb の一覧は `oe --help`）。
 
 ### 親子委譲 CLI（delegate-task 系）
 
@@ -139,14 +139,14 @@ docs 配置は [`projects/wezterm-ai-mode/docs/`](../wezterm-ai-mode/docs/) の�
 
 - `oe-delegate` — 子を `tmux split-window` で起動し、タスク（または `--kickoff <doc>`）をキック（spawn + send の合成）
 - `oe-kick` — `oe-delegate` の薄いワンショットラッパー。`#N` or kickoff パスを 1 引数で受け妥当なフラグ列へ展開（`--label` 自動付与・workspace 既定化）（[#178](https://github.com/stlwolf/ai-development-hub/issues/178)）
-- `oe-send` — 既存ペインへ 1 行を汎用送信。親→子の追送、子→親の戻し（`oe-send "$PARENT_TMUX_PANE" ...`）、関連の薄い側道会話を一手に担う。`%N`/ラベル解決・`--kickoff`・`--no-enter`（投入のみ＝ステージ）
+- `oe-send` — 既存ペインへ 1 行を汎用送信。親→子の追送、子→親の返信（`oe-send "$PARENT_TMUX_PANE" ...`）、関連の薄い側道会話を一手に担う。`%N`/ラベル解決・`--kickoff`・`--no-enter`（投入のみ＝ステージ）
 - `oe-list` — 宛先候補を source 列付きで一覧
 - `oe-report` — legacy（戻しは `oe-send` に一本化済み。送信は `oe_send_line` 経由なので活動ログ（`message_sent`）に載る）
-- `oe-ack` — 自分宛て報告への**受領印**（`report_received`）を打つ actor verb（[#206](https://github.com/stlwolf/ai-development-hub/issues/206) (A)）。viewer は read-only 規律のため、受領は受領した側（AI が report 処理時 / 人間が inbox 確認時）が明示的に打つ。`oe-activity --inbox` の PENDING 列 / `--timeline` の ack 行で `message_sent` → `report_received` のループが閉じる
+- `oe-ack` — 自分宛て報告への**受領印**（`report_received`）を付ける actor verb（[#206](https://github.com/stlwolf/ai-development-hub/issues/206) (A)）。viewer は read-only 規律のため、受領は受領した側（AI が report 処理時 / 人間が inbox 確認時）が明示的に付ける。`oe-activity --inbox` の PENDING 列 / `--timeline` の ack 行で `message_sent` → `report_received` のループが閉じる
 
 設計上のポイント:
 
-- **疎結合**: `oe-delegate` は spawn + kick に純化し report を内包しない（戻しは汎用 `oe-send`）。「ワンラリーに焼き付けると Claude 組み込み subagent の劣化版になる」ため
+- **疎結合**: `oe-delegate` は spawn + kick に純化し report を内包しない（返信は汎用 `oe-send`）。「ワンラリーに焼き付けると Claude 組み込み subagent を弱くしたものになる」ため
 - **アドレッシング**: 親所有 spawn レジストリ（`~/.claude/state/oe-delegate/`）と `wt switch` 由来の pane-issue（`~/.claude/state/pane-issue/`）を **union 解決**。`#N` はトークン境界の完全一致（`#14`≠`#142`）、spawn は親スコープで誤着弾を防止
 - **1 行保証**: `lib/delegate-send.sh` が改行（LF/CR）を含む payload を fail-fast で拒否（プロンプト途中送信の根本封じ）
 - **送信信頼化**: 自動 Enter が間欠的に「吸収」され submit されない問題に対し、送信後に観測ベースの finalize（入力欄に staged のまま残る吸収を settle 窓終端まで観測し Enter を1回だけ再送）。受け手依存ゆえ best-effort・保守的で、transport の rc は変えない。`OE_SEND_FINALIZE=0` で無効化可（[#144](https://github.com/stlwolf/ai-development-hub/issues/144)）
@@ -219,7 +219,7 @@ MVP（`bin/oe` 本体・#605 で `bin/oe-run` に移した）完了後、運用�
 - 親子委譲 CLI（`oe-delegate` / `oe-send` / `oe-list`）— [#138](https://github.com/stlwolf/ai-development-hub/issues/138) 設計 → [PR #143](https://github.com/stlwolf/ai-development-hub/pull/143) 再設計（疎結合化・アドレッシング）→ [#144](https://github.com/stlwolf/ai-development-hub/issues/144) 送信信頼化（観測ベース finalize）
 - `oe-kick` — `oe-delegate` の薄いワンショットラッパー（[#178](https://github.com/stlwolf/ai-development-hub/issues/178)）
 - **cockpit 直列スパイン**（[#169](https://github.com/stlwolf/ai-development-hub/issues/169)）: `wez pane split` targeting 規約（[#174](https://github.com/stlwolf/ai-development-hub/issues/174)）→ 宣言的盤面 `wez layout`（[#165](https://github.com/stlwolf/ai-development-hub/issues/165)）→ `spawn.sh` の `oe_board_apply` 化（[#175](https://github.com/stlwolf/ai-development-hub/issues/175)。`wez layout` の pane_id map を pool 消費・`OE_SPAWN_PANE_ID` 不変・空なら従来 split fallback）
-- **cockpit 観測UI** `oe-status`（ENGINE=audit-terminal state / DELEGATE=liveness の read-only 俯瞰 + 監査ログ閲覧・[#177](https://github.com/stlwolf/ai-development-hub/issues/177)）= runtime セッション観測の入口
+- **cockpit 観測UI** `oe-status`（ENGINE=audit-terminal state / DELEGATE=liveness の read-only 俯瞰 + 監査ログ閲覧・[#177](https://github.com/stlwolf/ai-development-hub/issues/177)）= runtime セッション観測のコマンド
 - **設計SO / 実装SO ゲート verb**: `oe-refute`（確定前の同期反証＝設計SO・[#183](https://github.com/stlwolf/ai-development-hub/issues/183) Stage A）/ `oe-review`（実装SO＝コード欠陥の reviewed-diff バインド独立 artifact・[#195](https://github.com/stlwolf/ai-development-hub/pull/195) L2）+ 共有 `lib/so-verdict.sh`（[#197](https://github.com/stlwolf/ai-development-hub/pull/197)）。実装SO は設計SO と**別レンズ・別 audit**で識別（[#192](https://github.com/stlwolf/ai-development-hub/pull/192) の false-pass 防止）。蒸留パイプラインの soft floor（A1）は `.claude/rules/episode-flow-discipline.md`（このリポジトリの外のファイルで、hub には無い）
 - **2 基盤 identity 決定**（[#188](https://github.com/stlwolf/ai-development-hub/issues/188)）: engine（wez 整数 pane）と delegate（tmux `%N`）は**別多重化レイヤ**＝pane 層で統一せず、相関は **read 時**（query-side fusion）。ADR: `docs/decisions/2026-06-19-decision-188-identity-unification.md`
 

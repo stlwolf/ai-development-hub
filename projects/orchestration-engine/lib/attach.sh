@@ -5,7 +5,7 @@
 # 前提: constants.sh / capture.sh / audit.sh が source 済み（呼び出し側 entry が保証）。
 # bin/oe の spawn フローとは独立した最小経路（Issue #109 / Slice A）。
 # 「対話セッションの末尾に終端マーカーを出す → engine が読む」を成立させる
-# （spawn.sh が自動注入する marker emit の手動版）。
+# （spawn.sh が自動注入する marker emit を手動で行うもの）。
 
 # グローバル: oe_capture_attach() の結果（分類後 state）
 OE_ATTACH_STATE=""

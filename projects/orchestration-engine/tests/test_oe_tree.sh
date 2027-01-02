@@ -68,7 +68,7 @@ EOF
 chmod +x "$_TMP_DIR/pathbin/tmux"
 
 # 実 jq は pathbin に symlink して使う（mock は tmux/fzf のみ）。JQ_DIR を PATH に足すと、
-# そこに同居する実 fzf（/opt/homebrew/bin）まで拾って fzf 有無の切替テストが崩れるため、
+# そこに同居する実 fzf（/opt/homebrew/bin）まで見つけて fzf 有無の切替テストが崩れるため、
 # jq だけを隔離 pathbin に持ち込み PATH から JQ_DIR を外す（test_oe_select の実 fzf 除外と同方針）。
 JQ_BIN="$(command -v jq)" || { echo "FATAL: jq is required to run this test" >&2; exit 1; }
 ln -s "$JQ_BIN" "$_TMP_DIR/pathbin/jq"
@@ -222,7 +222,7 @@ actual="$("$TREE" | grep -F '%85')"
 ck "pane-issue wins" '   ├─ -     %85    alive  #902 renamed ~demo-org.902' "$actual"
 
 # ----------------------------------------------------------------------------
-echo "[4] label sanitize: LF/CR/TAB/US/ESC/C1 を空白へ畳む（端末制御・視覚偽装の遮断）"
+echo "[4] label sanitize: LF/CR/TAB/US/ESC/C1 を空白に置き換える（端末制御・視覚偽装の遮断）"
 # ----------------------------------------------------------------------------
 reset_state
 mkentry %60 $'bad\nlab\tx\037y' "/w/one" ""
@@ -517,7 +517,7 @@ out="$("$TREE" --pick </dev/null 2>/dev/null)"; rc=$?
 ck "pick empty forest exit 1" "1" "$rc"
 ck "pick empty forest stdout empty" "" "$out"
 # stderr を先に変数へ取ってから grep する（`--pick|grep` を直に繋ぐと pipefail が --pick の
-# exit 1 を拾い、grep が一致しても && 側に進めない）。
+# exit 1 を受け取り、grep が一致しても && 側に進めない）。
 err="$("$TREE" --pick </dev/null 2>&1 >/dev/null)"
 ck "pick empty forest msg on stderr" "yes" \
   "$(grep -q 'no spawn nodes to pick' <<< "$err" && echo yes || echo no)"
@@ -587,7 +587,7 @@ mkentry %60 "solo" "/w/one" ""
 MOCK_LIVE_PANES="%60"
 jq -nc --argjson ts "$((NOW_EPOCH - 5))" '{ts:$ts, context_pct:61, pane:"%60", server_pid:"12345",
   model:{id:"x", display_name:("Op" + ([27]|implode) + "us 5")}}' > "$OE_HEARTBEAT_DIR/ctl.json"
-ckc "制御文字が畳まれる" "$("$TREE")" "solo  Op us 5 61% ~one"
+ckc "制御文字が空白に置き換わる" "$("$TREE")" "solo  Op us 5 61% ~one"
 reset_beats
 mkbeat long 5 61 '%60' 12345 'AAAAAAAAAABBBBBBBBBBCCCCCCCCCCDDDDDDDDDDEEEEEEEEEE'
 ckc "上限で切って ... を付ける" "$("$TREE")" "AAAAAAAAAABBBBBBBBBBCCCCCCCCCCDDDDDDDDDD... 61%"
@@ -668,7 +668,7 @@ for _lv in low medium high xhigh max; do
   ck "effort=${_lv} → モデル名と ctx% のあいだに出す" "-     %60    alive  solo  Opus 5.5 ${_lv} 37% ~one" "$("$TREE")"
 done
 reset_beats; mkbeat_ef e2 5 37 '%60' 12345 'Opus 5 (1M context)' '"xhigh"'
-ck "1M 版の display_name の後ろに出す" '-     %60    alive  solo  Opus 5 (1M context) xhigh 37% ~one' "$("$TREE")"
+ck "1M のモデルの display_name の後ろに出す" '-     %60    alive  solo  Opus 5 (1M context) xhigh 37% ~one' "$("$TREE")"
 reset_beats; mkbeat e3 5 61 '%60' 12345 'Opus 5'
 ck "effort を持たない記録はいまの表示のまま" '-     %60    alive  solo  Opus 5 61% ~one' "$("$TREE")"
 reset_beats; mkbeat_ef e4 5 37 '%60' 12345 '-none-' '"high"'

@@ -140,7 +140,7 @@ ck  "exit 1"          "1" "$RUN_RC"
 ckc "WARN calendar"   "$RUN_OUT" "date is not a valid calendar date"
 
 # top-level date の暦厳密化（#274 裁定3）。jq の strptime は存在しない日を翌月へ正規化して通すため
-# 純 jq の cal_ok で検査する。月13 だけを見る [8] では検出できない穴を固定する。
+# 純 jq の cal_ok で検査する。月13 だけを見る [8] では検出できない抜けを固定する。
 echo "[8b] top-level date が存在しない日（2026-02-29 / 2026-04-31）→ exit 1・閏年（2024-02-29）は valid"
 for bad_date in 2026-02-29 2026-04-31; do
   F="$_TMP_DIR/$ULID.md"; write_valid_item "$F"

@@ -153,7 +153,7 @@ ckc "age 降順: 先頭=最古(12:02)" "$first_row" "OLDER-1202"
 
 # #299: fixture に nonce を持たせて「受領印なし」経路を通す。nonce 無しは判定不可となり
 # 通知対象にならないので、それでは dedup / 通知本文 / 再飽和の試験が成立しない
-# （初版はそこを見落として、通知経路のテストが1つも無かった・実装SO claude レーン指摘）。
+# （最初のバージョンはそこを見落として、通知経路のテストが1つも無かった・実装SO claude レーン指摘）。
 echo "[9] dedup(D-b): 2 回目は notify 抑止・stdout は継続表示"
 mkfix f9
 cat > "$EVFILE" <<'EOF'
@@ -204,7 +204,7 @@ rc=0; OUT="$(run 1782996000)" || rc=$?
 ck  "corrupt exit 0" "0" "$rc"
 ckc "有効行は残る" "$OUT" "VALID-AFTER-CORRUPT"
 
-echo "[13] preview の制御文字は空白へ畳む（会話到達面・#224/#233・端末注入防止）"
+echo "[13] preview の制御文字は空白に置き換える（会話到達面・#224/#233・端末注入防止）"
 # 制御文字(ESC)は runtime に printf で生成し jq に JSON エスケープさせて jsonl へ書く（\uXXXX 形）。
 # ソースに raw 制御文字を置かない（raw 制御文字は JSON 不正で fromjson が行ごと落とすため）。
 mkfix f13
@@ -213,7 +213,7 @@ printf '%s\n' '{"ts":"2026-07-02T12:00:00+00:00","type":"child_spawned","from":{
 jq -cn --arg p "CTRL${_esc}INJECT" \
   '{ts:"2026-07-02T12:05:00+00:00",type:"message_sent",from:{pane:"%66",role:"child",label:"c"},to:{pane:"%59",role:"parent",label:"boss"},preview:$p,delivery_signal:"none"}' >> "$EVFILE"
 OUT="$(run 1782996000)"
-if printf '%s' "$OUT" | LC_ALL=C grep -q "$_esc"; then echo "  FAIL: ESC 未畳み込み"; FAIL=$((FAIL+1)); else echo "  PASS: ESC folded to space"; PASS=$((PASS+1)); fi
+if printf '%s' "$OUT" | LC_ALL=C grep -q "$_esc"; then echo "  FAIL: ESC を置き換えていない"; FAIL=$((FAIL+1)); else echo "  PASS: ESC folded to space"; PASS=$((PASS+1)); fi
 ckc "周辺テキスト CTRL 残存" "$OUT" "CTRL"
 ckc "周辺テキスト INJECT 残存" "$OUT" "INJECT"
 
@@ -335,7 +335,7 @@ N3=01KZ1VQA1979K4S2MMH5YY24ZM
 {
   printf '%s\n' '{"ts":"2026-07-02T12:00:00+00:00","type":"child_spawned","from":{"pane":"%59","role":"parent","label":"boss"},"to":{"pane":"%66","role":"child","label":"#206A"}}'
   printf '{"ts":"2026-07-02T12:05:00+00:00","type":"message_sent","from":{"pane":"%%66","role":"child","label":"c"},"to":{"pane":"%%59","role":"parent","label":"boss"},"preview":"WRONG-PANE-RECEIPT","delivery_signal":"unknown","delivery_receipt":{"nonce":"%s"}}\n' "$N3"
-  # 印を打ったのが宛先(%59)ではなく無関係な %99 → 未達は消えてはならない
+  # 印を付けたのが宛先(%59)ではなく無関係な %99 → 未達は消えてはならない
   printf '{"ts":"2026-07-02T12:05:02+00:00","type":"prompt_received","from":{"pane":"%%99","role":"","label":""},"to":{"pane":"","role":"","label":""},"nonce":"%s"}\n' "$N3"
 } > "$EVFILE"
 OUT="$(run 1782996000)"
@@ -442,7 +442,7 @@ OUT="$(STUB_TMUX_START="not-a-number" run 1782996000)"
 ck  "起動時刻が数字でないときは、いままでどおり alive" "alive" "$(plive "$OUT" "OLD-UNACKED-2")"
 ncc "起動時刻が数字でないときは、件数の行を出さない" "$OUT" "前の tmux サーバの時代"
 
-echo "[27] #485: 2回起動し直しても、前の前のサーバの報告を、前のサーバで打った受領印の件数に入れない"
+echo "[27] #485: 2回起動し直しても、前の前のサーバの報告を、前のサーバで付けた受領印の件数に入れない"
 # サーバの起動は 10:00・11:00・12:00 の3回。10時台の報告は受領印なし、11時台の2件は受領済み（11:00 からの2件と控えてある）。
 mkfix f27
 kidmsg() { printf '{"ts":"%s","type":"message_sent","from":{"pane":"%%66","role":"child","label":"kid"},"to":{"pane":"%%59","role":"parent","label":"boss"},"preview":"%s","delivery_signal":"none"}\n' "$1" "$2"; }

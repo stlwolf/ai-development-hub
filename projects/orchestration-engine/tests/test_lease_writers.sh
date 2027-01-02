@@ -30,7 +30,7 @@ _TMP_DIR="$(mktemp -d)"
 # shellcheck source=lib/exit-guard.sh
 source "$SCRIPT_DIR/lib/exit-guard.sh"
 trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
-# 本物の置き場を書き換えていないかを比べる印。テストの開始時に作り、以後は触らない（偽の道具の呼び出しの記録は
+# 本物の置き場を書き換えていないかを比べる印。テストの開始時に作り、以後は触らない（偽のツールの呼び出しの記録は
 # 呼ぶたびに更新されるので、比べる相手にすると途中で書いたものを見逃す・Copilot の指摘・PR #581）。
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
 REAL_HOME="${HOME:-}"
@@ -157,7 +157,7 @@ n_before="$(find "$OE_LEASE_DIR" -name '*.json' | grep -c .)"
 CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-root bash "$BIN/oe-register" root --label cockpit -w "$_TMP_DIR/ws" >/dev/null 2>&1 || true
 ck "もう lease があれば作らない" "$n_before" "$(find "$OE_LEASE_DIR" -name '*.json' | grep -c .)"
 ck "同じ ID の要求があれば root は上書きしない" "cockpit ws gen9" "$(jq -r '.name' "$STR" 2>/dev/null)"
-# hook が無視する壊れた要求は「ある」と扱わず、root を打ち直せば書き直す（Copilot の指摘・PR #599）
+# hook が無視する壊れた要求は「ある」と扱わず、root をもう一度実行すれば書き直す（Copilot の指摘・PR #599）
 printf '{"format":1,"request_id":"%s:1","name":""}' "$rid" > "$STR"
 CLAUDE_PID=101 CLAUDE_CODE_SESSION_ID=sid-root bash "$BIN/oe-register" root --label cockpit -w "$_TMP_DIR/ws" >/dev/null 2>&1 || true
 ck "同じ ID でも name が空の要求は root が書き直す" "cockpit ws" "$(jq -r '.name' "$STR" 2>/dev/null)"
@@ -249,7 +249,7 @@ ck "adopt: ロックが空けば取り込む" "1" "$(printf '%s\n' "$out" | grep
 ck "adopt: 名前のロックは残らない" "0" "$([ -d "$OE_LEASE_DIR/.names.lock" ] && echo 1 || echo 0)"
 
 echo "=== (6) 本物に届く経路が無い ==="
-ck "偽の道具だけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
+ck "偽のツールだけが呼ばれた（記録がある）" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
 ck "送る文は偽の tmux にだけ届いた" "1" "$([ -s "$LOGS/send-keys.log" ] && echo 1 || echo 0)"
 if [ -n "$REAL_HOME" ]; then
   ck "本物の lease の置き場は、このテストで書き換わっていない" "0" "$(find "$REAL_HOME/.claude/state/oe-lease" -newer "$START_MARK" 2>/dev/null | grep -c . || true)"

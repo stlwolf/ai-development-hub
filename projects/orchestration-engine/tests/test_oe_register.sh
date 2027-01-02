@@ -239,7 +239,7 @@ reg17() { # <pid> <sid> <pane> <args...> -> RC・stderr は $_TMP_DIR/r17.err
 label_of() { jq -r '.label' "$OE_DELEGATE_STATE_DIR/$(keyfor "$1").json" 2>/dev/null || echo MISSING; }
 name_of_sid() { CLAUDE_CODE_SESSION_ID="$1" bash "$PROJECT_DIR/bin/oe-lease" whoami 2>/dev/null | jq -r '.supervisor_name // ""'; }
 # 偽の ps の表とペインの表を空にする。自分の行だけで始める節の頭で呼ぶ（前の節が残した同じ番号のペインの行を
-# 先に拾うと、別のプロセスを自分のペインのものと取り違える・#815 のテストを足したときに [21] で起きた）。
+# 先に読み取ると、別のプロセスを自分のペインのものと取り違える・#815 のテストを足したときに [21] で起きた）。
 reset_fake_proc() { : > "$FAKE_PROC_DIR/ps.table"; : > "$FAKE_PROC_DIR/panes"; }
 nopen17() { local f n=0; for f in "$OE_LEASE_DIR"/*.json; do [ -f "$f" ] && jq -e '.state=="open"' "$f" >/dev/null 2>&1 && n=$((n+1)); done; printf '%s' "$n"; }
 reg17 707 sid-b %7 root --name beta -w "$WS17"
@@ -290,15 +290,15 @@ reg17 2300 sid-t3 %23 root --label "作業の名前" -w "$WS17T/c"
 ck "label が作業名の root も要求を書く"            "cockpit c" "$(title_of_sid sid-t3)"
 ck "登記の label は作業名のまま"                   "作業の名前" "$(label_of %23)"
 ck "lease の label も作業名のまま"                 "作業の名前" "$(lease_label_of_sid sid-t3)"
-# 打ち直しは要求を書き直さない（hook は同じ ID の要求を適用済みとして扱うので、手で付けた名前が残る）
+# 再実行は要求を書き直さない（hook は同じ ID の要求を適用済みとして扱うので、手で付けた名前が残る）
 _tf="$(title_file sid-t3)"; jq -c '.name = "cockpit c gen4" | .requested_at = "2026-01-01T00:00:00Z"' "$_tf" > "$_tf.next" && mv "$_tf.next" "$_tf"
 _before="$(cat "$_tf")"
 reg17 2300 sid-t3 %23 root -w "$WS17T/c"
-ck "打ち直しても、同じ席の要求（代つきの名前）を書き直さない" "$_before" "$(cat "$_tf")"
+ck "もう一度実行しても、同じ席の要求（代つきの名前）を書き直さない" "$_before" "$(cat "$_tf")"
 ck "書き直さない理由を出す"                        "yes"       "$(err17 'この席のセッション名の要求はもうあるので、書き直しません')"
-# 要求が無いまま席にいる統括は、打ち直すと要求が書かれる
+# 要求が無いまま席にいる統括は、もう一度実行すると要求が書かれる
 rm -f "$_tf"; reg17 2300 sid-t3 %23 root -w "$WS17T/c"
-ck "要求の無い統括は、打ち直すと要求を書く"        "cockpit c" "$(title_of_sid sid-t3)"
+ck "要求の無い統括は、もう一度実行すると要求を書く"        "cockpit c" "$(title_of_sid sid-t3)"
 # 委譲の lease のまま root になった子は書かない。理由を出し、終了コードは変えない
 C17="$(CLAUDE_PID=2400 CLAUDE_CODE_SESSION_ID=sid-t4 bash -c '. "$1/lib/lease.sh"; oe_lease_create delegation "#9" "$2" "$3"' _ "$PROJECT_DIR" "$WS17T/d" "$(basename "$(find "$OE_LEASE_DIR" -name '*.json' | head -1)" .json)")"
 ck "委譲の lease を用意できた"                     "delegation" "$(jq -r '.kind' "$OE_LEASE_DIR/$C17.json" 2>/dev/null)"
@@ -318,7 +318,7 @@ reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
 ck "自分の lease が1つに決まらなければ書かない"    ""          "$(title_of_sid sid-t5)"
 ck "1つに決まらない理由を出す"                     "yes"       "$(err17 '自分の lease が1つに決まらないので、セッション名の要求を書きません')"
 rm -f "$OE_LEASE_DIR/$_dup.json"
-# 退任した統括のセッションが打っても、統括の名前は付けない（label が cockpit のときだけ、いままでどおり書く）
+# 退任した統括のセッションが実行しても、統括の名前は付けない（label が cockpit のときだけ、いままでどおり書く）
 jq -c '.generations[0].state = "retired" | .current_generation = 2 | .generations += [.generations[0] | .generation = 2 | .state = "active" | .session_ids = ["sid-next"] | .binding = null]' "$_lf" > "$_lf.next" && mv "$_lf.next" "$_lf"
 reg17 2500 sid-t5 %25 root --label "#5" -w "$WS17T/e"
 ck "退任した統括の root も exit 0"                 "0"         "$RC"
@@ -344,13 +344,13 @@ ck "自分が見張りの対象だと出す"                 "yes" "$(grep -q '�
 ck "launchctl は読み出し（print）だけ"          ""    "$(grep -v '^print ' "$L18")"
 ck "launchctl の print を呼んだ"                 "yes" "$(grep -q '^print gui/' "$L18" && echo yes || echo no)"
 ck "plist を書かない"                            "0"   "$(find "$HOME" -name 'com.stlwolf.oe-vitals.plist*' 2>/dev/null | grep -c . | tr -d ' ')"
-# job が無いときは、打つコマンドを出す（偽物に空の launchd を持たせる）
+# job が無いときは、実行するコマンドを出す（偽物に空の launchd を持たせる）
 mkdir -p "$_TMP_DIR/lc18"
 RC=0; FAKE_LAUNCHCTL_STATE="$_TMP_DIR/lc18" FAKE_LAUNCHCTL_LOG="$L18" CLAUDE_PID=707 CLAUDE_CODE_SESSION_ID=sid-b TMUX_PANE=%7 \
   bash "$OE_REGISTER" root --name beta -w "$WS17" >/dev/null 2>"$_TMP_DIR/r18b.err" || RC=$?
 ck "job が無くても exit 0"                       "0"   "$RC"
 # shellcheck disable=SC2016  # backtick は出力の文の一部で、展開させない
-ck "job が無いと出し、打つコマンドを添える"     "yes" "$(grep -q 'job（com.stlwolf.oe-vitals）が無い。`oe vitals --install` を打つと置かれる' "$_TMP_DIR/r18b.err" && echo yes || echo no)"
+ck "job が無いと出し、実行するコマンドを添える"     "yes" "$(grep -q 'job（com.stlwolf.oe-vitals）が無い。`oe vitals --install` を実行すると置かれる' "$_TMP_DIR/r18b.err" && echo yes || echo no)"
 ck "job が無くても登録し直さない（bootstrap を呼ばない）" "0" "$(grep -c '^bootstrap' "$L18" | tr -d ' ')"
 # lease の無い統括は見張られない（CLAUDE_PID と session_id が無いと lease を作らない）
 reset_state; export MOCK_LIVE_PANES="%10"
@@ -363,7 +363,7 @@ run_reg_err() { # <self-pane> <args...> -> RC・stderr は $_TMP_DIR/r19.err
   local self="$1"; shift
   RC=0; TMUX_PANE="$self" bash "$OE_REGISTER" "$@" >/dev/null 2>"$_TMP_DIR/r19.err" || RC=$?
 }
-# 親（root）: %1 が root、%2 がその子。%2 の中で link %1 を打つ
+# 親（root）: %1 が root、%2 がその子。%2 の中で link %1 を実行する
 reset_state; export MOCK_LIVE_PANES="%1 %2"
 put_entry %1 "" "#sup"; put_entry %2 %1 "#child"
 run_reg_err "%2" link %1
@@ -374,14 +374,14 @@ ck "断った理由（祖先・輪）を出す"                "yes" "$(grep -q 
 run_reg_err "%2" link %1 --force
 ck "--force でも親（root）の link は exit 1"     "1"   "$RC"
 ck "--force でも root の parent は空のまま"      ""    "$(ent_parent %1)"
-# 親の親（root）: %1 > %2 > %3。%3 の中で link %1 を打つ
+# 親の親（root）: %1 > %2 > %3。%3 の中で link %1 を実行する
 reset_state; export MOCK_LIVE_PANES="%1 %2 %3"
 put_entry %1 "" "#sup"; put_entry %2 %1 "#mid"; put_entry %3 %2 "#leaf"
 run_reg_err "%3" link %1
 ck "親の親（root）の link は exit 1"             "1"   "$RC"
 ck "親の親の parent は空のまま"                  ""    "$(ent_parent %1)"
 ck "たどった鎖を出す"                            "yes" "$(grep -qF '(%3 -> %2 -> %1)' "$_TMP_DIR/r19.err" && echo yes || echo no)"
-# root でない祖先: %3 の中で link %2 --force を打つ（--force が無ければ横取りの guard が先に断っていた）
+# root でない祖先: %3 の中で link %2 --force を実行する（--force が無ければ横取りの guard が先に断っていた）
 run_reg_err "%3" link %2 --force
 ck "root でない祖先の link --force は exit 1"    "1"   "$RC"
 ck "祖先の parent は元の親のまま"                "%1"  "$(ent_parent %2)"
@@ -413,11 +413,11 @@ RC=0; wait "$P19" || RC=$?
 kill "$W19" 2>/dev/null; wait "$W19" 2>/dev/null
 ck "輪になった登記の中からの link も止まらずに終わる" "0" "$RC"
 ck "輪の外のペインは自分の子になる"              "%1"  "$(ent_parent %5)"
-# 向きを入れ替える道: 先に自分を root にしてから link する（案内のとおりに打つ）
+# 向きを入れ替える道: 先に自分を root にしてから link する（案内のとおりに実行する）
 reset_state; export MOCK_LIVE_PANES="%1 %2"
 put_entry %1 "" "#sup"; put_entry %2 %1 "#child"
 run_reg_err "%2" link %1
-ck "案内に、先に root にする打ち方を入れる"      "yes" "$(grep -qF "'oe register root --force'" "$_TMP_DIR/r19.err" && echo yes || echo no)"
+ck "案内に、先に root にする実行の仕方を入れる"      "yes" "$(grep -qF "'oe register root --force'" "$_TMP_DIR/r19.err" && echo yes || echo no)"
 run_reg_err "%2" root --force
 run_reg_err "%2" link %1
 ck "自分を root にしたあとの link は exit 0"     "0"   "$RC"
@@ -459,7 +459,7 @@ ck "登記からは親を確かめられないことを出す"     "yes" "$(grep
 reg17 1212 sid-c20 %12 link %11 --force
 ck "--force でも lease の祖先なら exit 1"        "1"   "$RC"
 ck "--force でも親の登記は書かない"              ""    "$(ent_parent %11)"
-# 第三者レビューの再現: 登記の行が無いまま root --force を打っても、lease の親は外れない（生きた親の登記が無い）。
+# 第三者レビューの再現: 登記の行が無いまま root --force を実行しても、lease の親は外れない（生きた親の登記が無い）。
 # そのあとの link も同じ理由で断り、やはり root --force は勧めない。
 reg17 1212 sid-c20 %12 root --force
 ck "登記の行が無い root --force は exit 0"      "0"   "$RC"
@@ -468,7 +468,7 @@ reg17 1212 sid-c20 %12 link %11
 ck "root --force のあとの link も exit 1"        "1"   "$RC"
 ck "root --force のあとも、効かない root --force を勧めない" "no" "$(grep -q 'root --force' "$_TMP_DIR/r17.err" && echo yes || echo no)"
 # 登記に生きた親（%13）があり、登記の鎖は相手に届かないが、lease では祖先のとき: root --force が効くので勧め、
-# 案内どおりに打つと向きを入れ替えられる。
+# 案内どおりに実行すると向きを入れ替えられる。
 fake_proc_add 1313 "$S20" claude ttys013 1313; fake_pane_add %13 /dev/ttys013
 export MOCK_LIVE_PANES="%11 %12 %13"
 put_entry %12 %13 "#c20"
@@ -478,11 +478,11 @@ ck "このときは root --force を勧める"            "yes" "$(grep -qF "'oe
 reg17 1212 sid-c20 %12 root --force
 ck "生きた親からの root --force は lease の親を外す" "" "$(lease_parent "$C20")"
 reg17 1212 sid-c20 %12 link %11
-ck "案内どおりに打つと link は exit 0"           "0"   "$RC"
+ck "案内どおりに実行すると link は exit 0"           "0"   "$RC"
 ck "向きを入れ替えた登記（%11 の親が %12）"      "%12" "$(ent_parent %11)"
 ck "向きを入れ替えた lease（親の lease の親が子の lease）" "$C20" "$(lease_parent "$P20")"
 
-echo "[21] #510: 案内どおりに向きを入れ替え、root を打ち直しても、登記と lease の親子が輪にならず、向きがそろう"
+echo "[21] #510: 案内どおりに向きを入れ替え、root をもう一度実行しても、登記と lease の親子が輪にならず、向きがそろう"
 # [20] と同じ偽の ps・tmux で、親 %21 と子 %22 から始める（第三者レビューの再現の手順）。
 reset_fake_proc
 fake_proc_add 2121 "$S20" claude ttys021 2121; fake_proc_add 2222 "$S20" claude ttys022 2222
@@ -505,13 +505,13 @@ ck "入れ替えの link は exit 0"                   "0"   "$RC"
 ck "入れ替えたあと: 親だったペインの登記の親は %22" "%22" "$(ent_parent %21)"
 ck "入れ替えたあと: 親だった lease の親は子の lease" "$C21" "$(lease_parent "$P21")"
 reg17 2222 sid-c21 %22 root
-ck "root の打ち直しは exit 0"                    "0"   "$RC"
-ck "打ち直したあと: %22 の登記は root のまま"    ""    "$(ent_parent %22)"
-ck "打ち直したあと: %21 の登記の親は %22 のまま" "%22" "$(ent_parent %21)"
-ck "打ち直したあと: 子だった lease の親は空のまま" "" "$(lease_parent "$C21")"
-ck "打ち直したあと: 親だった lease の親は子の lease のまま" "$C21" "$(lease_parent "$P21")"
+ck "root の再実行は exit 0"                    "0"   "$RC"
+ck "再実行したあと: %22 の登記は root のまま"    ""    "$(ent_parent %22)"
+ck "再実行したあと: %21 の登記の親は %22 のまま" "%22" "$(ent_parent %21)"
+ck "再実行したあと: 子だった lease の親は空のまま" "" "$(lease_parent "$C21")"
+ck "再実行したあと: 親だった lease の親は子の lease のまま" "$C21" "$(lease_parent "$P21")"
 # root の補完の経路: 登記と lease が食い違ったまま（登記では %21 が %22 の子、lease では %22 の lease の親が %21 の lease）
-# root を打っても、%21 の lease の親に %22 の lease を補わない（補うと lease の親子が輪になる）。
+# root を実行しても、%21 の lease の親に %22 の lease を補わない（補うと lease の親子が輪になる）。
 reset_state; export MOCK_LIVE_PANES="%21 %22"
 put_entry %22 "" "#c21"; put_entry %21 %22 "cockpit"
 set_lease_parent() { # <lease_id> <parent_lease_id>（試験の前置きとして記録を直に書く）

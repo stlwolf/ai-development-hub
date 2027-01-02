@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# test_oe_entry.sh — 入口 bin/oe（#605）の検査。plan の T-1〜T-8。
+# test_oe_entry.sh — bin/oe（#605）の検査。plan の T-1〜T-8。
 #
-# 入口は検査と同じ bash（${BASH}）で起こす。bash 5 と bash 3.2 の両方で回す:
+# oe は検査と同じ bash（${BASH}）で起こす。bash 5 と bash 3.2 の両方で回す:
 #   bash tests/test_oe_entry.sh
 #   /bin/bash tests/test_oe_entry.sh
-# 入口が exec したあとの偽の verb は、shebang（#!/usr/bin/env bash）で PATH の先頭の bash で動く。
+# oe が exec したあとの偽の verb は、shebang（#!/usr/bin/env bash）で PATH の先頭の bash で動く。
 #
-# 偽物の置き方（negative knowledge 01M5T897YCWY13GFTADD3136EC）: 一時ディレクトリに入口の写しと偽の verb
-# だけを置いた「偽の engine の bin」を作り、そこへのリンクから呼ぶ。入口は自分の実体のディレクトリしか
+# 偽物の置き方（negative knowledge 01M5T897YCWY13GFTADD3136EC）: 一時ディレクトリに oe の写しと偽の verb
+# だけを置いた「偽の engine の bin」を作り、そこへのリンクから呼ぶ。oe は自分の実体のディレクトリしか
 # 見ないので、本物の oe-send などには届かない。届かないことは [T-8] で確かめる。本物の engine の bin を
 # 使うのは [T-4] の本体の誤りの経路（spawn の前に返る）と、[一覧] の数の突き合わせだけである。
 
@@ -64,17 +64,17 @@ mkdir "$FAKE/oe-dirverb"
 ln -s "$FAKE/does-not-exist" "$FAKE/oe-broken"
 ln -s /bin/echo "$FAKE/oe-outlink"
 echo "readme" > "$FAKE/README.md"
-# 名前 help は入口の help に使うので、oe-help を置いても候補にならない（実装SO の指摘 2）
+# 名前 help は oe の help に使うので、oe-help を置いても候補にならない（実装SO の指摘 2）
 printf '#!/usr/bin/env bash\n# oe-help — 偽の verb help\necho fake-help\n' > "$FAKE/oe-help"; chmod +x "$FAKE/oe-help"
 
-# 入口へのリンク（~/bin に張られた形）
+# oe へのリンク（~/bin に置かれた形）
 HOMEBIN="$_TMP_DIR/home/bin"
 mkdir -p "$HOMEBIN"
 ln -s "$FAKE/oe" "$HOMEBIN/oe"
 OE="$HOMEBIN/oe"
 
 RC=0; OUT=""; ERR=""
-run() {  # run <入口のパス> [引数...] — 標準出力と標準エラーを分けて受ける
+run() {  # run <oe のパス> [引数...] — 標準出力と標準エラーを分けて受ける
   local entry="$1"; shift
   RC=0
   OUT="$("$BASH" "$entry" "$@" 2>"$_TMP_DIR/stderr")" || RC=$?
@@ -101,7 +101,7 @@ run "$_TMP_DIR/bindir-link/oe" --help
 ck "親のディレクトリが symlink でも help の1行目は実体のパス" "bin: $FAKE" "$(printf '%s\n' "$OUT" | sed -n 1p)"
 RC=0; OUT="$(OE_ENTRY_LINK_LIMIT=2 "$BASH" "$_TMP_DIR/link3" a 2>"$_TMP_DIR/stderr")" || RC=$?; ERR="$(cat "$_TMP_DIR/stderr")"
 ck    "段の上限を超えると exit 1" "1" "$RC"
-cksub "段の上限の誤りは入口の文" "symlink の段が上限（2）を超えました" "$ERR"
+cksub "段の上限の誤りは oe の文" "symlink の段が上限（2）を超えました" "$ERR"
 ck    "段の上限を超えたら verb を呼ばない" "" "$OUT"
 
 echo "[T-2] 引数・入出力・終了コード・作業ディレクトリ"
@@ -130,21 +130,21 @@ first="$(printf '%s\n' "$got" | sed -n 1p)"; second="$(printf '%s\n' "$got" | se
 ck "verb の pid は呼び出し元のシェルの pid と同じ（1段も増えない）" "$first" "$second"
 direct="$(CLAUDE_PID=4242 TMUX_PANE=%9 CLAUDE_CODE_SESSION_ID=sid-x OE_LEASE_ID=lease-x "$BASH" "$FAKE/oe-envs")"
 via="$(CLAUDE_PID=4242 TMUX_PANE=%9 CLAUDE_CODE_SESSION_ID=sid-x OE_LEASE_ID=lease-x "$BASH" "$OE" envs)"
-ck "環境変数は直に呼んだときと同じ（入口は足さない）" "$direct" "$via"
-# 呼び出し元が、入口の中で使う名前と同じ変数を export していても、そのまま verb に届く（実装SO の指摘 1）
+ck "環境変数は直に呼んだときと同じ（oe は足さない）" "$direct" "$via"
+# 呼び出し元が、oe の中で使う名前と同じ変数を export していても、そのまま verb に届く（実装SO の指摘 1）
 same="dir=caller-dir verb=caller-verb src=caller-src limit=caller-limit n=caller-n target=caller-target name=caller-name f=caller-f desc=caller-desc line2=caller-line2 count=caller-count re=caller-re OE_ENTRY_NAME_RE=caller-re2"
 # shellcheck disable=SC2086  # 変数の並びを単語に分けて env に渡す
 direct_same="$(env $same "$BASH" "$FAKE/oe-envs")"
 # shellcheck disable=SC2086
 via_same="$(env $same "$BASH" "$OE" envs)"
-ck "入口の中と同じ名前の export 済みの変数も、直に呼んだときと同じ" "$direct_same" "$via_same"
+ck "oe の中と同じ名前の export 済みの変数も、直に呼んだときと同じ" "$direct_same" "$via_same"
 cksub "export 済みの dir は呼び出し元の値のまま" "dir=caller-dir" "$via_same"
 cksub "export 済みの verb は呼び出し元の値のまま" "verb=caller-verb" "$via_same"
 cksub "CLAUDE_PID が届く" "CLAUDE_PID=4242" "$via"
 cksub "TMUX_PANE が届く" "TMUX_PANE=%9" "$via"
 cksub "CLAUDE_CODE_SESSION_ID が届く" "CLAUDE_CODE_SESSION_ID=sid-x" "$via"
 cksub "OE_LEASE_ID が届く" "OE_LEASE_ID=lease-x" "$via"
-"$BASH" "$OE" loop >/dev/null 2>&1 &   # 出力をつながない（入口が exec しない壊れ方で verb が残っても検査が止まらないように）
+"$BASH" "$OE" loop >/dev/null 2>&1 &   # 出力をつながない（oe が exec しない壊れ方で verb が残っても検査が止まらないように）
 bg=$!
 sleep 0.5
 kill -TERM "$bg"
@@ -182,7 +182,7 @@ for v in foo.bak Upper noexec dirverb broken outlink README oe help; do
 done
 cksub "説明が出る" "偽の verb args" "$LIST"
 run "$OE" help
-ck "oe-help を置いても oe help は入口の help（偽の verb を呼ばない）" "0:bin: $FAKE" "$RC:$(printf '%s\n' "$OUT" | sed -n 1p)"
+ck "oe-help を置いても oe help は oe 自身の help（偽の verb を呼ばない）" "0:bin: $FAKE" "$RC:$(printf '%s\n' "$OUT" | sed -n 1p)"
 cksub "説明の % は書式にならない" "100%s done %d" "$LIST"
 for extra in "help send" "--help send"; do
   # shellcheck disable=SC2086
@@ -210,7 +210,7 @@ for bad in nosuch "../x" "a/b" "abc/def" "ab/../../x" "a${nl}b" "Upper" "foo.bak
 done
 run "$OE" oe-args
 ck    "前置き付きは exit 127" "127" "$RC"
-cksub "前置き付きは案内付き" "oe args と打ちます" "$ERR"
+cksub "前置き付きは案内付き" "oe args と入力します" "$ERR"
 for opt in -x --nope -; do
   run "$OE" "$opt"
   ck "知らないオプション ${opt} は exit 2" "2" "$RC"
@@ -254,11 +254,11 @@ else
   echo "  SKIP: $SYNC_BIN が無い（engine を hub の外で回している）"
 fi
 
-echo "[H10] #562: Codex の sandbox の中（CODEX_SANDBOX）で呼ばれたら、verb を動かさずに exit 2 で止め、単独で打ち直す道を返す"
+echo "[H10] #562: Codex の sandbox の中（CODEX_SANDBOX）で呼ばれたら、verb を動かさずに exit 2 で止め、単独で実行し直す方法を返す"
 rc=0; out="$(CODEX_SANDBOX=seatbelt "$FAKE/oe" args x 2>&1)" || rc=$?
 ck "sandbox の中では exit 2" "2" "$rc"
 cknot "verb は動かない" "argc=" "$out"
-cksub "単独で打ち直す道を返す" "ほかのコマンドとつながずに打ち直して" "$out"
+cksub "単独で実行し直す方法を返す" "ほかのコマンドとつながずに実行し直して" "$out"
 rc=0; out="$(CODEX_SANDBOX="" "$FAKE/oe" args x 2>&1)" || rc=$?
 ck "CODEX_SANDBOX が空なら今までどおり" "0" "$rc"
 

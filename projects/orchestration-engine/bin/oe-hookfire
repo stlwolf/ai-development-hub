@@ -27,7 +27,7 @@
 #   本 verb が返す ok / indeterminate はプローブと併せて読む（手順は canonical/hooks/README.md）。
 #
 # **この台帳の値打ちは、読み手が実際に走ることに条件付けられている。** 定期実行の配線は
-#   #301 で未着手であり、人が打つまで本 verb は動かない。溜まっているだけの台帳は
+#   #301 で未着手であり、人が実行するまで本 verb は動かない。溜まっているだけの台帳は
 #   Sensor が埋まったことを意味しない。先例（oe-prompt-receipt.sh のヘッダ）と同じ但し書きである。
 #
 # read-only: 何も書き換えない。
@@ -43,7 +43,7 @@ set -uo pipefail
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
 # _oe_state_dir <変数名> <suffix> — 明示指定（空文字も含む）を尊重 / 無ければ HOME 由来 /
 # それも無ければ空。値ではなく**変数名**を受けるのは、${VAR:-} で渡すと明示的な空文字が
-# 「未設定」に畳まれて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
+# 「未設定」として扱われて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
 declare -F _oe_state_dir >/dev/null 2>&1 || _oe_state_dir() {
   local _n="$1"
   if   [ -n "${!_n+x}" ]; then printf '%s' "${!_n}"
@@ -139,7 +139,7 @@ size_of() {
 # jsonl を行ごとに読み、filter に当たる行の件数を返す。
 # **jq の失敗を 0 件に潰さない。** `jq ... | wc -l` の形だと、権限・IO エラーで jq が
 # 落ちても wc が 0 を返し、ok「0 件」に化ける（#530）。件数は jq 自身に数えさせて
-# 終了コードを拾い、失敗したら空文字を返す（size_of と同じ決まり）。
+# 終了コードを受け取り、失敗したら空文字を返す（size_of と同じ決まり）。
 # fromjson? で壊れた行は黙って飛ばす（1行の破損で以降が読めなくなるのを避ける）。
 count_jsonl() { # count_jsonl <log> <jq の select 式> [jq の追加引数...]
   local log="$1" sel="$2" v
@@ -268,7 +268,7 @@ fi
 #   - -L で symlink を辿る（フックの >> は symlink の先へ追記できる）。-L の下でも型が l のまま
 #     残るのは辿れない symlink なので、1つでもあれば indeterminate（Copilot の指摘）
 #   - find・cat が1つでも失敗したら indeterminate（読めないときは 0 件に潰さない・#530）
-#   - 入口は log_state で分ける（祖先を辿れない・壊れた symlink を「無い」と読まない）
+#   - 始めに log_state で分ける（祖先を辿れない・壊れた symlink を「無い」と読まない）
 UNKNOWN_DIR="${TALLY_DIR}/unknown"
 # count_files <型> [find の述語...] — UNKNOWN_DIR の下で型（f / l）と述語に当たるものの数。
 # 失敗したら空文字。

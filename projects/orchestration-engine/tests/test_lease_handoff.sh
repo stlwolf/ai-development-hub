@@ -16,8 +16,8 @@ set -euo pipefail
 #   (F) oe-register root: 統括の lease ができる前に起こした子の lease の親を埋める
 #   (G) oe-vitals: 統括の lease で判定する（健全・プロセスが無い・lease が決まらないときは board で判定）
 #   (J) #710: take は前任の有効な退任の申告と --handoff の文書が合うときだけ進める（期限の境目・先の時刻・
-#       張り替えのあと・別の文書で止まる）。本物の prepare・start から take までを通す。修正の前に prepare した
-#       文書で止まった take は、前任が prepare を打ち直すと進む。lease を進めたあとで止まった take の打ち直しは
+#       更新のあと・別の文書で止まる）。本物の prepare・start から take までを通す。修正の前に prepare した
+#       文書で止まった take は、前任が prepare をもう一度実行すると進む。lease を進めたあとで止まった take の再実行は
 #       申告を確かめずに席の宣言とイベントを書く
 #
 # ps・tmux・kill は偽物（tests/fixtures/fake-proc.sh）。state の置き場と HOME はすべて一時ディレクトリ。
@@ -39,7 +39,7 @@ trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 REAL_HOME="${HOME:-}"
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
-# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb を入口 bin/oe 越しの呼び出しに差し替える（既定では何も変えない）。
+# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb をbin/oe 経由の呼び出しに差し替える（既定では何も変えない）。
 # shellcheck source=fixtures/via-entry.sh
 . "$SCRIPT_DIR/fixtures/via-entry.sh"
 OE_HANDOFF_VERB="$(via_entry_verb "$BIN/oe-handoff" "$_TMP_DIR")"
@@ -83,7 +83,7 @@ case "${1:-}" in
 esac
 exit 0
 EOF
-# #717: PATH から呼ばれるほかの外の道具も、初めから偽物にする。oe-vitals は PATH の wez で owner に知らせる（(G) は
+# #717: PATH から呼ばれるほかの外のコマンドも、初めから偽物にする。oe-vitals は PATH の wez で owner に知らせる（(G) は
 # 知らせる場面を通る）。prepare と take は open PR を PATH の gh で、常駐の見張りを PATH の launchctl list で読む
 # （lib/handoff-state.sh。この launchctl は OE_LAUNCHCTL を通らない）。wez は呼ばれた引数を記録するだけで、(H) は
 # この記録で回数を数える。gh は open PR を返さず、launchctl は失敗する。
@@ -126,7 +126,7 @@ before="$(cat "$BOARD")"
 set +e; out="$(take)"; rc=$?; set -e
 ck  "#710: 前任に lease が無ければ 1 で止まる" "1" "$rc"
 ckc "#710: lease が無いと言う" "$out" "のプロセス（pid 910）を binding に持つ統括の lease がありません"
-ckc "#710: 次の手を言う" "$out" "前任のセッションで oe register root を打ち"
+ckc "#710: 次の手を言う" "$out" "前任のセッションで oe register root を実行し"
 ck  "#710: lease を作らない（子の lease だけ）" "1" "$(n_leases)"
 ck  "#710: board を変えない" "$before" "$(cat "$BOARD")"
 # 前任が席に着くときに作った lease（generation 14）に、前任が退任を申告してから take する
@@ -145,7 +145,7 @@ ck  "子の lease の親を埋めた" "$SUP" "$(jq -r '.parent_lease_id' "$OE_LE
 ckc "埋めたと言う" "$out" "子 %12 ${CHILD} の lease の親を ${SUP} にした"
 ckc "lease の書き込みが board より先" "$(printf '%s' "$out" | grep -nE 'generation を 15 に進めた|board の宣言を自分' | head -1)" "generation を 15 に進めた"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
-ck  "board も張り替わった" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
+ck  "board も書き換わった" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
 nck "#710: lease を作った記録（lease_bound の adopt）を残さない" "$(jq -r --arg l "$SUP" 'select(.type=="lease_bound" and .lease_id==$l) | .bind_reason' "$EVENTS" 2>/dev/null)" "adopt"
 n1="$(n_leases)"; e1="$(jq -r '.epoch' "$OE_LEASE_DIR/$SUP.json")"
 # lease を進めたあと board を書く前に止まった形（board はまだ前任）。もう一度走らせると lease は飛ばして board を直す。
@@ -229,7 +229,7 @@ ck  "(3b) lease を進めない" "3" "$(jq -r '.current_generation' "$OE_LEASE_D
 ck  "(3b) board を変えない" "$before" "$(cat "$BOARD")"
 
 echo "=== (D) M1: 統括のプロセスが新しいプロセスで戻っても、子の lease の記録は書き換わらない ==="
-# 統括の lease に記録に無い session_id で戻るのは owner の確かめが要る（--owner-confirmed・PR-1 の決まり）。
+# 統括の lease に記録に無い session_id で戻るのは owner の確認が要る（--owner-confirmed・PR-1 の決まり）。
 rm -rf "$OE_LEASE_DIR"; mkdir -p "$OE_LEASE_DIR"
 SUP="$(lib oe_lease_create supervisor cockpit "$WS" "" 1)"; lib oe_lease_bind "$SUP" 0 911 "$S911" claude
 C1="$(lib oe_lease_create delegation "#1" "$WS" "$SUP" 1)"; lib oe_lease_bind "$C1" 0 912 "$S912" claude
@@ -282,7 +282,7 @@ ck  "統括の lease を作った" "26" "${#SUP}"
 ck  "子の lease の親を埋めた" "$SUP" "$(jq -r '.parent_lease_id' "$OE_LEASE_DIR/$CHILD.json")"
 ckc "埋めたと言う" "$out" "の lease の親を ${SUP} にしました"
 out="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-root TMUX_PANE=%11 bash "$BIN/oe-register" root --label cockpit -w "$WS" 2>&1)" || true
-ck  "もう一度打っても lease は増えない" "2" "$(n_leases)"
+ck  "もう一度実行しても lease は増えない" "2" "$(n_leases)"
 
 echo "=== (G) oe-vitals: 統括の lease で判定する ==="
 NOW=2000000000
@@ -331,7 +331,7 @@ ckc "キーは lease・generation・binding" "$(cat "$OE_EVENT_DIR/oe-vitals/see
 rm -f "$OE_HEARTBEAT_DIR/sid-h.json"
 vit >/dev/null
 ck  "heartbeat が無くなっても、同じ binding の death は2回目を知らせない" "1" "$(wez_n)"
-# 復帰: 同じ会話を resume した 913 が binding を張り替え、そのあとまた落ちた
+# 復帰: 同じ会話を resume した 913 が binding を更新し、そのあとまた落ちた
 fake_proc_add 913 "$S913" claude ttys011 913
 lib oe_lease_claim "$SUPH" "$(lib oe_lease_epoch "$SUPH")" 913 "$S913" claude sid-h
 beat sid-h %11 $((NOW - 60)) 40
@@ -377,15 +377,15 @@ set +e; outb="$(CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 OE_
 ck  "名前のある統括の交代は 0 で終わる" "0" "$rcb"
 ckc "自分を root として登記したと言う（label に名前）" "$outb" "自分を root として登記した（label cockpit beta）"
 ck  "lease を進めた（3 → 4）" "4" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$SUPB.json")"
-ck  "lease の名前は残る（後継は打ち直さない）" "beta" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$SUPB.json")"
+ck  "lease の名前は残る（後継は入力し直さない）" "beta" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$SUPB.json")"
 ck  "セッション名は cockpit <リポジトリ名> <名前> gen<N>" "cockpit ws beta gen4" "$(jq -r '.name' "$HOME/.claude/state/session-title/sid_succ.json" 2>/dev/null)"
 ckc "自己登記に名前を渡す" "$(cat "$_TMP_DIR/register.log" 2>/dev/null)" "root --label cockpit --name beta --force"
 ck  "交代のイベントの label は cockpit <名前>" "cockpit beta" "$(jq -r 'select(.type=="supervisor_succession") | .to.label // ""' "$EVENTS" | tail -1)"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
-ck  "名前のある統括の席の宣言を張り替えた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD_B")"
+ck  "名前のある統括の席の宣言を書き換えた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD_B")"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
 ck  "名前の無い統括の席の宣言は触らない" "1" "$(grep -c '現統括: pane `%10`' "$BOARD")"
-# 次の交代の前任になった後継が、--out を省いて prepare を打つと、自分の lease の名前のフォルダに書く
+# 次の交代の前任になった後継が、--out を省いて prepare を実行すると、自分の lease の名前のフォルダに書く
 rm -f "$HANDOFF"
 # #710: 後継（911）は lease のいまの binding なので、CLAUDE_PID を渡せば prepare が通る。成功と文書の書き換えを明示して見る
 set +e; CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-succ TMUX_PANE=%11 bash "$OE_HANDOFF_VERB" prepare -w "$WS" >/dev/null 2>&1; rcp=$?; set -e
@@ -442,15 +442,15 @@ set +e; out="$(jtake OE_LEASE_NOW_EPOCH="$((T0 - 60))")"; rc=$?; set -e
 ck  "書いた時刻が今より先なら 1 で止まる" "1" "$rc"
 ckc "時刻が今より先だと言う" "$out" "退任の申告の時刻が今より先です"
 junchanged "先の時刻"
-# 張り替えのあと: 前任が申告したあと、前任のペインの新しいプロセスが同じ generation に binding を張り替えた
+# 更新のあと: 前任が申告したあと、前任のペインの新しいプロセスが同じ generation に binding を更新した
 jfresh; lib oe_lease_declare_retire "$P" 910 "$S910" "$HAB"
 fake_proc_del 910; fake_proc_add 913 "$S913" claude ttys010 913
 lib oe_lease_bind "$P" "$(lib oe_lease_epoch "$P")" 913 "$S913" claude; jsnap
-ck  "張り替えたあとの申告は rebound" "rebound" "$(lib oe_lease_declaration_state "$(cat "$OE_LEASE_DIR/$P.json")" "$HAB")"
+ck  "更新したあとの申告は rebound" "rebound" "$(lib oe_lease_declaration_state "$(cat "$OE_LEASE_DIR/$P.json")" "$HAB")"
 set +e; out="$(jtake)"; rc=$?; set -e
-ck  "張り替えのあとは 1 で止まる" "1" "$rc"
+ck  "更新のあとは 1 で止まる" "1" "$rc"
 ckc "いまの binding が書いた申告ではないと言う" "$out" "いまの binding が書いたものではありません"
-junchanged "張り替えのあと"
+junchanged "更新のあと"
 reset_proc
 # 別の文書: 前任の申告が指す文書と違う文書（前の交代の写し）を --handoff で渡す
 jfresh; lib oe_lease_declare_retire "$P" 910 "$S910" "$HAB"; jsnap
@@ -460,14 +460,14 @@ ck  "別の文書なら 1 で止まる" "1" "$rc"
 ckc "両方のパスを出す" "$out" "渡された引き継ぎ文書（$(cd -P "$WS/.oe" && pwd)/handoff-old.md）が、前任の退任の申告が指す文書（${HAB}）と違います"
 junchanged "別の文書"
 rm -f "$OLD"
-# 修正の前に prepare した文書（申告の無い lease）で止まり、前任が本物の prepare を打ち直すと、同じ後継の take が進む（A12）
+# 修正の前に prepare した文書（申告の無い lease）で止まり、前任が本物の prepare をもう一度実行すると、同じ後継の take が進む（A12）
 jfresh; jsnap
 set +e; out="$(jtake)"; rc=$?; set -e
 ck  "A12: 申告の無い lease では 1 で止まる" "1" "$rc"
-ckc "A12: 前任のセッションで prepare を打ち直すと言う" "$out" "前任のセッションで prepare を打ち直してもらってから"
+ckc "A12: 前任のセッションで prepare をもう一度実行すると言う" "$out" "前任のセッションで prepare をもう一度実行してもらってから"
 junchanged "A12"
 set +e; outp="$(CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" prepare -w "$WS" --out "$HANDOFF" 2>&1)"; rcp=$?; set -e
-ck  "A12: 前任の prepare の打ち直しは 0 で終わる" "0" "$rcp"
+ck  "A12: 前任の prepare の再実行は 0 で終わる" "0" "$rcp"
 ckc "A12: 退任の申告を書いたと言う" "$outp" "退任の申告を lease ${P} に書きました（generation 14"
 ckc "A12: 人の節は残る" "$(cat "$HANDOFF")" "人の節"
 set +e; outs="$(CLAUDE_PID=910 TMUX_PANE=%10 bash "$OE_HANDOFF_VERB" start -w "$WS" --handoff "$HANDOFF" --dry-run 2>&1)"; set -e
@@ -483,30 +483,30 @@ ck  "通し: いまの generation の binding は後継" "911" "$(jq -r '.genera
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
 ck  "通し: 席の宣言は後継を指す" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
 ck  "通し: 交代のイベントを書いた（%10 → %11・generation 15）" "1" "$(jq -r 'select(.type=="supervisor_succession" and .from.pane=="%10" and .to.pane=="%11" and ((.generation // 0) | tostring)=="15") | "x"' "$EVENTS" | grep -c x || true)"
-# lease を進めたあと、席の宣言とイベントを書く前に止まった take の打ち直し（いまの generation は後継のもので、申告は確かめない）
+# lease を進めたあと、席の宣言とイベントを書く前に止まった take の再実行（いまの generation は後継のもので、申告は確かめない）
 mk_board; : > "$EVENTS"
-ck  "打ち直し: いまの generation には申告が無い" "" "$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .retire_declaration.handoff // ""' "$OE_LEASE_DIR/$P.json")"
+ck  "再実行: いまの generation には申告が無い" "" "$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .retire_declaration.handoff // ""' "$OE_LEASE_DIR/$P.json")"
 e_before="$(jq -r '.epoch' "$OE_LEASE_DIR/$P.json")"
 set +e; out="$(JDOC="$SENT" jtake)"; rc=$?; set -e
-ck  "打ち直し: 0 で終わる" "0" "$rc"
-ckc "打ち直し: lease は既に自分だと言う" "$out" "のいまの generation は既に自分で、前の generation は前任（%10）である（進めていない）"
-ck  "打ち直し: lease の epoch は動かない" "$e_before" "$(jq -r '.epoch' "$OE_LEASE_DIR/$P.json")"
+ck  "再実行: 0 で終わる" "0" "$rc"
+ckc "再実行: lease は既に自分だと言う" "$out" "のいまの generation は既に自分で、前の generation は前任（%10）である（進めていない）"
+ck  "再実行: lease の epoch は動かない" "$e_before" "$(jq -r '.epoch' "$OE_LEASE_DIR/$P.json")"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
-ck  "打ち直し: 席の宣言を書いた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
-ck  "打ち直し: 交代のイベントを書いた" "1" "$(jq -r 'select(.type=="supervisor_succession" and .to.pane=="%11") | "x"' "$EVENTS" | grep -c x || true)"
+ck  "再実行: 席の宣言を書いた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
+ck  "再実行: 交代のイベントを書いた" "1" "$(jq -r 'select(.type=="supervisor_succession" and .to.pane=="%11") | "x"' "$EVENTS" | grep -c x || true)"
 # 完了の条件の1つ目を、実際に起きる形で: 交代が済んだあと（いまの generation 15 は後継のもの・generation 14 の退任の
-# 申告が記録に残っている）、別の claude（%12・pid 912）が、後継（%11）を前任として、前の交代の文書で take を打つ（実装SO の指摘）
+# 申告が記録に残っている）、別の claude（%12・pid 912）が、後継（%11）を前任として、前の交代の文書で take を実行する（実装SO の指摘）
 jsnap
 set +e; out="$(CLAUDE_PID=912 CLAUDE_CODE_SESSION_ID=sid-third TMUX_PANE=%12 bash "$OE_HANDOFF_VERB" take -w "$WS" --board "$BOARD" --handoff "$SENT" 2>&1)"; rc=$?; set -e
 ck  "前の交代の文書だけ: 1 で止まる" "1" "$rc"
 ckc "前の交代の文書だけ: いまの generation で退任を申告していないと言う" "$out" "（lease ${P} の generation 15）は、いまの generation で退任を申告していません"
 junchanged "前の交代の文書だけ"
-# 修正の前の take が lease だけを進めて止まった形（どちらの generation にも退任の申告が無い）からの打ち直しも、席の宣言と
+# 修正の前の take が lease だけを進めて止まった形（どちらの generation にも退任の申告が無い）からの再実行も、席の宣言と
 # イベントを書いて終わる（マージをまたぐ交代・実装SO の指摘）
 jq '.generations |= map(del(.retire_declaration))' "$OE_LEASE_DIR/$P.json" > "$_TMP_DIR/j.nodecl" && mv "$_TMP_DIR/j.nodecl" "$OE_LEASE_DIR/$P.json"
 mk_board; : > "$EVENTS"
 set +e; out="$(JDOC="$SENT" jtake)"; rc=$?; set -e
-ck  "移行: 退任の申告が無くても、打ち直しは 0 で終わる" "0" "$rc"
+ck  "移行: 退任の申告が無くても、再実行は 0 で終わる" "0" "$rc"
 # shellcheck disable=SC2016  # backtick は board の Markdown 記法
 ck  "移行: 席の宣言を書いた" "1" "$(grep -c '現統括: pane `%11`' "$BOARD")"
 ck  "移行: 交代のイベントを書いた" "1" "$(jq -r 'select(.type=="supervisor_succession" and .to.pane=="%11") | "x"' "$EVENTS" | grep -c x || true)"
@@ -517,8 +517,8 @@ if [ -n "$REAL_HOME" ]; then
 fi
 
 if [ "${OE_TEST_VIA_ENTRY:-}" = "1" ]; then
-  echo "=== 入口越しに呼んだ（#605 の T-9） ==="
-  ck "verb を入口越しに呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
+  echo "=== oe 経由で呼んだ（#605 の T-9） ==="
+  ck "verb を oe 経由で呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
 fi
 
 echo ""

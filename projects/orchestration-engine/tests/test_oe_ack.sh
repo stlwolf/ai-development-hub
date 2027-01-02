@@ -194,7 +194,7 @@ EOF
 {"ts":"2026-07-02T11:05:00+00:00","type":"message_sent","from":{"pane":"%66","role":"child","label":"new"},"to":{"pane":"%59","role":"parent","label":"boss"},"preview":"NEW-2","delivery_signal":"none"}
 EOF
 }
-# runera <起動時刻> <args...> — 偽の tmux に起動時刻を渡して oe-ack を打つ（ERA_BIN で打つ実体を差し替える）
+# runera <起動時刻> <args...> — 偽の tmux に起動時刻を渡して oe-ack を実行する（ERA_BIN で実行する実体を差し替える）
 ERA_BIN="$OE_ACK"
 runera() { local st="$1"; shift; env PATH="$STUB_BIN:$PATH" STUB_TMUX_START="$st" TMUX="oe,${PID},0" TMUX_PANE="%59" OE_EVENT_DIR="$_TMP_DIR/era" bash "$ERA_BIN" "$@" 2>&1; }
 mkera; OUT="$(runera "$ERA_START" '%66')"
@@ -202,11 +202,11 @@ ck  "covers_count はいまの時代の2件（起動と同じ秒を含む）" "2
 ck  "数え始めた時刻（いまのサーバの起動）を控える" "2026-07-02T11:00:00+00:00" "$(tail -n1 "$ERA" | jq -r .covers_since_ts)"
 ckc "echo: acked 2 件（累計 2）" "$OUT" "acked 2 件（累計 2"
 OUT="$(runera "$ERA_START" '%66')"
-ckc "もう一度打つと受領済み（累計 2 件）" "$OUT" "累計 2 件すべて受領済み"
+ckc "もう一度実行すると受領済み（累計 2 件）" "$OUT" "累計 2 件すべて受領済み"
 ckc "前の時代の件数を1行で知らせる" "$OUT" "前の tmux サーバの時代の 2 件"
 mkera; before="$(grep -c '' "$ERA")"; OUT="$(runera "$ERA_START" --all)"
-ck  "--all: 前の時代だけの送信元（%77）には打たない（足すのは %66 の1行）" "$((before+1))" "$(grep -c '' "$ERA")"
-ck  "--all: 打った相手は %66" "%66" "$(tail -n1 "$ERA" | jq -r .to.pane)"
+ck  "--all: 前の時代だけの送信元（%77）には付けない（足すのは %66 の1行）" "$((before+1))" "$(grep -c '' "$ERA")"
+ck  "--all: 付けた相手は %66" "%66" "$(tail -n1 "$ERA" | jq -r .to.pane)"
 mkera oldonly; before="$(grep -c '' "$ERA")"
 OUT="$(runera "$ERA_START" '%66')"
 ckc "前の時代の報告しか無い相手: nothing to ack" "$OUT" "nothing to ack"

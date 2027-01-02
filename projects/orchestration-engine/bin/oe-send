@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# oe-send — 既存セッション（ペイン）へ 1 行を送る汎用入口
+# oe-send — 既存セッション（ペイン）へ 1 行を送る汎用のコマンド
 #
 # usage: oe-send [--brief <path>] [--] <target> [ad-hoc...]
 #        oe-send --to-parent [--brief <path>] [--] [ad-hoc...]
 #
-# 親→子の追加指示、子→親の戻し、関連の薄い側道会話など「既存ペインへの送信」を
+# 親→子の追加指示、子→親の返信、関連の薄い側道会話など「既存ペインへの送信」を
 # 一手に担う。payload は delegate-send.sh の oe_send_line で 1 行保証して注入する。
 #
 # <target> は 生のペインID（%N、素通し）・lease_id・ラベル（#N / 任意名）。lease_id とラベルは、
 # lease の記録から引いて、送る前に宛先の本人（ペインのフォアグラウンドのプロセスが lease の binding）を
 # 確かめる（#577 PR-3・DJ-6・DJ-15）。ラベルが lease の記録で引けなければ、移行のあいだだけ
 # delegate-registry.sh の古い引き方（spawn レジストリ + pane-issue state の union）に落とす（Q77）。
-# --to-parent は、子が親へ送る入口である。自分の lease（OE_LEASE_ID）の親の lease へ送るので、統括が
+# --to-parent は、子が親へ送る形である。自分の lease（OE_LEASE_ID）の親の lease へ送るので、統括が
 # 交代していても届く。OE_LEASE_ID が無い子は、いままでどおり PARENT_TMUX_PANE に送る。
 
 set -euo pipefail
@@ -53,7 +53,7 @@ exit: 送信した、または help を表示した→0 / 宛先が無い（生�
       確かめられない（送っていない・生のペイン番号で送れる）、または相手の画面が空くのを待つ
       あいだに本人が替わった（送っていない）→5 / --to-parent を、Codex の子の
       主の会話でない会話（記録の source が cli でない・記録が無い。記憶の整理や codex exec）から
-      打った（送っていない）→6 / 宛先の Claude Code で選択の問いか許可の確認が開いたまま、または
+      実行した（送っていない）→6 / 宛先の Claude Code で選択の問いか許可の確認が開いたまま、または
       入力欄に書きかけが残ったままなので送っていない（空くのを OE_SEND_READY_TIMEOUT 秒・既定 10 秒
       まで待つ。--no-enter と Codex の宛先では待たない・OE_SEND_READY=0 で待たずに送る）→7。
       0 は配送の成功を意味しない（help も 0 である）。取り込みの確認は受領印、
@@ -104,8 +104,8 @@ fi
 [[ -n "$payload" ]] || { echo "oe-send: nothing to send (provide --brief and/or ad-hoc text)" >&2; usage; exit 2; }
 
 # Codex の子の主の会話でない会話からの --to-parent は送らない（#562・owner の答え Q120）。Codex は、記憶の整理など
-# 同じプロセスで走る内部の会話や、子が打った codex exec にも、子のペインの環境（lease）と決まりの文を引き継ぐので、
-# 書面を受け取っていない会話が親へ報告を送ってくる。打った会話（CODEX_THREAD_ID）の記録の source が cli のときだけ送る。
+# 同じプロセスで走る内部の会話や、子が実行した codex exec にも、子のペインの環境（lease）と決まりの文を引き継ぐので、
+# 書面を受け取っていない会話が親へ報告を送ってくる。実行した会話（CODEX_THREAD_ID）の記録の source が cli のときだけ送る。
 if [[ "$TO_PARENT" -eq 1 && -n "${CODEX_THREAD_ID:-}" ]]; then
   caller_src=""; csrc_rc=0
   caller_src="$(oe_agent_codex_caller_source)" || csrc_rc=$?
@@ -214,9 +214,9 @@ if [[ "$rc" -ne 0 && -n "${OE_SEND_HELD_WHY:-}" ]]; then
   # 親への報告なら、送れなかったことを残す。
   _hold_to_parent "$OE_SEND_HELD_WHY"
   if [[ "$rc" -eq 7 ]]; then
-    echo "oe-send: ${PANE} には送っていません。相手の画面が空いてから、同じコマンドをもう一度打ってください" >&2
+    echo "oe-send: ${PANE} には送っていません。相手の画面が空いてから、同じコマンドをもう一度実行してください" >&2
   else
-    echo "oe-send: ${PANE} には送っていません。同じコマンドをもう一度打つと、宛先を引き直します" >&2
+    echo "oe-send: ${PANE} には送っていません。同じコマンドをもう一度実行すると、宛先を引き直します" >&2
   fi
 fi
 [[ "$rc" -eq 0 ]] || exit "$rc"

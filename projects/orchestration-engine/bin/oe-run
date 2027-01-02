@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oe-run — 1 サイクルの自律オーケストレーションの本体（入口 oe から `oe run` で呼ぶ・#605 で bin/oe から移した）
+# oe-run — 1 サイクルの自律オーケストレーションの本体（`oe run` で呼ぶ・#605 で bin/oe から移した）
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

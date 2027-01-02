@@ -95,7 +95,7 @@ for p in "${provs[@]}"; do
     survived) printf 'analysis...\nVERDICT: survived\nREASON: lane %s says survived\n' "$p" > "$f" ;;
     # Fix 1: 末尾付帯テキスト付きの survived（行全体 grep だと refuted と誤分類しうる）
     survived-suffix) printf 'analysis...\nVERDICT: survived (not refuted)\nREASON: lane %s survived; refuted claims were weak\n' "$p" > "$f" ;;
-    # Fix 3: 実 verdict の後にプロンプト例プレースホルダをエコー（tail/grep が例を拾わないこと）
+    # Fix 3: 実 verdict の後にプロンプト例プレースホルダをエコー（tail/grep が例を読み取らないこと）
     echo-example) printf 'analysis...\nVERDICT: survived\nREASON: lane %s survived\nVERDICT: <refuted または survived のいずれか1つ>\nREASON: <1 行の総合判断（改行を含めない）>\n' "$p" > "$f" ;;
     *) printf 'VERDICT: survived\nREASON: default\n' > "$f" ;;
   esac
@@ -176,7 +176,7 @@ ck "プロンプトに claim が含まれる" "yes" \
 ck "プロンプトに VERDICT 強制指示が含まれる" "yes" \
   "$(grep -qF 'VERDICT: <refuted または survived のいずれか1つ>' "$SO_FAKE_PROMPT_COPY" && echo yes || echo no)"
 # Fix 3: プロンプト例は実値（VERDICT: refuted / VERDICT: survived）と同形であってはならない。
-# プレースホルダ化により実値の VERDICT 行をエコーしないこと（tail/grep が例を拾わない）。
+# プレースホルダ化により実値の VERDICT 行をエコーしないこと（tail/grep が例を読み取らない）。
 ck "プロンプトに実値 'VERDICT: refuted' を含まない（例示エコー無害化）" "yes" \
   "$(grep -qE '^[[:space:]]*VERDICT:[[:space:]]*(refuted|survived)[[:space:]]*$' "$SO_FAKE_PROMPT_COPY" && echo no || echo yes)"
 unset SO_FAKE_PROMPT_COPY
@@ -256,7 +256,7 @@ odir="$(printf '%s' "$out" | jq -r '.output_dir')"
 audit_id="$(printf '%s' "$out" | jq -r '.audit_id')"
 ck "output_dir が repo の tmp/oe-refute- 配下" "yes" \
   "$( [[ "$odir" == "${expected_root}/tmp/oe-refute-"* ]] && echo yes || echo no )"
-# （旧）system-temp 否定チェックは撤去（Copilot 指摘）: 上の positive 検証
+# （以前の）system-temp 否定チェックは撤去（Copilot 指摘）: 上の positive 検証
 # 「output_dir == ${expected_root}/tmp/oe-refute-*」が system mktemp 出力を既に除外する。
 # `!= /tmp/*` は repo 自体が /tmp 配下（CI/一時 checkout）のとき false fail するため。
 ck "output_dir が実在（repo 相対）" "yes" "$( [[ -d "$odir" ]] && echo yes || echo no )"
@@ -419,13 +419,13 @@ ck "エラーメッセージに closing '---' 欠落" "yes" \
   "$(grep -qF "no closing '---'" <<< "$err_out" && echo yes || echo no)"
 
 # ----------------------------------------------------------------------------
-# [17] Fix 3: lane stdout 末尾にプロンプト例プレースホルダを含んでも実 verdict を拾う
+# [17] Fix 3: lane stdout 末尾にプロンプト例プレースホルダを含んでも実 verdict を読み取る
 # ----------------------------------------------------------------------------
-echo "[17] Fix 3: 末尾のプロンプト例プレースホルダを誤抽出しない（実 verdict=survived を拾う）"
+echo "[17] Fix 3: 末尾のプロンプト例プレースホルダを誤抽出しない（実 verdict=survived を読み取る）"
 export SO_FAKE_CODEX_VERDICT=echo-example
 export SO_FAKE_CURSOR_VERDICT=echo-example
 out="$("$REFUTE" --claim "$DOC" 2>/dev/null)"; rc=$?
-ck "codex レーン=survived（プレースホルダ例を拾わない）" "survived" \
+ck "codex レーン=survived（プレースホルダ例を読み取らない）" "survived" \
   "$(printf '%s' "$out" | jq -r '.dissent[] | select(.lane=="codex") | .verdict')"
 ck "reasonは実際の判定に対応する" "lane codex survived" \
   "$(printf '%s' "$out" | jq -r '.dissent[] | select(.lane=="codex") | .note')"

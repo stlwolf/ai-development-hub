@@ -7,7 +7,7 @@ set -euo pipefail
 #   (1) 条件がすべて通れば、動いている子はペインと lease が閉じ、終わっている子は lease だけが閉じる
 #   (2) 条件を1つずつ外す・検証できなくすると exit 10 で、ペインにも lease にも触らない
 #   (3) worktree の残り（変更・commit・detached HEAD・squash でマージしたあと）
-#   (4) 途中で失敗すれば lease は開いたままで、打ち直すと閉じられる
+#   (4) 途中で失敗すれば lease は開いたままで、もう一度実行すると閉じられる
 #   (5) --check は記録を1バイトも変えない
 #
 # ps・tmux・kill・gh は偽物、git は一時ディレクトリの本物のリポジトリを使う。
@@ -31,7 +31,7 @@ cat > "$FAKE/ps" <<'X'
 mode=""; pid=""; tty=""
 while [ $# -gt 0 ]; do case "$1" in -o) mode="$2"; shift 2 ;; -p) pid="$2"; shift 2 ;; -t) tty="$2"; shift 2 ;; *) shift ;; esac; done
 [ -z "$tty" ] || { awk -F'|' -v t="$tty" '$4==t {print $1" "$5}' "$PS_TABLE"; exit 0; }
-# 打った人をたどる口。どのプロセスの親も、既定では統括（101）と答える
+# 実行した人をたどる問い合わせ。どのプロセスの親も、既定では統括（101）と答える
 [ "$mode" != "ppid=" ] || { echo "${FAKE_CALLER:-101}"; exit 0; }
 row="$(awk -F'|' -v p="$pid" '$1==p' "$PS_TABLE")"; [ -n "$row" ] || exit 1
 case "$mode" in comm=) [ -z "${FAKE_COMM_FAIL:-}" ] || exit 1 ;; esac
@@ -113,7 +113,7 @@ echo "== (1) 閉じる"
 reset; run "$C"
 ck "動いている子: exit 0" 0 "$RC"; ck "lease が閉じる" closed "$(state)"
 ck "ペイン %2 だけを閉じる" "kill-pane -t %2" "$(grep kill-pane "$CALLS")"
-run "$C"; ck "もう一度打つと 7" 7 "$RC"
+run "$C"; ck "もう一度実行すると 7" 7 "$RC"
 reset; dead; run "$C"; ck "終わっている子: exit 0・ペインに触らない" "0/closed/0" "$RC/$(state)/$(kills)"
 reset; G="$(oe_lease_create delegation "#82" "$REPO" "$C" 1)"; oe_lease_bind "$G" 0 999 "$S" claude; run "$G"
 ck "祖先も閉じられる（孫）" 0 "$RC"
@@ -121,8 +121,8 @@ ck "祖先も閉じられる（孫）" 0 "$RC"
 echo "== (2) 条件"
 reset; O="$(oe_lease_create supervisor other "$REPO" "" 1)"; oe_lease_bind "$O" 0 301 "$S" claude; echo "301|$S|claude|ttys003|301" >> "$PS_TABLE"
 export FAKE_CALLER=301; OE_LEASE_ID="$O"; refuse "ほかの統括" "外れた${TAB}caller"
-reset; export FAKE_CALLER=201; OE_LEASE_ID="$C"; refuse "子が自分で打つ" "外れた${TAB}caller"; unset FAKE_CALLER
-reset; unset OE_LEASE_ID OE_GENERATION; refuse "打った人が分からない" "検証できない${TAB}caller"
+reset; export FAKE_CALLER=201; OE_LEASE_ID="$C"; refuse "子が自分で実行する" "外れた${TAB}caller"; unset FAKE_CALLER
+reset; unset OE_LEASE_ID OE_GENERATION; refuse "実行した人が分からない" "検証できない${TAB}caller"
 reset; f="$OE_LEASE_DIR/$P.json"; jq '.generations[0].state="retired"' "$f" > "$f.x"; mv "$f.x" "$f"; refuse "退任した統括" "外れた${TAB}caller"
 export FAKE_CALLER=555; reset; refuse "親の環境だけが残ったシェル" "検証できない${TAB}caller"; unset FAKE_CALLER
 reset; sed 's/^101|[^|]*/101|Sat Nov  7 00:00:00 2026/' "$PS_TABLE" > "$PS_TABLE.n"; mv "$PS_TABLE.n" "$PS_TABLE"; refuse "親の pid が使い回された" "検証できない${TAB}caller"
@@ -196,7 +196,7 @@ X
   chmod +x "$FAKE/git"; RC=0; OUT="$(PATH="$FAKE:$PATH" "$BIN" finish "$C" 2>&1)" || RC=$?; rm "$FAKE/git" "$WT/late"
   ck "見たあとに変更が増えると何も閉じない（終わっている子=${d}）" "10/open/0" "$RC/$(state)/$(kills)"; done
 reset; export FAKE_TOUCH_ON_KILL="$WT/late"; run "$C"; unset FAKE_TOUCH_ON_KILL; ck "終わる間際に変更が増えると lease は開いたまま" "1/open/1" "$RC/$(state)/$(kills)"
-rm "$WT/late"; run "$C"; ck "片付けて打ち直すと閉じる" "0/closed" "$RC/$(state)"
+rm "$WT/late"; run "$C"; ck "片付けてもう一度実行すると閉じる" "0/closed" "$RC/$(state)"
 # 登録された worktree のパスが、ただのディレクトリか別のリポジトリに作り直された
 rm -rf "$WT"; git init -q "$WT"; reset; refuse "パスが別のリポジトリ" "検証できない${TAB}worktree"
 IN="$REPO/in-#82"; echo 'in-*' > "$REPO/.git/info/exclude"; git -C "$REPO" worktree add -q --detach "$IN"; rm -rf "$WT" "$IN"; git -C "$REPO" worktree list --porcelain | grep -q "$IN"; mkdir "$IN"
@@ -214,9 +214,9 @@ reset; echo x > "$REPO/main-dirty"; run "$C"; rm "$REPO/main-dirty"; ck "本体�
 
 echo "== (4) 途中の失敗"
 reset; export FAKE_KILL_FAIL=1; run "$C"; unset FAKE_KILL_FAIL; ck "kill-pane の失敗" "1/open" "$RC/$(state)"
-run "$C"; ck "打ち直すと閉じる" "0/closed" "$RC/$(state)"
+run "$C"; ck "もう一度実行すると閉じる" "0/closed" "$RC/$(state)"
 reset; export FAKE_LIST_FAIL_AFTER_KILL=1; run "$C"; unset FAKE_LIST_FAIL_AFTER_KILL; ck "閉じたあとに一覧を引けない" "1/open" "$RC/$(state)"
-run "$C"; ck "一覧の失敗のあとも、打ち直すと閉じる" "0/closed" "$RC/$(state)"
+run "$C"; ck "一覧の失敗のあとも、もう一度実行すると閉じる" "0/closed" "$RC/$(state)"
 reset; export FAKE_SURVIVE=1; run "$C"; unset FAKE_SURVIVE; ck "プロセスが終わらない" "1/open" "$RC/$(state)"
 # 検証（gh）のあいだに変わった場合
 reset; cat > "$GH_DIR/pr.hook" <<X

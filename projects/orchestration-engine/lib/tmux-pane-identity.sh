@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # tmux-pane-identity.sh — ペインにいまいるのが誰かと、プロセスが生きているかを確かめる（#577 PR-1・source 専用）
 #
-# #577 の DJ-19（ペインの本人確認を1つの関数にする）と DJ-9（生きていないことの機械の確かめ）の部品である。
+# #577 の DJ-19（ペインの本人確認を1つの関数にする）と DJ-9（生きていないことの機械での確認）の部品である。
 # tmux に固有の確かめだけをここに集める。transport を tmux 以外へ替えるときは、lib/delegate-send.sh と
 # 一緒にこの lib を見直す。
 #
@@ -18,10 +18,10 @@
 # 見つけるので foreground を使い、送信・retire・oe-jump・oe-select は既にある binding と照らすので
 # verify を使う（DJ-19・ゲート2 の Codex のやり直しの指摘）。
 #
-# 生死は3つの値で返す。ps の失敗や出力の欠けを「無い」に畳むと、生きた binding を死と誤判定して
-# 張り替えを許してしまう（DJ-9・ゲート2 の Codex のやり直しの指摘）。
+# 生死は3つの値で返す。ps の失敗や出力の欠けを「無い」として扱うと、生きた binding を死と誤判定して
+# 更新を許してしまう（DJ-9・ゲート2 の Codex のやり直しの指摘）。
 #
-# 差し替えの口（テスト用）: OE_TPI_PS（既定 ps）・OE_TPI_TMUX（既定 tmux）
+# 差し替え用の環境変数（テスト用）: OE_TPI_PS（既定 ps）・OE_TPI_TMUX（既定 tmux）
 
 OE_TPI_PS="${OE_TPI_PS:-ps}"
 OE_TPI_TMUX="${OE_TPI_TMUX:-tmux}"

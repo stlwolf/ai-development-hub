@@ -195,7 +195,7 @@ ck  "(d) 2つの lease が同じ文書を指していれば take は 1 で止ま
 ckc "(d) もう1つの lease の ID を出す" "$outd3" "別の統括（lease ${LB}）の有効な退任の申告がこの文書（${HAB_A}）を指しています"
 ck  "(d) A の lease は1バイトも変わらない" "same" "$(same "$_TMP_DIR/la.d" "$OE_LEASE_DIR/$LA.json")"
 ck  "(d) A の席の宣言は1バイトも変わらない" "same" "$(same "$_TMP_DIR/sa.d" "$WS/.oe/START-HERE.md")"
-# B の申告を B の文書へ戻す（(4) で A が prepare を打ち直すと、A の文書を指す B の申告で止まるため）
+# B の申告を B の文書へ戻す（(4) で A が prepare をもう一度実行すると、A の文書を指す B の申告で止まるため）
 lib oe_lease_declare_retire "$LB" 920 "$ST" "$HAB_B" >/dev/null 2>&1 || true
 ck  "(d) B の申告を B の文書へ戻した" "$HAB_B" "$(decl_of "$LB")"
 
@@ -364,15 +364,15 @@ ck  "(13) lease を作れない環境の root は登記を書く" "yes" "$(reg_h
 ckc "(13) lease を作れない環境でも、名前が要るワークスペースでは警告する" "$out13b" "警告"
 ck  "(13) lease を作れない環境の root は lease を作らない" "$n0" "$(n_leases)"
 rc=0; out13e="$(CLAUDE_PID=940 CLAUDE_CODE_SESSION_ID=sid-a2 TMUX_PANE=%40 bash "$BIN/oe-register" root --label cockpit -w "$WS" --force 2>&1)" || rc=$?
-ck  "(13) lease のある名前の無い統括が root を打ち直しても止まらない" "0" "$rc"
-ckc "(13) 打ち直しには名前を付ける案内を診断として出す" "$out13e" "診断: このワークスペースでは統括に名前が要ります"
+ck  "(13) lease のある名前の無い統括が root をもう一度実行しても止まらない" "0" "$rc"
+ckc "(13) 再実行には名前を付ける案内を診断として出す" "$out13e" "診断: このワークスペースでは統括に名前が要ります"
 nck "(13) 名前が要るワークスペースでは、前の「2人目は --name」の警告を出さない" "$out13e" "2人目は --name を付けて"
 WS13="$_TMP_DIR/ws13"; mkdir -p "$WS13/.oe"
 mkdir "$OE_LEASE_DIR/.names.lock"; printf '%s' "$$" > "$OE_LEASE_DIR/.names.lock/pid"
 rc=0; out13c="$(OE_LEASE_LOCK_RETRY=2 CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
 ck  "(13) 名前のロックが取れなければ、名前が要らないワークスペースでも exit 1" "1" "$rc"
 ck  "(13) ロックが取れなかった root は登記を書かない" "no" "$(reg_has %52)"
-ckc "(13) ロックが取れなければ、もう一度打つように出す" "$out13c" "もう一度打って"
+ckc "(13) ロックが取れなければ、もう一度実行するように出す" "$out13c" "もう一度実行して"
 rm -rf "$OE_LEASE_DIR/.names.lock"
 rc=0; out13d="$(CLAUDE_PID=952 CLAUDE_CODE_SESSION_ID=sid-n3 TMUX_PANE=%52 bash "$BIN/oe-register" root --label cockpit -w "$WS13" 2>&1)" || rc=$?
 ck  "(13) 名前が要らないワークスペースでは、名前の無い root が通る" "0" "$rc"
@@ -421,7 +421,7 @@ rj copying
 rc=0; o="$(as_r bash "$BIN/oe-register" root --name rho -w "$W14" --force 2>&1)" || rc=$?
 ck  "(14) root: 途中で止まった付け替えがあれば exit 1" "1" "$rc"
 ckc "(14) root: 途中で止まっていると出す" "$o" "統括の名前の付け替え（rho から sigma へ）が途中で止まっています"
-ckc "(14) root: 戻すか終えるコマンドを出す" "$o" "oe register rename --name sigma --board $RD/START-HERE.md を打つと"
+ckc "(14) root: 戻すか終えるコマンドを出す" "$o" "oe register rename --name sigma --board $RD/START-HERE.md を実行すると"
 ckc "(14) root: lease も登記も書いていないと出す" "$o" "lease も登記も書いていません"
 ck  "(14) root: 登記を書き換えない" "$R0" "$(sha "$REG60")"
 rm -f "$RJ"; hold14
@@ -489,7 +489,7 @@ ck  "(14) take: 前任の lease の付け替えが途中で止まっていれば
 ck  "(14) take: lease を進めない" "$G0" "$(jq -r '.current_generation' "$OE_LEASE_DIR/$LR.json")"
 ck  "(14) take: 席の宣言を書き換えない" "$S0" "$(sha "$RD/START-HERE.md")"
 ck  "(14) take: 登記を書かない" "no" "$(yn "$REG61")"
-ckc "(14) take: 後継は付け替えを打てないので、前任に打ってもらうよう出す" "$o" "後継はこの付け替えを打てません。前任に oe register rename --name sigma"
+ckc "(14) take: 後継は付け替えを実行できないので、前任に実行してもらうよう出す" "$o" "後継はこの付け替えを実行できません。前任に oe register rename --name sigma"
 ckc "(14) take: owner に確かめて lease を自分に結ぶ道を出す" "$o" "oe lease bind --owner-confirmed ${LR}"
 rm -f "$RJ"; hold14
 rc=0; o="$(as_r2 bash "$BIN/oe-handoff" take -w "$W14" --board "$RD/START-HERE.md" --handoff "$RDP/handoff.md" 2>&1)" || rc=$?

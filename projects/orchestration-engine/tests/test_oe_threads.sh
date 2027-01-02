@@ -192,7 +192,7 @@ ckc "  model が出る"                            "$OUT" "Opus 5"
 
 # ============================================================================
 echo ""
-echo "[7] DJ-D/DJ-E: MODEL は幅で切らない（1M 版の区別が末尾に残る）"
+echo "[7] DJ-D/DJ-E: MODEL は幅で切らない（1M のモデルの区別が末尾に残る）"
 # ============================================================================
 reset_beats
 mkbeat m1 5 47 '%6' "$SPID" 'Opus 5 (1M context)'
@@ -372,7 +372,7 @@ mkbeat_ef ef3 5 37 '%0' "$SPID" '-none-' '"high"'
 ck  "モデル名が無く effort だけ → effort を出す" "$(row '%0' 37 5s 'high' 'title of %0')" "$(run '%0' | tail -n 1)"
 reset_beats
 mkbeat_ef ef4 5 47 '%6' "$SPID" 'Opus 5 (1M context)' '"xhigh"'
-ckc "1M 版の display_name の後ろに出す" "$(run '%6')" "Opus 5 (1M context) xhigh"
+ckc "1M のモデルの display_name の後ろに出す" "$(run '%6')" "Opus 5 (1M context) xhigh"
 
 # ============================================================================
 echo ""

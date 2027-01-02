@@ -43,7 +43,7 @@ _oe_send_prompt_chars() {
 #   capture-pane の出力から入力欄行（最下部の入力欄の記号の行）を1行返す。
 #   送信済みメッセージの echo も同じ記号で始まるが画面上方に出るため tail -1 が入力欄。
 _oe_send_inputline() {
-  # 入力欄プロンプトは行頭（先頭空白許容）の記号。行中に現れる記号を誤って拾わない（Copilot 指摘）。
+  # 入力欄プロンプトは行頭（先頭空白許容）の記号。行中に現れる記号を誤って読み取らない（Copilot 指摘）。
   # 記号は宛先のエージェントで変わる（claude: ❯ / codex: ›・effort が ultra なら »）。
   printf '%s\n' "$1" | grep "^[[:space:]]*[$(_oe_send_prompt_chars)]" | tail -n 1
 }

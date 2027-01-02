@@ -11,7 +11,7 @@
 #   再計算して照合し、承認内容と実行が一致すること（binding）を機構的に保証する。実 spawn 自体は
 #   従来どおり owner ゲート（分類器）を通る——ハンドシェイクは分類器を迂回しない。
 #   --elevated（or bypassPermissions）を宣言した spawn は承認済みダイジェストを必須にする
-#   （承認を経ず到達する迂回を engine 側で塞ぐ）。通常のローカル auto 委譲は対象外・不変。
+#   （承認を経ず到達する迂回を engine 側で防ぐ）。通常のローカル auto 委譲は対象外・不変。
 #
 # 子ペインを tmux split-window で起動し、キックは bin/oe-send 経由で注入する
 # （spawn + send の合成）。delegate は委譲（起動とキック）に専念し、戻し（report）の処理は
@@ -71,7 +71,7 @@ usage: oe-delegate [-w WORKSPACE] [--brief <path>] [--label <#N|name>] [--agent 
   --approved-digest <digest>
                       実 spawn 時に承認済みダイジェストを渡す。oe-delegate が引数から再計算した
                       ダイジェストと照合し、不一致なら spawn を拒否（承認↔実行の binding・不一致は exit 3）。
-                      渡された場合は空文字でも必ず照合する（照合スキップ迂回を塞ぐ）。
+                      渡された場合は空文字でも必ず照合する（照合スキップ迂回を防ぐ）。
   -h, --help          このヘルプを表示
 
 環境変数:
@@ -141,7 +141,7 @@ while [[ "${1:-}" == -* ]]; do
         echo "oe-delegate: --approved-digest value must be a single line (no newline)" >&2
         exit 2
       fi
-      # フラグが渡されたこと自体を記録（空文字を渡して照合をスキップする迂回を塞ぐ・実装SO D2）。
+      # フラグが渡されたこと自体を記録（空文字を渡して照合をスキップする迂回を防ぐ・実装SO D2）。
       APPROVED_DIGEST="$2"; APPROVED_DIGEST_SET=1; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
@@ -413,7 +413,7 @@ if [[ "$AGENT" == "codex" ]]; then
   fi
 fi
 
-# elevated spawn は owner 承認済みダイジェストを必須にする（承認を経ず到達する迂回を塞ぐ・実装SO D3）。
+# elevated spawn は owner 承認済みダイジェストを必須にする（承認を経ず到達する迂回を防ぐ・実装SO D3）。
 if [[ -n "$IS_ELEVATED" && -z "$APPROVED_DIGEST_SET" ]]; then
   echo "oe-delegate: elevated spawn には owner 承認済みダイジェストが必須 — 先に --print-approval で承認を取り、その --approved-digest を渡すこと" >&2
   if [[ -n "$UNLISTED_ARGS" ]]; then

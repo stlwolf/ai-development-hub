@@ -159,7 +159,7 @@ so_verdict_collect_lanes() {
       attempt_state="$(LC_ALL=C sed -n 's/^attempt_state=//p' "$meta_file")"
     fi
     if [[ -n "$tool_status" && "$tool_status" != "not_observed" ]]; then
-      abnormal="道具の障害または観測不能のため通常SOには数えません"
+      abnormal="ツールの障害または観測不能のため通常SOには数えません"
     else
       abnormal="$(_so_verdict_meta_abnormal "$timeout_status" "$exit_code" "$attempt_state")"
     fi

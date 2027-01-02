@@ -112,7 +112,7 @@ mk_transcript() { # mk_transcript <sid> [age_sec]
 
 source "$PROJECT_DIR/lib/handoff-state.sh"
 
-# 自分（pid 910）を binding に持つ統括の lease。以後の prepare は CLAUDE_PID=910 で打つ。
+# 自分（pid 910）を binding に持つ統括の lease。以後の prepare は CLAUDE_PID=910 で実行する。
 ME_LEASE="$(lib oe_lease_create supervisor cockpit "$WS" "" 1)"
 lib oe_lease_bind "$ME_LEASE" 0 910 "$S910" claude
 ME_FILE="$OE_LEASE_DIR/$ME_LEASE.json"
@@ -167,7 +167,7 @@ ckc "生きた委譲子の件数を出す" "$out1" "生きた委譲子 1 件"
 # 交代を止める文言が出ないことの両方である。
 ckc "子を後継へ引き渡すと言う" "$out1" "後継へ子を引き渡す"
 ckc "新しい報告先を伝える必要を言う" "$out1" "報告の宛先は後継の pane である"
-ckc "伝えるまで塞がらないと言う"     "$out1" "PARENT_TMUX_PANE は差し替えられない"
+ckc "伝えるまで防げないと言う"     "$out1" "PARENT_TMUX_PANE は差し替えられない"
 nck "交代を止めない"           "$out1" "まだ交代できません"
 ckc "文書にも交代は止まらないと書く" "$(cat "$OUT")" "交代は止まらない"
 ckc "機械の節に見張りの節がある" "$(cat "$OUT")" "### 常駐の見張り"
@@ -295,7 +295,7 @@ ck "古い拍動は採らない" "unknown" "$(oe_hs_session_for_pane '%11')"
 ck "窓を広げれば採る" "sid-oldbeat" "$(OE_HS_BEAT_MAX_AGE_SEC=99999999 oe_hs_session_for_pane '%11')"
 rm -f "$HB/sid-oldbeat.json" "$TR/sid-oldbeat.jsonl"
 
-echo "[21] 壊れた登記を「子が居ない」に畳まない"
+echo "[21] 壊れた登記を「子が居ない」として扱わない"
 printf 'not json at all\n' > "$REG/$(reg_key '%12').json"
 set +e
 oe_hs_children_of '%10' >/dev/null 2>&1; rc_broken_reg=$?
@@ -310,7 +310,7 @@ OUT6="$WS/.oe/handoff6.md"
 rc6=0; out6="$("$OE_HANDOFF" prepare -w "$WS" --out "$OUT6" --predecessor '%11' 2>&1)" || rc6=$?
 ck "#710: プロセスとペインを確かめられれば 0 で終わる（[22]）" "0" "$rc6"
 ckc "start を勧める（-w と --handoff を付ける・#710）" "$out6" "oe handoff start -w '"
-ck  "案内の start の行は入口 oe から呼ぶ形で、PATH に無い oe-handoff の名前を使わない（Copilot）" "0" "$(printf '%s\n' "$out6" | grep -c '^ *oe-handoff start' | tr -d ' ')"
+ck  "案内の start の行はoe から呼ぶ形で、PATH に無い oe-handoff の名前を使わない（Copilot）" "0" "$(printf '%s\n' "$out6" | grep -c '^ *oe-handoff start' | tr -d ' ')"
 ckc "引けないことも書く"     "$out6" "session_id は引けていません"
 nck "止める言い方をしない"   "$out6" "まだ交代できません"
 
@@ -459,15 +459,15 @@ stop_case "前任のペインを確かめられない" 1 "フォアグラウン�
 lib oe_lease_register_session "$ME_LEASE" sid-me 910 "$S910"
 cp "$ME_FILE" "$_TMP_DIR/me.sid"
 fake_pane_add %13 /dev/ttys011
-stop_case "resume のあと（binding が前のプロセス）" 1 "oe recover で binding を自分に張り替えて" "CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-me" --predecessor %13
+stop_case "resume のあと（binding が前のプロセス）" 1 "oe recover で binding を自分に更新して" "CLAUDE_PID=911 CLAUDE_CODE_SESSION_ID=sid-me" --predecessor %13
 # 退任済み: 911 が binding だった generation を、後継（912）が進めたあと
 RET="$(lib oe_lease_create supervisor retired-one "$WS" "" 1)"; lib oe_lease_bind "$RET" 0 911 "$S911" claude
 lib oe_lease_register_session "$RET" sid-ret 911 "$S911"
 lib oe_lease_declare_retire "$RET" 911 "$S911" "$WS/.oe/ret.md"
 lib oe_lease_advance "$RET" "$(lib oe_lease_epoch "$RET")" planned 912 "$S912" claude "$WS/.oe/ret.md" >/dev/null
-stop_case "退任した generation の binding" 1 "prepare は打ち直せません" "CLAUDE_PID=911" --predecessor %13
+stop_case "退任した generation の binding" 1 "prepare はもう一度実行できません" "CLAUDE_PID=911" --predecessor %13
 rc_ret=0; o_ret="$(CLAUDE_PID=911 "$OE_HANDOFF" prepare -w "$WS" --out "$WS/.oe/stop-ret2.md" --predecessor %13 2>&1)" || rc_ret=$?
-ck  "退任した generation の binding: 打ち直しても 1 で止まる" "1" "$rc_ret"
+ck  "退任した generation の binding: もう一度実行しても 1 で止まる" "1" "$rc_ret"
 ckc "退任した generation の binding: 自己申告の節を手で直す案内" "$o_ret" "「前任の自己申告」の節を手で直し"
 # 退任した generation の会話を claude --resume で開き直した（プロセスは新しい 914）。退任済みの案内を出す（実装SO の指摘）
 fake_proc_add 914 "$S914" claude ttys014 914
@@ -478,7 +478,7 @@ DEL="$(lib oe_lease_create delegation '#710' "$WS" "" 1)"; lib oe_lease_bind "$D
 stop_case "委譲の lease の binding" 1 "統括の lease ではありません" "CLAUDE_PID=911" --predecessor %13
 lib oe_lease_close "$DEL"
 
-echo "[38] #710: 文書を書く前に退任の申告を消し、最後のステップで書く（打ち直しは書き直す）"
+echo "[38] #710: 文書を書く前に退任の申告を消し、最後のステップで書く（再実行は書き直す）"
 OUTA="$WS/.oe/handoff-a.md"
 set +e
 OE_LEASE_NOW_EPOCH=$((NOW_EPOCH - 60)) "$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca=$?
@@ -491,9 +491,9 @@ printf '\n人の節の目印 A1\n' >> "$OUTA"
 set +e
 "$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca2=$?
 set -e
-ck "打ち直しも 0" "0" "$rca2"
-ck "打ち直しは退任の申告を書き直す（declared_at が新しくなる）" "1" "$([ "$(jq -r '.generations[-1].retire_declaration.declared_at' "$ME_FILE")" != "$d1" ] && echo 1 || echo 0)"
-ck "打ち直しでも人が書いた節は残る" "1" "$(grep -c '人の節の目印 A1' "$OUTA" | tr -d ' ')"
+ck "再実行も 0" "0" "$rca2"
+ck "再実行は退任の申告を書き直す（declared_at が新しくなる）" "1" "$([ "$(jq -r '.generations[-1].retire_declaration.declared_at' "$ME_FILE")" != "$d1" ] && echo 1 || echo 0)"
+ck "再実行でも人が書いた節は残る" "1" "$(grep -c '人の節の目印 A1' "$OUTA" | tr -d ' ')"
 # 消したあとに止まった: 目印の壊れた文書で止まると、申告は消えたまま（前の文書 A も指さない）
 printf '# 目印を消した文書\n' > "$WS/.oe/broken2.md"
 set +e
@@ -504,7 +504,7 @@ ck "消したあとに止まると、退任の申告は無い" "none" "$(decl_of
 set +e
 "$OE_HANDOFF" prepare -w "$WS" --out "$OUTA" --predecessor %10 >/dev/null 2>&1; rca3=$?
 set -e
-ck "打ち直すと退任の申告がまた文書 A を指す" "0:$OUTA_ABS" "$rca3:$(decl_of "$ME_FILE")"
+ck "もう一度実行すると退任の申告がまた文書 A を指す" "0:$OUTA_ABS" "$rca3:$(decl_of "$ME_FILE")"
 
 echo "[39] #710: 同じ文書を、ほかの統括の有効な退任の申告が指していれば、消す前に止まる"
 OTH="$(lib oe_lease_create supervisor other "$WS" "" 1)"; lib oe_lease_bind "$OTH" 0 912 "$S912" claude
@@ -568,7 +568,7 @@ rc42=0; o42="$(OE_LEASE_LOCK_RETRY=1 "$OE_HANDOFF" prepare -w "$WS" --out "$WS/.
 rmdir "$ME_FILE.lock"
 ck  "ロックを取れなければ 1 で止まる" "1" "$rc42"
 ckc "lib の終了コード 4 を出す" "$o42" "rc 4"
-ckc "少し待って打ち直す案内" "$o42" "少し待ってから prepare を打ち直して"
+ckc "少し待ってもう一度実行する案内" "$o42" "少し待ってから prepare をもう一度実行して"
 ck  "文書を作らない" "absent" "$([ -e "$WS/.oe/lock42.md" ] && echo present || echo absent)"
 ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before42" "$ME_FILE"; echo $?)"
 
@@ -599,7 +599,7 @@ ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before44" "$ME_FIL
 
 echo "[45] #710: 置き場の親が無くても、ほかの統括の退任の申告と同じ文書かを実のパスで照らす（実装SO の2回目）"
 # 別の統括 X が、いまは無いディレクトリの文書を指す退任の申告を持つ（実のパスで書かれている）。自分は symlink の
-# 別表記のパスで prepare を打つ。親が無いので、文字の上で畳むだけでは X の退任の申告を見落とす
+# 別表記のパスで prepare を実行する。親が無いので、文字列のまま解決するだけでは X の退任の申告を見落とす
 RT="$(cd -P "$_TMP_DIR" && pwd)"; mkdir -p "$_TMP_DIR/realdir"; ln -s "$_TMP_DIR/realdir" "$_TMP_DIR/lnkdir"
 fake_proc_add 917 "$S916" claude ttys017 917
 LX="$(lib oe_lease_create supervisor other-x "$WS" "" 1)"; lib oe_lease_bind "$LX" 0 917 "$S916" claude
@@ -636,7 +636,7 @@ rc47=0; o47="$(MV_TRIGGER_DST="$OUT47" MV_LOCK="$ME_FILE.lock" OE_LEASE_LOCK_RET
 rmdir "$ME_FILE.lock" 2>/dev/null || true
 ck  "1 で止まる" "1" "$rc47"
 ckc "文書は書いたが退任の申告を書けなかったと言う" "$o47" "引き継ぎ文書は書きましたが、退任の申告を lease ${ME_LEASE} に書けませんでした（rc 4）"
-ckc "prepare を打ち直す案内" "$o47" "prepare を打ち直してください"
+ckc "prepare をもう一度実行する案内" "$o47" "prepare をもう一度実行してください"
 ck  "文書は置かれている" "present" "$([ -f "$OUT47" ] && echo present || echo absent)"
 ck  "退任の申告は無い（前の退任の申告も消えている）" "none" "$(decl_of "$ME_FILE")"
 
@@ -649,7 +649,7 @@ ck  "文書を作らない" "absent" "$([ -e "$WSN/.oe/ws48.md" ] && echo presen
 ck  "lease を書き換えない" "0" "$(cmp -s "$_TMP_DIR/me.before48" "$ME_FILE"; echo $?)"
 
 echo "[49] #710: 置き場の親を作ったあとの照合で、ほかの統括の退任の申告の文書と同じなら、文書を書かずに止まる（実装SO の3回目と4回目）"
-# 無い部分の .. の先に symlink がある形。初めの走査は文字の上で畳むので alias のパスになるが、文書は symlink の先
+# 無い部分の .. の先に symlink がある形。初めの走査は文字列のまま解決するので alias のパスになるが、文書は symlink の先
 # （real）に置かれる。別の統括 X の退任の申告は、いまは無い real の文書を指している
 mkdir -p "$_TMP_DIR/w49/real"; ln -s "$_TMP_DIR/w49/real" "$_TMP_DIR/w49/alias"
 fake_proc_add 918 "$S916" claude ttys018 918
@@ -679,7 +679,7 @@ else
 fi
 
 echo "[52] #710: 在るほかの統括の文書を、.. と symlink を重ねたパスで指しても、機械の節を書き換えない（実装SO の4回目）"
-# 初めの走査は無い部分を文字の上で畳むので w/docs のパスになるが、親を作ると other/docs の在る文書を指す
+# 初めの走査は無い部分を文字列のまま解決するので w/docs のパスになるが、親を作ると other/docs の在る文書を指す
 mkdir -p "$_TMP_DIR/w52/w" "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/other/docs"; ln -s "$_TMP_DIR/w52/other/sub" "$_TMP_DIR/w52/w/link"
 cp "$PROJECT_DIR/templates/handoff.md.template" "$_TMP_DIR/w52/other/docs/handoff.md"; printf '\n人の節の目印 X52\n' >> "$_TMP_DIR/w52/other/docs/handoff.md"
 cp "$_TMP_DIR/w52/other/docs/handoff.md" "$_TMP_DIR/x52.before"
@@ -765,7 +765,7 @@ retire54() { # <後継の pid> <後継のペイン> <前任のペイン> [<文�
 claim54() { # <文書> <元の行> <新しい行>
   awk -v a="$2" -v b="$3" '$0 == a && !d { print b; d = 1; next } { print }' "$1" > "$1.n" && mv "$1.n" "$1"
 }
-STOP54="自己申告の節が、前任が初めて prepare を打ったときから1文字も変わっていない"
+STOP54="自己申告の節が、前任が初めて prepare を実行したときから1文字も変わっていない"
 
 echo "  -- 第1世代: 文書を新しく作る --"
 new_lease54 921 "$S921"
@@ -774,20 +774,20 @@ ck  "0 で終わる" "0" "$RC54"
 ck  "初めの prepare で、テンプレートの申告の節の指紋を控える" "$(claim_sha "$TPL54")" "$(noted 1)"
 nck "新しく作った文書では知らせない" "$O54" "$LEFT54"
 prep54 921 %21
-nck "表が空のまま打ち直しても知らせない" "$O54" "$LEFT54"
+nck "表が空のままもう一度実行しても知らせない" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
 ck  "テンプレートのままなら閉じない" "1" "$RC54"
 ckc "テンプレートのままの理由は、いままでどおり" "$O54" "自己申告の表に項目が1つも書かれていない"
 nck "テンプレートのままのときは、残っている申告の理由を重ねない" "$O54" "$STOP54"
 
-echo "  -- 第1世代: 作った文書に申告を書いてから打ち直す --"
+echo "  -- 第1世代: 作った文書に申告を書いてからもう一度実行する --"
 rm -f "$OUT54"; lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 claim54 "$OUT54" "|  |  |  |" "| #501 の修正 | 済んだ | 第1世代の申告 |"
 prep54 921 %21
-ck  "書いてから打ち直しても 0" "0" "$RC54"
-ck  "打ち直しでは控え直さない" "$(claim_sha "$TPL54")" "$(noted 1)"
+ck  "書いてからもう一度実行しても 0" "0" "$RC54"
+ck  "再実行では控え直さない" "$(claim_sha "$TPL54")" "$(noted 1)"
 nck "前任が書いた申告を、残っている申告と言わない" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
@@ -803,7 +803,7 @@ ck  "第1世代の指紋はそのまま" "$(claim_sha "$TPL54")" "$(noted 1)"
 ckc "前の世代の申告が残っていると知らせる" "$O54" "$LEFT54"
 ck  "人が書く節は書き換えない" "$sha1" "$(claim_sha "$OUT54")"
 prep54 922 %22
-ckc "書かないまま打ち直しても知らせる" "$O54" "$LEFT54"
+ckc "書かないままもう一度実行しても知らせる" "$O54" "$LEFT54"
 ck  "指紋のある記録が検査を通る" "0" "$(bash "$PROJECT_DIR/scripts/validate-lease.sh" "$F54" >/dev/null 2>&1; echo $?)"
 adv54 923 "$S923"
 retire54 923 %23 %22
@@ -816,32 +816,32 @@ retire54 923 %23 %22
 ck  "申告の節を書き直せば閉じてよい" "0" "$RC54"
 nck "書き直したら、残っている申告の理由を出さない" "$O54" "$STOP54"
 
-echo "  -- 直しの前の版で prepare を打ってあった generation・ほかの統括の古い文書 --"
+echo "  -- 修正の前のバージョンで prepare を実行してあった generation・ほかの統括の古い文書 --"
 lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 jq '.generations |= map(del(.inherited_claim_sha256))' "$F54" > "$F54.n" && mv "$F54.n" "$F54"
 prep54 921 %21
-ck  "退任の申告だけがあり指紋が無い generation では、打ち直しで控えない" "0:" "$RC54:$(noted 1)"
+ck  "退任の申告だけがあり指紋が無い generation では、再実行で控えない" "0:" "$RC54:$(noted 1)"
 nck "いつ書かれたか分からない申告を、残っている申告と言わない" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
 ck  "指紋の無い lease では、いままでどおり閉じてよい" "0" "$RC54"
-# 指紋の無い generation で、打ち直しが退任の申告を消したあとに止まり、もう一度打つ。前任が書いた申告を引き継いだものとして控えない。
+# 指紋の無い generation で、再実行が退任の申告を消したあとに止まり、もう一度実行する。前任が書いた申告を引き継いだものとして控えない。
 lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 jq '.generations |= map(del(.inherited_claim_sha256))' "$F54" > "$F54.n" && mv "$F54.n" "$F54"
 lib oe_lease_clear_retire "$L54" 921 "$S921"
 prep54 921 %21
-ck  "打ち直しが途中で止まっても、次の prepare は控え直さない" "0:" "$RC54:$(noted 1)"
+ck  "再実行が途中で止まっても、次の prepare は控え直さない" "0:" "$RC54:$(noted 1)"
 adv54 922 "$S922"
 retire54 922 %22 %21
-ck  "打ち直しが途中で止まったあとでも、前任の申告で閉じてよい" "0" "$RC54"
+ck  "再実行が途中で止まったあとでも、前任の申告で閉じてよい" "0" "$RC54"
 lib oe_lease_close "$L54"; new_lease54 921 "$S921"
 prep54 921 %21
 ckc "別の lease の統括が書いた申告が残っていても知らせる" "$O54" "$LEFT54"
 claim54 "$OUT54" "| #502 の調査 | 引き継ぐ | 後継が確かめて書いた |" "| #503 の確認 | 済んだ | 自分で書いた |"
 prep54 921 %21
-nck "書き直したあとの打ち直しでは知らせない" "$O54" "$LEFT54"
+nck "書き直したあとの再実行では知らせない" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
 ck  "別の lease の古い文書でも、書き直せば閉じてよい" "0" "$RC54"
@@ -864,11 +864,11 @@ printf '#!/usr/bin/env bash\ncat >/dev/null; printf "%%064d  -\\n" 0 | tr 0 Z\n'
 PATH="$BADSHA:$PATH" prep54 921 %21
 ck  "指紋を控えられなければ 1 で止まり、退任の申告を書かない" "1:none:none" "$RC54:$(noted 1):$(decl_of "$F54")"
 prep54 921 %21
-ck  "使えるようにして打ち直せば、初めの prepare として控えて 0 で終わる" "0:${sha3}" "$RC54:$(noted 1)"
-ckc "打ち直しで、前の世代の申告が残っていると知らせる" "$O54" "$LEFT54"
+ck  "使えるようにしてもう一度実行すれば、初めの prepare として控えて 0 で終わる" "0:${sha3}" "$RC54:$(noted 1)"
+ckc "再実行で、前の世代の申告が残っていると知らせる" "$O54" "$LEFT54"
 adv54 922 "$S922"
 retire54 922 %22 %21
-ck  "止まったあとの打ち直しでも、別の lease の申告のままなら閉じない" "1" "$RC54"
+ck  "止まったあとの再実行でも、別の lease の申告のままなら閉じない" "1" "$RC54"
 ckc "その理由を言う" "$O54" "$STOP54"
 lib oe_lease_close "$L54"
 

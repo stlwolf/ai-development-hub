@@ -457,7 +457,7 @@ oe_verify_envelope_create \
 JSON_WP="$OE_VERIFY_ENVELOPE_PATH"
 assert_eq "read_docs 件数 (prompt 含む)" "5" "$(jq '.task.read_docs | length' "$JSON_WP")"
 assert_eq "read_docs[4] = prompt path" "$OE_VERIFY_PROMPT_PATH" "$(jq -r '.task.read_docs[4]' "$JSON_WP")"
-assert_eq "read_docs[0] = skill path (5 件版)" "true" \
+assert_eq "read_docs[0] = skill path (5 件のとき)" "true" \
   "$(jq -r '.task.read_docs[0] | endswith("canonical/skills/adversarial-review/SKILL.md")' "$JSON_WP")"
 
 # ---- Phase C: oe_verify_spawn が prompt_build → envelope (5 件 read_docs) を経由 ----
@@ -707,7 +707,7 @@ echo ""
 echo "=== #112: _oe_verify_scan_log_file の字下げ marker 正規化 ==="
 
 # capture 経路と verify(log-file)経路で正規化が共通ヘルパー化されたことの回帰。
-# 全角空白(U+3000)字下げの @@OE_VERIFY / @@OE_EXIT がログ経路でもロケール非依存で拾えること。
+# 全角空白(U+3000)字下げの @@OE_VERIFY / @@OE_EXIT がログ経路でもロケール非依存で読み取れること。
 _VERIFY_NORM_LOG="${_TMP_DIR}/verify_norm_indent.log"
 printf '%s\n' "reviewer output" $'\xE3\x80\x80@@OE_VERIFY:pass' $'\xE3\x80\x80@@OE_EXIT:0' > "$_VERIFY_NORM_LOG"
 _oe_verify_scan_log_file "$_VERIFY_NORM_LOG"
@@ -720,14 +720,14 @@ _oe_verify_scan_log_file "$_VERIFY_NORM_LOG"
 assert_eq "log経路 字下げなし VERIFY (回帰)" "fail" "$OE_SCAN_VERIFY_RESULT"
 
 # ---- #100: _oe_verify_scan_log_file の主要ケース (marker 発見 / 未発見 / 長文 / 破損 / 欠落 / lines) ----
-# verify 経路の入口 (reviewer log 走査)。共通コア capture.sh:_oe_scan_log_file への薄い委譲だが、
+# verify 経路で最初に呼ぶ関数 (reviewer log 走査)。共通コア capture.sh:_oe_scan_log_file への薄い委譲だが、
 # oe_verify_run_phase は本ラッパ経由で OE_SCAN_VERIFY_RESULT と OE_SCAN_EXIT_CODE の **二値** を
 # 消費する (verify.sh:oe_verify_run_phase の記録分岐)。reviewer log は
 # `( claude ... 2>&1 ; printf @@OE_EXIT:%d ) | tee log` 形式で、reviewer が @@OE_VERIFY:<result> を
 # 出してから exit するため、正典ログは両 marker が並ぶ。test_capture.sh の _oe_scan_log_file 節は
 # EXIT のみを file 経由で検証しており、verify 語彙 (pass/fail/warn) + 二値の file 経由検証は本節が担う。
 echo ""
-echo "=== #100: _oe_verify_scan_log_file (verify 経路の入口・二値検出) ==="
+echo "=== #100: _oe_verify_scan_log_file (verify 経路で最初に呼ぶ関数・二値検出) ==="
 
 _S100_LOG="${_TMP_DIR}/s100_scan.log"
 
@@ -755,8 +755,8 @@ assert_eq "warn/0: VERIFY_RESULT" "warn" "$OE_SCAN_VERIFY_RESULT"
 
 echo "-- 長文 log (既定 lines=5000 超) の末尾 marker → tail 窓内で検出 (viewport-only 非依存) --"
 # Copilot #3528353687 反映: 400 行では既定窓 (5000) 内に全行が収まり tail の「末尾だけ読む」挙動を
-# 検証できない (全行読んでも通る)。既定超の行数を生成し、(a) 末尾 marker は窓内で拾える /
-# (b) 窓外 (先頭) の marker は拾えない、の対で tail 境界を固定する (tail が外れる/窓が縮む回帰を検知)。
+# 検証できない (全行読んでも通る)。既定超の行数を生成し、(a) 末尾 marker は窓内で読み取れる /
+# (b) 窓外 (先頭) の marker は読み取れない、の対で tail 境界を固定する (tail が外れる/窓が縮む回帰を検知)。
 { seq 1 5200 | sed 's/^/review markdown line /'; printf '@@OE_VERIFY:pass\n@@OE_EXIT:0\n'; } > "$_S100_LOG"
 _oe_verify_scan_log_file "$_S100_LOG"
 assert_eq "長文(>5000): 末尾 VERIFY_RESULT (tail 窓内で検出)" "pass" "$OE_SCAN_VERIFY_RESULT"
@@ -781,7 +781,7 @@ _oe_verify_scan_log_file "$_S100_LOG"
 assert_eq "EXIT のみ: EXIT_CODE=1" "1" "$OE_SCAN_EXIT_CODE"
 assert_eq "EXIT のみ: VERIFY_RESULT 空" "" "$OE_SCAN_VERIFY_RESULT"
 
-echo "-- 破損入力: 不正な VERIFY 値 → 無視 (EXIT は拾う) --"
+echo "-- 破損入力: 不正な VERIFY 値 → 無視 (EXIT は読み取る) --"
 printf '%s\n' '@@OE_VERIFY:maybe' '@@OE_EXIT:0' > "$_S100_LOG"
 _oe_verify_scan_log_file "$_S100_LOG"
 assert_eq "不正 VERIFY 値: VERIFY_RESULT 空" "" "$OE_SCAN_VERIFY_RESULT"

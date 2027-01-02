@@ -114,7 +114,7 @@ P0=""; for d in $(seq 1 25); do P0="$(lib oe_lease_create delegation "#deep-${d}
 OUT="$(bash "$BIN/oe-tree" --lease 2>&1)"
 ck  "深い木の25段をすべて出す" "25" "$(printf '%s\n' "$OUT" | grep -c '#deep-' || true)"
 ck  "深い木を循環と書かない（循環の2件の分だけ）" "1" "$(printf '%s\n' "$OUT" | grep -c '循環している' || true)"
-# 置き場が在るのに読めないときは、「記録が無い」に畳まず 2（Copilot の指摘）
+# 置き場が在るのに読めないときは、「記録が無い」として扱わず 2（Copilot の指摘）
 NR="$_TMP_DIR/noread"; mkdir -p "$NR"; chmod 000 "$NR"
 set +e; OUT="$(OE_LEASE_DIR="$NR" bash "$BIN/oe-tree" --lease 2>&1)"; RC=$?; set -e
 chmod 700 "$NR"

@@ -21,7 +21,7 @@
 #   - 入力面が段階0 と別: `oe-undelivered` は oe-events.jsonl の frontier（未ack）を読むが、本 verb は
 #     sidecar dir を読む。→ frontier read の jq（oe-undelivered の「3つ目の copy」）は再コピーしない。
 #
-# 2つの検知器を正しく分離する（設計SO の反証を反映した改訂版・設計の肝）:
+# 2つの検知器を正しく分離する（設計SO の反証を反映して改訂したもの・設計の肝）:
 #   1. context% 閾値（mode1 context 肥大死＝#238 中核・確度が高い）:
 #        beat fresh + pane が gone でない（alive or ?）+ context_pct > T → handoff 期 → ping。
 #        beat fresh は「ctx 値が信頼できる＝直近まで書けている」ことを担保する。
@@ -40,7 +40,7 @@
 #   |-----------|-----------|----------|----------------------------|----------------------------|
 #   | alive / ? | fresh     | > T      | context 肥大接近（#238 中核）| ping（handoff 促し）        |
 #   | alive / ? | fresh     | ≤ T      | 健全                       | なし                       |
-#   | alive / ? | stale     | —        | 生存/不明×拍動停止（idle 等）| なし（死に化かさない・開示穴）|
+#   | alive / ? | stale     | —        | 生存/不明×拍動停止（idle 等）| なし（死に化かさない・残る抜けとして開示）|
 #   | gone      | fresh/stale| —       | プロセス終了（crash 疑い）  | ping（1回・board 突合で判別）|
 #   | 不在      | —         | —        | producer 未設定 — 死ではない | なし（未設定を検知に化かさない）|
 #
@@ -63,7 +63,7 @@
 #   --install だけは job の再登録の結果を返す（lib/launchd-job.sh の oe_lj_install の rc・0 何もしない・登録し直した）。
 #
 # 全員を見る走査（--all・#726）:
-#   見張りの launchd job（com.stlwolf.oe-vitals）は1本で、`~/bin/oe vitals --all --write-latest` を15分ごとに打つ。
+#   見張りの launchd job（com.stlwolf.oe-vitals）は1本で、`~/bin/oe vitals --all --write-latest` を15分ごとに実行する。
 #   開いている統括の lease をワークスペースを問わずすべて列挙し、統括ごとに判定の行を出す。判定は lease の経路
 #   （binding のプロセスと、いまの generation の拍動）だけで行い、board のペインで判定する逃げ道は使わない。
 #   統括を足すと lease が開いて次の走査から見張られ、lease を閉じれば外れる。launchd は触らない。
@@ -83,7 +83,7 @@
 #   - board はペイン番号だけを宣言し、どの tmux サーバの番号かを持たない。番号はサーバを起動し直すと振り直されるので、
 #     board がいまのサーバの起動より前に書かれたもので、同じ番号のペインがいまもあるときは、判定せずにそう出す（#506）。
 #     同じ番号のペインが無ければ、前の統括はもういないので、いままでどおり death と判定する。起動のあとに別の理由で
-#     board が書き直されると、この確かめでは見分けられない。統括の lease が見つかれば、この道は通らない。
+#     board が書き直されると、この確認では見分けられない。統括の lease が見つかれば、この道は通らない。
 #
 # 統括の lease を読む（#577 PR-4・DJ-12）:
 #   統括が誰かの機械の正本は、統括の lease の記録（いまの generation と binding）である。board の `現統括` は
@@ -142,7 +142,7 @@ usage:
   oe-vitals -h | --help
 
   --all               開いている統括の lease をすべて列挙し、統括ごとに判定する。lease の経路だけで判定し、
-                      席の宣言（board）のペインでは判定しない。launchd の job はこれを15分ごとに打つ。
+                      席の宣言（board）のペインでは判定しない。launchd の job はこれを15分ごとに実行する。
   --write-latest      --all と組でだけ受け付ける。launchd から動いた走査（XPC_SERVICE_NAME が job の label）だけが
                       ${OE_EVENT_DIR}/oe-vitals/latest.json を書き、job の再登録の知らせ（reinstall-pending.json）を処理する。
                       拍動が見つからない状態が続いた統括の記録（blind-since）もこの走査が書く。
@@ -197,7 +197,7 @@ if [[ "$INSTALL" == "1" ]]; then
   rc=0; oe_lj_install || rc=$?
   exit "$rc"
 fi
-# --write-latest は --all と組でだけ受け付ける（手で打った1人を見る走査が記録を書かないように・#726 DJ-1）。
+# --write-latest は --all と組でだけ受け付ける（手で実行した1人を見る走査が記録を書かないように・#726 DJ-1）。
 [[ "$WRITE_LATEST" == "0" || "$ALL" == "1" ]] || { err "--write-latest は --all と組でだけ使えます"; usage; exit 2; }
 
 # window は正の整数（秒）
@@ -217,7 +217,7 @@ command -v jq >/dev/null 2>&1 || { err "jq が必要です（sidecar / context% 
 declare -F _oe_home_usable >/dev/null 2>&1 || _oe_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
 # _oe_state_dir <変数名> <suffix> — 明示指定（空文字も含む）を尊重 / 無ければ HOME 由来 /
 # それも無ければ空。値ではなく**変数名**を受けるのは、${VAR:-} で渡すと明示的な空文字が
-# 「未設定」に畳まれて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
+# 「未設定」として扱われて既定値へ戻ってしまうためである（#322 DJ-1 と同じ理由）。
 declare -F _oe_state_dir >/dev/null 2>&1 || _oe_state_dir() {
   local _n="$1"
   if   [ -n "${!_n+x}" ]; then printf '%s' "${!_n}"
@@ -279,7 +279,7 @@ seen_has() {
 # の担当）` のような **stale pane を含む注記行**を誤 match しうる（実 board で確認）。宣言行は `現統括:`
 # （colon 付き）ゆえ colon を必須にして見出しの併記を除外する。
 # 実体は lib/seat.sh の oe_seat_resolve に移した（#390 PR-2）。**規則は変えていない。**
-# 席の張替（#390 の oe-handoff take）と復帰（#355）が同じ読み方を使えるようにするための移設で、
+# 席の書き換え（#390 の oe-handoff take）と復帰（#355）が同じ読み方を使えるようにするための移設で、
 # 2箇所に同じ規則が実装されていると、片方を直したときにもう片方が取り残される。
 #
 # 移設前の注記をここに残す（理由が失われないように）:
@@ -465,7 +465,7 @@ run_all() {
   # --- blind（拍動が見つからない状態が窓より長く続いた統括）---
   local blind_file="${SEEN_DIR}/blind-since" blind_new="" first k
   local -a N_KIND=() N_KEY=() N_LINE=() N_IDX=() N_DISP=()
-  # blind の時計は launchd から動いた --write-latest の走査だけが進める（手で打った走査が時計を始めたり消したりしない・実装SO の指摘）。
+  # blind の時計は launchd から動いた --write-latest の走査だけが進める（手で実行した走査が時計を始めたり消したりしない・実装SO の指摘）。
   if [[ "$do_latest" == "1" && -n "$OE_EVENT_DIR" ]]; then
     for ((i = 0; i < n; i++)); do
       [[ "${V_VERDICT[$i]}" == "heartbeat-not-found" ]] || continue
@@ -765,7 +765,7 @@ if [[ -z "$LEASE_LABEL" && "$(liveness_of "$SUP")" == "alive" ]]; then
   if [[ -n "$b_start" && "$b_mtime" =~ ^[0-9]+$ && "$b_mtime" -lt "$b_start" ]]; then
     [[ -z "$LEASE_NOTE" ]] || echo "oe-vitals: note: ${LEASE_NOTE}。"
     echo "oe-vitals: 判定できません（board の現統括 ${SUP} は、いまの tmux サーバが起動する前の宣言で、いまの ${SUP} は別のペインの可能性がある）→ 検知なし。"
-    echo "  note: 前の統括は tmux サーバと一緒に終わっている見込み。復帰した統括のセッションで oe register root を打つと、lease で判定する。"
+    echo "  note: 前の統括は tmux サーバと一緒に終わっている見込み。復帰した統括のセッションで oe register root を実行すると、lease で判定する。"
     exit 0
   fi
 fi
@@ -834,7 +834,7 @@ if [[ -z "$flag_kind" ]]; then
   if [[ "$is_fresh" -eq 1 ]]; then
     state="は健全"; reason="検知なし"
   else
-    # beat stale だが pane が gone でない（alive or ?）: 生存/不明×拍動停止。死に化かさず no-op（開示穴）。
+    # beat stale だが pane が gone でない（alive or ?）: 生存/不明×拍動停止。死に化かさず no-op（残る抜けとして開示）。
     state=""; reason="検知なし（beat stale だが pane が gone でない＝death は確定 gone でのみ判定・alive/?×stale は no-op）"
   fi
   echo "oe-vitals: 現統括 ${SUP}${state}（beat $( [[ $is_fresh -eq 1 ]] && echo fresh || echo stale )/$(fmt_age "$age") · ctx=${sup_ctx}% · pane=${plive} · W=${WINDOW}s · T=${THRESHOLD}%）→ ${reason}。"
@@ -869,7 +869,7 @@ printf '%-8s  %-6s  %-14s  %-6s  %-28s  %-8s  %s\n' \
 # notify 失敗時に先行追記すると、通知していないのにキーが seen となり owner ping が永続的に抑止される。
 key="${flag_kind}|${sup_sid}"
 # lease で判定した death は、lease・generation・binding の組をキーにする（#355・DJ-8）。session_id のままだと、
-# 復帰（同じ会話を resume して binding を張り替える）のあとに同じ会話がもう一度落ちても知らせが出ない。
+# 復帰（同じ会話を resume して binding を更新する）のあとに同じ会話がもう一度落ちても知らせが出ない。
 # また sup_sid は heartbeat が無いと lease_id:generation に替わるので、同じ binding の死でも sidecar の有無で
 # キーが変わってしまう。board で判定したとき（移行の逃げ道）と context の知らせは、いままでのキーのままにする。
 if [[ "$flag_kind" == "death" && -n "$LEASE_LABEL" && -n "${l_pid:-}" ]]; then

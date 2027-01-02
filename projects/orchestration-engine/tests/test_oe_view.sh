@@ -470,7 +470,7 @@ rm -f "$_TMP_DIR/docroot/sub/link-to-outside.md"
 # ----------------------------------------------------------------------------
 # [8b] allowlist: realpath 不在フォールバックでも root 内 symlink → root 外実体 → exit 1。
 #      oe-review（#210 実装SO）検出の P0 バイパス回帰: フォールバックが最終要素の symlink を
-#      解かないと、許可 root 内の symlink で root 外 md を開けてしまう。fail-safe で塞ぐ。
+#      解かないと、許可 root 内の symlink で root 外 md を開けてしまう。fail-safe で防ぐ。
 # ----------------------------------------------------------------------------
 echo "[8b] allowlist: realpath 不在でも symlink → root 外実体 → exit 1（フォールバック）"
 all_shims_on; reset_state; reset_logs

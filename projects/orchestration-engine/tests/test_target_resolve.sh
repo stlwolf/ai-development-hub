@@ -194,7 +194,7 @@ ck  "(5) 送る文が無ければ 2（呼び方の誤り）" "2" "$RC"
 ck  "(6) 自分の lease の記録を読めなければ PARENT_TMUX_PANE に落とさず 2（Copilot の指摘）" "2" "$RC"
 ck  "(6) 送らない" "0" "$(grep -c -- '-l' "$SENT" || true)"
 ckc "(6) そう言う" "$OUT" "記録を読めないので、送りません"
-# (7) #562・Q120: Codex の子では、打った会話（CODEX_THREAD_ID）の記録の source が cli のときだけ親へ送る
+# (7) #562・Q120: Codex の子では、実行した会話（CODEX_THREAD_ID）の記録の source が cli のときだけ親へ送る
 CH="$_TMP_DIR/codex-home"; mkdir -p "$CH/sessions/2026/11/15"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"01a1dafa-0000-7000-8000-00000000c11a","source":"cli"}}' > "$CH/sessions/2026/11/15/rollout-2026-11-15T01-00-00-01a1dafa-0000-7000-8000-00000000c11a.jsonl"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"01a1dafa-0000-7000-8000-0000000e8ec0","source":"exec"}}' > "$CH/sessions/2026/11/15/rollout-2026-11-15T01-00-01-01a1dafa-0000-7000-8000-0000000e8ec0.jsonl"
@@ -359,7 +359,7 @@ reset_proc
 cp "$OE_LEASE_DIR/$C2.json" "$_TMP_DIR/c2.json"; cp "$OE_LEASE_DIR/$SUP.json" "$_TMP_DIR/sup.json"
 edit_lease() { printf "jq '%s' '%s' > '%s.next'; mv '%s.next' '%s'" "$2" "$1" "$1" "$1" "$1"; }
 wait_send scr-empty "$(to_shell 902 ttys002 claude); $(edit_lease "$OE_LEASE_DIR/$C2.json" '.epoch += 1 | .generations[0].binding.pid = 950 | .generations[0].binding.started = "Sat Nov  7 12:00:00 2026"')" "$C2" "追加の指示"
-ck  "(10) 同じペインで binding が別のプロセスに張り替わっていたら 5 で、送らない" "5:" "$RC:$(cat "$SENT")"
+ck  "(10) 同じペインで binding が別のプロセスに更新されていたら 5 で、送らない" "5:" "$RC:$(cat "$SENT")"
 cp "$_TMP_DIR/c2.json" "$OE_LEASE_DIR/$C2.json"; reset_proc
 G3=$((SG + 1)); cp "$OE_HEARTBEAT_DIR/sid-sup2.json" "$_TMP_DIR/away.json"
 wait_send scr-empty "$(edit_lease "$OE_LEASE_DIR/$SUP.json" ".epoch += 1 | .current_generation = $G3 | .generations += [.generations[-1] | .generation = $G3 | .session_ids = [\"sid-sup3\"] | .binding.pid = 904 | .binding.started = \"$S4\"]"); sed 's/%3/%4/' '$OE_HEARTBEAT_DIR/sid-sup2.json' > '$OE_HEARTBEAT_DIR/sid-sup3.json'" --to-parent "報告"
@@ -367,7 +367,7 @@ ck  "(10) 待つあいだに統括が交代したら 5 で、前のペインに�
 ck  "(10) 送れなかったことを target_changed で残す" "target_changed" "$(last_held)"
 ck  "(10) 残した宛先は交代のあとの generation" "${SUP}:${G3}" "$(jq -r 'select(.type=="delivery_held") | "\(.to.lease_id):\(.to.generation)"' "$EVENTS" | tail -1)"
 wait_send scr-empty ':' --to-parent "報告"
-ck  "(10) 打ち直せば後継のペインへ届く" "0:%4" "$RC:$(sent_to)"
+ck  "(10) もう一度実行すれば後継のペインへ届く" "0:%4" "$RC:$(sent_to)"
 cp "$_TMP_DIR/sup.json" "$OE_LEASE_DIR/$SUP.json"; rm -f "${OE_HEARTBEAT_DIR:?}/sid-sup3.json"
 wait_send scr-empty "$(edit_lease "$OE_LEASE_DIR/$C2.json" '.epoch += 1 | .state = "closed"')" "$C2" "追加の指示"
 ck  "(10) 待つあいだに lease が閉じたら 1 で、送らない" "1:" "$RC:$(cat "$SENT")"

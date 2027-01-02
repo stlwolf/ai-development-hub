@@ -53,7 +53,7 @@ URL_RE = re.compile(r"^https?://\S+$")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 RESERVED = ("id", "at", "type")
 RECOMMEND_BLOCK = "推奨の中身"
-# html-one-pager の build.py が判定カードに足す選択肢の key（#755）。2つの道具は同じ値を定数で持つ（tests/test_ledger.py が見る）。
+# html-one-pager の build.py が判定カードに足す選択肢の key（#755）。2つのスクリプトは同じ値を定数で持つ（tests/test_ledger.py が見る）。
 CANNOT_JUDGE = "_cannot_judge"
 DELEGATE = "_delegate"
 RESERVED_CHOICES = (CANNOT_JUDGE, DELEGATE)
@@ -783,7 +783,7 @@ def build_collected(page, args, entries):
     elif args.via == "bulk":
         ann = last_announced(entries)
         if ann is None:
-            errors.append("E-B3 --via bulk: 台帳に announced（版を伝えた）が無いので、一括の答えの範囲が決まらない")
+            errors.append("E-B3 --via bulk: 台帳に announced（案内を送った）が無いので、一括の答えの範囲が決まらない")
         elif args.key not in (ann.get("bulk") or []):
             errors.append("E-B3 --via bulk: %s は、最後の announced の bulk（一括の答えを当ててよい問い）に無い" % args.key)
         if args.choice != rec:
@@ -879,7 +879,7 @@ def guard(path):
     try:
         pl2 = boardlock.place_of_target(path)
         if not boardlock.same_place(pl, pl2):
-            raise Fail("台帳（%s）の置き場が、ロックを取るあいだに変わった。台帳に書いていない。もう一度打つ" % path)
+            raise Fail("台帳（%s）の置き場が、ロックを取るあいだに変わった。台帳に書いていない。もう一度実行する" % path)
         for lid, jp, j in boardlock.journals(pl2[0]):
             if not boardlock.in_progress(j):
                 continue
@@ -926,7 +926,7 @@ def cmd_add(args):
         raise Fail("--data は JSON のオブジェクトにする")
     clash = [k for k in RESERVED if k in data]
     if clash:
-        report(["E-A1 --data: %s は台帳の道具が書く項目なので渡さない" % "・".join(clash)])
+        report(["E-A1 --data: %s は台帳のツールが書く項目なので渡さない" % "・".join(clash)])
         return 1
     fd = guard(args.ledger)
     try:

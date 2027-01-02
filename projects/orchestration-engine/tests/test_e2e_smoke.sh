@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# test_e2e_smoke.sh — bin/oe-run（1サイクルの本体）の最小 E2E スモークテスト。最後に入口 bin/oe の `oe run` 越しにも1回通す（#605）
+# test_e2e_smoke.sh — bin/oe-run（1サイクルの本体）の最小 E2E スモークテスト。最後に bin/oe の `oe run` 経由でも1回通す（#605）
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -280,17 +280,17 @@ assert_eq "notify 本文に timeouts=0" "true" \
 assert_eq "verification_summary.timeouts = 0 (正常完了時)" "0" \
   "$(jq -r '.verification_summary.timeouts' "$state_file")"
 
-# #605: 入口 bin/oe の `oe run` 越しに正常系へ着くことを1回確かめる。state/audit とモックのログは
+# #605: bin/oe の `oe run` 経由で正常系へ着くことを1回確かめる。state/audit とモックのログは
 # 上の回と混ざらないよう、別のディレクトリに向け直す。
-echo "=== bin/oe run（入口越し）E2E smoke ==="
+echo "=== bin/oe run（oe 経由）E2E smoke ==="
 mkdir -p "${_TMP_DIR}/logs-entry" "${_TMP_DIR}/data-entry"
 entry_rc=0
 OE_MOCK_LOG_DIR="${_TMP_DIR}/logs-entry" OE_DATA_DIR="${_TMP_DIR}/data-entry" \
   bash "${PROJECT_DIR}/bin/oe" run "E2E smoke task via entry" || entry_rc=$?
-assert_eq "入口越しの oe run は exit 0" "0" "$entry_rc"
+assert_eq "bin/oe 経由の oe run は exit 0" "0" "$entry_rc"
 entry_state="$(echo "${_TMP_DIR}/data-entry"/state/*.state.json)"
-assert_eq "入口越しの state file exists" "true" "$( [[ -f "$entry_state" ]] && echo true || echo false )"
-assert_eq "入口越しの state.state" "success" "$( [[ -f "$entry_state" ]] && jq -r '.state' "$entry_state" || echo missing)"
+assert_eq "bin/oe 経由の state file exists" "true" "$( [[ -f "$entry_state" ]] && echo true || echo false )"
+assert_eq "bin/oe 経由の state.state" "success" "$( [[ -f "$entry_state" ]] && jq -r '.state' "$entry_state" || echo missing)"
 
 # #795: 終了コード 1 で終わった子の分類が、監査の記録（state_change・session_end）と状態のファイルの3か所に
 # 同じ値で残ることを、oe-run を通して確かめる。送る行は本当に実行し、子の CLI だけを終了コード 1 の stub にする。

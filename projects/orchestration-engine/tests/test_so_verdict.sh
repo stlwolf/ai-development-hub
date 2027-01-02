@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #515: 判定の重複と、別の判定部分から理由を拾う不具合を検証する。
+# #515: 判定の重複と、別の判定部分から理由を読み取る不具合を検証する。
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../lib/so-verdict.sh
@@ -49,7 +49,7 @@ printf 'VERDICT: survived\nREASON: fine\n' > "$FILE"
 printf 'tool_status=degraded\n' > "$TMP_ROOT/codex-meta.txt"
 so_verdict_collect_lanes "$TMP_ROOT" codex
 ck '#448 remains authoritative' error "${SO_VERDICT_LANE_VERDICTS[0]}"
-ck '#448 diagnostic preserved' yes "$(grep -q '道具の障害' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
+ck '#448 diagnostic preserved' yes "$(grep -q 'ツールの障害' <<< "${SO_VERDICT_LANE_NOTES[0]}" && echo yes || echo no)"
 # #516: metaの終了コードとタイムアウト状態が正常終了を示さないレーンは、本文にVERDICTが残っていても数えない。
 check_meta_lane() {
   local label="$1" meta="$2" body="$3" verdict="$4" note_pattern="$5"
@@ -68,7 +68,7 @@ check_meta_lane exit-code-only $'tool=codex\nexit_code=2\n' $'VERDICT: survived\
 check_meta_lane success $'tool=codex\nexit_code=0\ntimeout_status=success\ntool_status=not_observed\n' $'VERDICT: survived\nREASON: fine\n' survived fine
 check_meta_lane legacy-meta $'tool=codex\nexit_code=0\n' $'VERDICT: survived\nREASON: fine\n' survived fine
 check_meta_lane success-empty-keeps-format-note $'tool=codex\nexit_code=0\ntimeout_status=success_empty\n' '' error 'VERDICT 行を取得できませんでした'
-check_meta_lane tool-status-first $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\ntool_status=degraded\n' $'VERDICT: survived\nREASON: fine\n' error '道具の障害'
+check_meta_lane tool-status-first $'tool=codex\nexit_code=124\ntimeout_status=timeout_partial\ntool_status=degraded\n' $'VERDICT: survived\nREASON: fine\n' error 'ツールの障害'
 # #516: 試行の途中で止まった meta（#298 の開始側だけが残り、timeout_status も exit_code も無い）も数えない。
 check_meta_lane attempt-running $'tool=codex\nattempt=1\nattempt_state=running\ntimeout_limit_seconds=600\nso_compare_version=2026-12-15\n' $'VERDICT: survived\nREASON: fine\n' error 'attempt_state=running'
 check_meta_lane attempt-finished $'tool=codex\nattempt=1\nattempt_state=finished\nexit_code=0\ntimeout_status=success\n' $'VERDICT: survived\nREASON: fine\n' survived fine

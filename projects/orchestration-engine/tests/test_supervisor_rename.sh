@@ -133,7 +133,7 @@ as_a() { CLAUDE_PID=910 CLAUDE_CODE_SESSION_ID=sid-a TMUX_PANE=%10 "$@"; }
 as_b() { CLAUDE_PID=920 CLAUDE_CODE_SESSION_ID=sid-b TMUX_PANE=%20 "$@"; }
 as_c() { CLAUDE_PID=930 CLAUDE_CODE_SESSION_ID=sid-c TMUX_PANE=%30 "$@"; }
 as_d() { CLAUDE_PID=940 CLAUDE_CODE_SESSION_ID=sid-d TMUX_PANE=%40 "$@"; }
-rn() { # <as_X> <ws> <新しい名前> <席の宣言> [追加の引数...] — 付け替えを打ち、RC と OUT に結果を入れる
+rn() { # <as_X> <ws> <新しい名前> <席の宣言> [追加の引数...] — 付け替えを実行し、RC と OUT に結果を入れる
   local who="$1" w="$2" n="$3" b="$4"; shift 4
   RC=0; OUT="$("$who" bash "$BIN/oe-register" rename --name "$n" --board "$b" -w "$w" "$@" 2>&1)" || RC=$?
 }
@@ -244,9 +244,9 @@ ckc "B の置き場は変わらない（beta の文書がある）" "$(find "$BD
 
 echo "=== (5) 付け替えのあと ==="
 rc=0; o="$(as_a bash "$BIN/oe-register" root -w "$WS" 2>&1)" || rc=$?
-ck  "名前を省いた root の打ち直しは通る" "0" "$rc"
-ck  "root の打ち直しは名前を消さない" "alpha" "$(lname "$LA")"
-ck  "root の打ち直しは代つきの要求を代なしで上書きしない" "cockpit ws alpha gen3" "$(title_of sid-a | jq -r '.name')"
+ck  "名前を省いた root の再実行は通る" "0" "$rc"
+ck  "root の再実行は名前を消さない" "alpha" "$(lname "$LA")"
+ck  "root の再実行は代つきの要求を代なしで上書きしない" "cockpit ws alpha gen3" "$(title_of sid-a | jq -r '.name')"
 rn as_a "$WS" alpha "$AD/START-HERE-cockpit-succession.md"
 ck  "同じ名前への付け替えは止まる" "1" "$RC"
 rn as_b "$WS" alpha "$BD/START-HERE.md"
@@ -272,10 +272,10 @@ for at in 2 3c 3 4 4m 5 6; do
 done
 ck  "失敗のあと .oe/supervisors/ は作らない（前に無かった）" "no" "$(yn "$W2/.oe/supervisors")"
 
-echo "=== (7) 境の前で落ちた形: 打ち直しは戻して止まり、ほかの verb は止まる ==="
+echo "=== (7) 境の前で落ちた形: 再実行は戻して止まり、ほかの verb は止まる ==="
 N0="$(python3 "$MERGE_PY" next-number "$W2" 2>/dev/null | grep -oE '[0-9]+' | head -1)"
 U0="$(python3 "$MERGE_PY" latest-url "$W2" 2>/dev/null | cut -f1-3)"
-ck  "前置き: latest-url は C の台帳の URL・版・時刻" "https://claude.ai/artifact/c	v1	2026-12-01T00:00:00Z" "$U0"
+ck  "前置き: latest-url は C の台帳の URL・version・時刻" "https://claude.ai/artifact/c	v1	2026-12-01T00:00:00Z" "$U0"
 for at in 2 3w 3c 3 4 5; do
   RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT="$at" as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
   ck  "落ちる ${at}: SIGKILL で終わる" "137" "$RC"
@@ -293,29 +293,29 @@ for at in 2 3w 3c 3 4 5; do
     rc=0; o="$(python3 "$LEDGER_PY" add "$W2/.oe/board-ledger.jsonl" asked --data '{"keys":["k9"],"from":"t","file":"q.json","stops":false,"route":"board"}' 2>&1)" || rc=$?
     ck  "落ちる 4: 元の置き場の台帳への ledger.py は止まる" "2" "$rc"
     rc=0; o="$(python3 "$MERGE_PY" merge "$W2" --header '' 2>&1)" || rc=$?
-    ck  "落ちる 4: merge.py merge は止まる" "1" "$rc"; ckc "落ちる 4: merge.py の文に打ち直すコマンド" "$o" "oe register rename --name gamma --board"
+    ck  "落ちる 4: merge.py merge は止まる" "1" "$rc"; ckc "落ちる 4: merge.py の文に、もう一度実行するコマンド" "$o" "oe register rename --name gamma --board"
     rc=0; o="$(python3 "$MERGE_PY" next-number "$W2" 2>&1)" || rc=$?
     ck  "落ちる 4: next-number は止まらず、前の続きの番号を返す" "0:$((N0 + 1))" "$rc:$(printf '%s' "$o" | grep -oE '[0-9]+' | head -1)"
     rc=0; o="$(python3 "$MERGE_PY" latest-url "$W2" 2>&1)" || rc=$?
-    ck  "落ちる 4: latest-url は止まらず、前と同じ URL・版・時刻を返す（台帳のパスはどちらの置き場でもよい）" "0:$U0" "$rc:$(printf '%s' "$o" | cut -f1-3)"
+    ck  "落ちる 4: latest-url は止まらず、前と同じ URL・version・時刻を返す（台帳のパスはどちらの置き場でもよい）" "0:$U0" "$rc:$(printf '%s' "$o" | cut -f1-3)"
   fi
   rn as_c "$W2" gamma "$C_BOARD"
-  ck  "落ちる ${at}: 打ち直しは exit 1" "1" "$RC"
+  ck  "落ちる ${at}: 再実行は exit 1" "1" "$RC"
   ckc "落ちる ${at}: もとの名前に戻したと出す" "$OUT" "途中で止まっていたので、もとの名前に戻しました"
   ck  "落ちる ${at}: 戻したあとが前の写しと同じ" "$S2" "$(snap "$W2/.oe" "$LC" %30 sid-c)"
 done
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
 rn as_c "$W2" delta "$C_BOARD"
-ck  "別の名前の打ち直しも戻して止まる" "1:yes" "$RC:$(grep -qF 'もとの名前に戻しました' <<< "$OUT" && echo yes || echo no)"
-ck  "別の名前の打ち直しのあとも前の写しと同じ" "$S2" "$(snap "$W2/.oe" "$LC" %30 sid-c)"
+ck  "別の名前の再実行も戻して止まる" "1:yes" "$RC:$(grep -qF 'もとの名前に戻しました' <<< "$OUT" && echo yes || echo no)"
+ck  "別の名前の再実行のあとも前の写しと同じ" "$S2" "$(snap "$W2/.oe" "$LC" %30 sid-c)"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=rb as_c bash "$BIN/oe-register" rename --name gamma --board "$C_BOARD" -w "$W2" 2>&1)" || RC=$?
 ck  "戻し方の途中で落ちる: SIGKILL" "137" "$RC"
 rn as_c "$W2" gamma "$C_BOARD"
-ck  "戻し方の途中で落ちたあとも、打ち直しが戻す" "1" "$RC"
+ck  "戻し方の途中で落ちたあとも、再実行が戻す" "1" "$RC"
 ck  "戻し方の途中で落ちたあとも、前の写しと同じ" "$S2" "$(snap "$W2/.oe" "$LC" %30 sid-c)"
 
-echo "=== (8) 境のあとで落ちた形: 打ち直しは残りを終える ==="
+echo "=== (8) 境のあとで落ちた形: 再実行は残りを終える ==="
 cur="" ; n=0
 for at in 6 7 8p 8l 8 9 10 11; do
   n=$((n+1)); nm="g${n}"
@@ -339,12 +339,12 @@ for at in 6 7 8p 8l 8 9 10 11; do
   fi
   if [ "$at" = 7 ]; then
     rn as_c "$W2" zz "$b"
-    ckc "落ちる 7: 別の名前の打ち直しは前の付け替えを終えたと出す" "$OUT" "名前は ${nm} になりました（前の付け替えの続きを終えました）。さらに zz へ変えるなら"
+    ckc "落ちる 7: 別の名前の再実行は前の付け替えを終えたと出す" "$OUT" "名前は ${nm} になりました（前の付け替えの続きを終えました）。さらに zz へ変えるなら"
   else
     rn as_c "$W2" "$nm" "$b"
   fi
-  ck  "落ちる ${at}: 打ち直しは exit 0" "0" "$RC"
-  ck  "落ちる ${at}: 打ち直しのあと記録は無い" "no" "$(yn "$CJ")"
+  ck  "落ちる ${at}: 再実行は exit 0" "0" "$RC"
+  ck  "落ちる ${at}: 再実行のあと記録は無い" "no" "$(yn "$CJ")"
   ck  "落ちる ${at}: 新しい置き場に席の宣言がある" "yes" "$(yn "$W2/.oe/supervisors/$nm/START-HERE-cockpit-succession.md")"
   ck  "落ちる ${at}: 要求の ID は新しい名前" "$LC:1:$nm" "$(title_of sid-c | jq -r '.request_id')"
   ck  "落ちる ${at}: 登記の label は新しい名前" "cockpit $nm" "$(reg_of %30 | jq -r '.label')"
@@ -461,7 +461,7 @@ wait_jfree || true
 ck  "付け替えの bash を SIGKILL すると、記録の横のロックは外れる" "0" "$(jfree)"
 ck  "落ちたあとの状態は stopped" "stopped" "$(st_of_d)"
 release; rn as_d "$W3" d2 "$(dboard)"
-ck  "SIGKILL のあとの打ち直しは戻す（exit 1）" "1" "$RC"
+ck  "SIGKILL のあとの再実行は戻す（exit 1）" "1" "$RC"
 ck  "戻したあとは前の写しと同じ" "$S10" "$(dsnap)"
 
 echo "  -- 手順6で lease を書く mv を止めて、付け替えの bash だけを落とす --"
@@ -471,14 +471,14 @@ kill -9 "$R" 2>/dev/null || true; wait "$R" 2>/dev/null || true
 sleep 0.2
 ck  "mv の子が生きているあいだ、記録の横のロックは残る" "75" "$(jfree)"
 rc=0; lib oe_lease_bind "$LD" "$(lepoch "$LD")" 941 "$ST" claude >/dev/null 2>&1 || rc=$?
-ck  "そのあいだ binding の張り替えは、付け替えが走っているので書かない（13）" "13" "$rc"
+ck  "そのあいだ binding の更新は、付け替えが走っているので書かない（13）" "13" "$rc"
 ck  "そのあいだ状態は running" "running" "$(st_of_d)"
 ck  "lease の名前はまだ d1" "d1" "$(lname "$LD")"
 release; wait_jfree || true
 ck  "mv が終わると、lease は新しい名前" "d3" "$(lname "$LD")"
 ck  "mv が終わると、記録の横のロックは外れる" "0" "$(jfree)"
 rn as_d "$W3" d3 "$(dboard)"
-ck  "打ち直しは手順7から終える（exit 0）" "0:no" "$RC:$(yn "$DJ")"
+ck  "再実行は手順7から終える（exit 0）" "0:no" "$RC:$(yn "$DJ")"
 DCUR=d3
 ck  "新しい置き場に回ごとの印は残らない" "no" "$(yn "$(dplace)/.supervisor-rename-op")"
 
@@ -496,7 +496,7 @@ ck  "残った mv が動いても、lease は新しい名前のまま" "d4" "$(l
 nck "残った mv は、登録しようとした session を書かない" "$(cat "$OE_LEASE_DIR/$LD.json")" "sid-d9"
 DCUR=d4
 
-echo "  -- oe register root が名前を読んだ直後に付け替えを打つ --"
+echo "  -- oe register root が名前を読んだ直後に付け替えを実行する --"
 bg_paused root-name "$_TMP_DIR/r10e.out" "${DENV[@]}" bash "$BIN/oe-register" root -w "$W3" || true
 R=$BG
 S10="$(dsnap)"
@@ -508,23 +508,23 @@ release
 wait_rc "$R"; ck  "root は終える" "0" "$WRC"
 ck  "root のあとも名前は d4" "d4" "$(lname "$LD")"
 
-echo "  -- 段 closed の記録があるときに、root が要求を比べた直後で付け替えを打ち直す --"
+echo "  -- 段 closed の記録があるときに、root が要求を比べた直後で付け替えをもう一度実行する --"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_d bash "$BIN/oe-register" rename --name d5 --board "$(dboard)" -w "$W3" 2>&1)" || RC=$?
 ck  "前置き: 手順10の表示の反映のあとで落とす（段 closed・代つきの要求はもうある）" "137:closed:$LD:1:d5|cockpit ws3 d5 gen1" "$RC:$(jq -r '.phase' "$DJ"):$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
 DCUR=d5
 bg_paused root-request "$_TMP_DIR/r10f.out" "${DENV[@]}" bash "$BIN/oe-register" root -w "$W3" || true
 R=$BG
 rn as_d "$W3" d5 "$(dboard)"
-ck  "打ち直しは記録の横のロックを取れずに止まる（exit 1）" "1" "$RC"
-ckc "打ち直しは走っていると出す" "$OUT" "統括の名前の付け替えが走っています"
+ck  "再実行は記録の横のロックを取れずに止まる（exit 1）" "1" "$RC"
+ckc "再実行は走っていると出す" "$OUT" "統括の名前の付け替えが走っています"
 release
 wait_rc "$R"; ck  "root は終える" "0" "$WRC"
 ck  "root は代つきの要求を代の無い名前で上書きしない（DJ-7）" "$LD:1:d5|cockpit ws3 d5 gen1" "$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
 ck  "root は記録を消さない" "yes" "$(yn "$DJ")"
 rn as_d "$W3" d5 "$(dboard)"
-ck  "root のあとの打ち直しは記録を消して終える" "0:no" "$RC:$(yn "$DJ")"
-ck  "打ち直しのあとも、代つきの要求のまま" "$LD:1:d5|cockpit ws3 d5 gen1" "$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
-echo "  -- 段 closed で表示の反映がまだのとき（手順9のあとで落ちた）に root を打つ --"
+ck  "root のあとの再実行は記録を消して終える" "0:no" "$RC:$(yn "$DJ")"
+ck  "再実行のあとも、代つきの要求のまま" "$LD:1:d5|cockpit ws3 d5 gen1" "$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
+echo "  -- 段 closed で表示の反映がまだのとき（手順9のあとで落ちた）に root を実行する --"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=9 as_d bash "$BIN/oe-register" rename --name d5b --board "$(dboard)" -w "$W3" 2>&1)" || RC=$?
 ck  "前置き: 手順9のあとで落とす（段 closed・要求はまだ前の名前）" "137:closed:$LD:1:d5" "$RC:$(jq -r '.phase' "$DJ"):$(title_of sid-d | jq -r '.request_id')"
 DCUR=d5b
@@ -532,7 +532,7 @@ rc=0; o="$(as_d bash "$BIN/oe-register" root -w "$W3" 2>&1)" || rc=$?
 ck  "root は診断を出して続く" "0" "$rc"
 ck  "root は新しい形の ID の要求がまだ無いので、代の無い名前で書く（DJ-7）" "$LD:1:d5b|cockpit ws3 d5b" "$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
 rn as_d "$W3" d5b "$(dboard)"
-ck  "打ち直しは代つきの名前に書き直し、記録を消して終える" "0:no:$LD:1:d5b|cockpit ws3 d5b gen1" "$RC:$(yn "$DJ"):$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
+ck  "再実行は代つきの名前に書き直し、記録を消して終える" "0:no:$LD:1:d5b|cockpit ws3 d5b gen1" "$RC:$(yn "$DJ"):$(title_of sid-d | jq -r '"\(.request_id)|\(.name)"')"
 
 echo "=== (11) 付け替えをプロセスグループごと SIGKILL した形 ==="
 S11="$(dsnap)"
@@ -543,7 +543,7 @@ kill -9 -- "-$G" 2>/dev/null || true; wait "$G" 2>/dev/null || true
 wait_jfree || true
 release
 rn as_d "$W3" d6 "$(dboard)"
-ck  "手順4でグループごと落ちたあと: 打ち直しは戻す（exit 1）" "1" "$RC"
+ck  "手順4でグループごと落ちたあと: 再実行は戻す（exit 1）" "1" "$RC"
 ck  "手順4でグループごと落ちたあと: 作業用のフォルダは残らない" "0" "$(wdirs)"
 ck  "手順4でグループごと落ちたあと: 前の写しと同じ" "$S11" "$(dsnap)"
 bg_paused --pg 8 "$_TMP_DIR/r11b.out" "${DENV[@]}" bash "$BIN/oe-register" rename --name d6 --board "$(dboard)" -w "$W3" || true
@@ -552,7 +552,7 @@ kill -9 -- "-$G" 2>/dev/null || true; wait "$G" 2>/dev/null || true
 wait_jfree || true
 release
 rn as_d "$W3" d6 "$(dboard)"
-ck  "手順8でグループごと落ちたあと: 打ち直しは終える（exit 0）" "0:no" "$RC:$(yn "$DJ")"
+ck  "手順8でグループごと落ちたあと: 再実行は終える（exit 0）" "0:no" "$RC:$(yn "$DJ")"
 DCUR=d6
 ck  "手順8でグループごと落ちたあと: 写し直しの一時ファイルは残らない" "0" "$(find "$(dplace)" -name '.supervisor-rename-tmp-*' | grep -c . || true)"
 
@@ -576,7 +576,7 @@ ck  "合わせたデータのタブは d7 と kappa" "sd7,skappa" "$(jq -r '[.ta
 wait_rc "$N"; ck  "next-number は終える" "0" "$WRC"
 wait_rc "$U"; ck  "latest-url は終える（K の URL）" "0:https://claude.ai/artifact/k" "$WRC:$(cut -f1 "$_TMP_DIR/u12.out")"
 wait_rc "$L"; ck  "ledger.py は終える" "0" "$WRC"
-echo "  -- 合わせ直しがデータを読んだところで止まっているあいだに付け替えを打つ --"
+echo "  -- 合わせ直しがデータを読んだところで止まっているあいだに付け替えを実行する --"
 trm "$PF" "$PF.at"
 OE_BOARD_MERGE_PAUSE_AFTER_READ="$PF" python3 "$MERGE_PY" merge "$W3" --header kappa > "$_TMP_DIR/m12b.out" 2>&1 & M=$!; BGPIDS="$BGPIDS $M"
 for _ in $(seq 1 200); do [ -e "$PF.at" ] && break; sleep 0.05; done
@@ -614,26 +614,26 @@ crash6 e2c; F1="$(jq -r '.files[0]' "$DJ")"; HO="$(sha "$OLDP/$F1")"; printf 'ne
 OE_SUPERVISOR_RENAME_CRASH_AT=8l again
 ck  "新しい置き場だけが変わり、元を閉じる途中（link と unlink のあいだ）で落ちた: 元と閉じた名前が同じファイル" "137:yes" "$RC:$(if [ "$OLDP/$F1" -ef "$OLDP/$F1.renamed-to-e2c" ]; then echo yes; else echo no; fi)"
 again
-ck  "打ち直すと、元が記録のハッシュのままなので閉じて終える（exit 0・記録は無い・Copilot の指摘）" "0:no:no" "$RC:$(yn "$DJ"):$(yn "$OLDP/$F1")"
+ck  "もう一度実行すると、元が記録のハッシュのままなので閉じて終える（exit 0・記録は無い・Copilot の指摘）" "0:no:no" "$RC:$(yn "$DJ"):$(yn "$OLDP/$F1")"
 ck  "新しい置き場の中身を残す" "$H" "$(sha "$NEWP/$F1")"
 ck  "閉じた名前は元の中身" "$HO" "$(sha "$OLDP/$F1.renamed-to-e2c")"
 crash6 e3; printf 'o\n' >> "$OLDP/board-ledger.jsonl"; printf 'n\n' >> "$NEWP/board-ledger.jsonl"
 again
 ck  "両方が変わった: 止まる（exit 1・段 committed）" "1:committed" "$RC:$(jq -r '.phase' "$DJ")"
 ckc "両方が変わった: 名前は付け替えたと出す" "$OUT" "名前は「e3」になりました（lease を書き換えた）"
-ckc "両方が変わった: diff を打つコマンドを出す" "$OUT" "diff '$OLDP/board-ledger.jsonl' '$NEWP/board-ledger.jsonl'"
+ckc "両方が変わった: 実行する diff のコマンドを出す" "$OUT" "diff '$OLDP/board-ledger.jsonl' '$NEWP/board-ledger.jsonl'"
 rc=0; o="$(python3 "$MERGE_PY" merge "$W3" --header kappa 2>&1)" || rc=$?
 ck  "両方が変わった: ほかの統括の合わせ直しも止まる" "1" "$rc"
-ckc "両方が変わった: 合わせ直しの文に打ち直すコマンドを出す" "$o" "oe register rename --name e3 --board"
+ckc "両方が変わった: 合わせ直しの文に、もう一度実行するコマンドを出す" "$o" "oe register rename --name e3 --board"
 cp "$NEWP/board-ledger.jsonl" "$OLDP/board-ledger.jsonl"
 again
-ck  "両方が変わった: 手で同じにして打ち直すと終える" "0:no" "$RC:$(yn "$DJ")"
+ck  "両方が変わった: 手で同じにしてもう一度実行すると終える" "0:no" "$RC:$(yn "$DJ")"
 crash6 e4; trm "$NEWP/map-1.json"
 again
 ck  "新しい置き場のファイルが無い: 止まる" "1" "$RC"
 ckc "新しい置き場のファイルが無い: 写すコマンドを出す" "$OUT" "map-1.json: 新しい置き場のファイルがありません"
 cp -p "$OLDP/map-1.json" "$NEWP/map-1.json"; again
-ck  "新しい置き場のファイルが無い: 写してから打ち直すと終える" "0" "$RC"
+ck  "新しい置き場のファイルが無い: 写してからもう一度実行すると終える" "0" "$RC"
 crash6 e5; printf '{"map":9}\n' > "$OLDP/map-9.json"; H="$(sha "$OLDP/map-9.json")"
 again
 ck  "記録に無いファイル（境のあとに作られた）: 写して閉じる" "0:$H:yes" "$RC:$(sha "$NEWP/map-9.json" 2>/dev/null || echo missing):$(yn "$OLDP/map-9.json.renamed-to-e5")"
@@ -642,7 +642,7 @@ ck  "前置き: 手順8で元と閉じた名前をつないだあと、元を消
 lnk="$(for f in $(jq -r '.files[]' "$DJ"); do if [ -e "$OLDP/$f" ] && [ "$OLDP/$f" -ef "$OLDP/$f.renamed-to-e6" ]; then echo "$f"; fi; done)"
 ck  "落ちたあと: 元と閉じた名前が同じファイルのものが1つある" "1" "$(printf '%s' "$lnk" | grep -c . || true)"
 again
-ck  "落ちたあと: 打ち直しは元の名前を消して終える" "0:no" "$RC:$(yn "$OLDP/$lnk")"
+ck  "落ちたあと: 再実行は元の名前を消して終える" "0:no" "$RC:$(yn "$OLDP/$lnk")"
 crash_at 8p e7
 ck  "前置き: 手順8で1つ目を閉じたあとに落とす" "137" "$RC"
 cl="$(for f in $(jq -r '.files[]' "$DJ"); do if [ ! -e "$OLDP/$f" ] && [ -e "$OLDP/$f.renamed-to-e7" ]; then echo "$f"; fi; done | head -1)"
@@ -652,7 +652,7 @@ ck  "閉じたあとに元を作り直した: 止まる" "1" "$RC"
 ckc "閉じたあとに元を作り直した: 上書きせずに止まったと出す" "$OUT" "上書きせずに止まりました"
 ck  "閉じたあとに元を作り直した: 閉じた名前は変わらない" "$HC" "$(sha "$OLDP/$cl.renamed-to-e7")"
 trm "$OLDP/$cl"; again
-ck  "作り直したファイルを片づけて打ち直すと終える" "0" "$RC"
+ck  "作り直したファイルを片づけてもう一度実行すると終える" "0" "$RC"
 crash_at 8p e8
 cl="$(for f in $(jq -r '.files[]' "$DJ"); do if [ ! -e "$OLDP/$f" ] && [ -e "$OLDP/$f.renamed-to-e8" ]; then echo "$f"; fi; done | head -1)"
 mv "$NEWP/$cl" "$_TMP_DIR/keep.$cl"
@@ -660,13 +660,13 @@ again
 ck  "閉じたあとに新しい置き場のファイルを消した: 元が無くても止まる" "1" "$RC"
 ckc "閉じたあとに新しい置き場のファイルを消した: 理由" "$OUT" "${cl}: 新しい置き場のファイルがありません"
 mv "$_TMP_DIR/keep.$cl" "$NEWP/$cl"; again
-ck  "新しい置き場へ戻してから打ち直すと終える" "0" "$RC"
+ck  "新しい置き場へ戻してからもう一度実行すると終える" "0" "$RC"
 crash6 e9; printf 'o9\n' >> "$OLDP/board-ledger.jsonl"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=8c as_d bash "$BIN/oe-register" rename --name e9 --board "$OLDP/START-HERE-cockpit-succession.md" -w "$W3" 2>&1)" || RC=$?
 ck  "手順8の写し直しの途中で落ちる" "137" "$RC"
 ck  "写し直しの一時ファイルが残っている" "1" "$(find "$NEWP" -name '.supervisor-rename-tmp-*' | grep -c . || true)"
 again
-ck  "写し直しの途中のあと: 打ち直しは一時ファイルを消して終える" "0:0" "$RC:$(find "$NEWP" -name '.supervisor-rename-tmp-*' | grep -c . || true)"
+ck  "写し直しの途中のあと: 再実行は一時ファイルを消して終える" "0:0" "$RC:$(find "$NEWP" -name '.supervisor-rename-tmp-*' | grep -c . || true)"
 ck  "写し直しの途中のあと: 新しい置き場は元の中身" "$(sha "$OLDP/board-ledger.jsonl.renamed-to-e9")" "$(sha "$NEWP/board-ledger.jsonl")"
 
 echo "=== (14) 運用の目安: 集合が50件ほどの置き場で、手順2〜9 が5秒を下回る ==="
@@ -703,7 +703,7 @@ ck  "陽性対照: \$(...) の中で呼ぶ誤りでは、ロックがすぐ外�
 S16="$(dsnap)"
 RC=0; OUT="$(OE_SUPERVISOR_LOCKF=/nonexistent/lockf as_d bash "$BIN/oe-register" rename --name h2 --board "$(dboard)" -w "$W3" 2>&1)" || RC=$?
 ck  "lockf が無ければ止まる（exit 1）" "1" "$RC"
-ckc "lockf が無いと理由を出す" "$OUT" "ロックの道具（/nonexistent/lockf）がありません"
+ckc "lockf が無いと理由を出す" "$OUT" "ロックのツール（/nonexistent/lockf）がありません"
 nck "lockf が無いのを「走っている」と言わない" "$OUT" "走っています"
 ck  "lockf が無いときは何も書かない" "$S16" "$(dsnap)"
 LF="$W3/.oe/.supervisor-rename-$LD.lock"; mv "$LF" "$_TMP_DIR/lf.keep"; mkdir "$LF"
@@ -759,7 +759,7 @@ fi
 rc=0; o="$(python3 "$LEDGER_PY" add "$KD/board-ledger.jsonl" asked --data '{"keys":["sup_kappa_y"],"from":"t","file":"q.json","stops":false,"route":"board"}' 2>&1)" || rc=$?
 ck  "ほかの統括の付け替えの途中でも、K の台帳への ledger.py は止まらない" "0" "$rc"
 rn as_d "$W3" h4 "$(dboard)"
-ck  "打ち直しは戻す（exit 1）" "1" "$RC"
+ck  "再実行は戻す（exit 1）" "1" "$RC"
 
 echo "=== (20) 名前が . で始まるファイルへの書き込み ==="
 LF="$W3/.oe/.supervisor-rename-$LD.lock"
@@ -769,16 +769,16 @@ rc=0; o="$(python3 "$MERGE_PY" merge "$W3" --header kappa --out "$LF" 2>&1)" || 
 ck  "merge.py --out <記録の横のロックのファイル> は止まる（exit 2）" "2" "$rc"
 ck  "ロックのファイルは空のまま" "no" "$(if [ -s "$LF" ]; then echo yes; else echo no; fi)"
 
-echo "=== (21) 別のペインで復帰してから打ち直す ==="
+echo "=== (21) 別のペインで復帰してからもう一度実行する ==="
 S21="$(dsnap | grep '^\./' || true)"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=4 as_d bash "$BIN/oe-register" rename --name h5 --board "$(dboard)" -w "$W3" 2>&1)" || RC=$?
 ck  "前置き: 手順4で落とす" "137" "$RC"
 fake_proc_del 940
 rc=0; lib oe_lease_bind "$LD" "$(lepoch "$LD")" 941 "$ST" claude >/dev/null 2>&1 || rc=$?
-ck  "落ちた付け替えの記録があっても、binding は別のプロセスに張り替えられる（recover の張り替えと同じ）" "0" "$rc"
+ck  "落ちた付け替えの記録があっても、binding は別のプロセスのものに更新できる（recover の更新と同じ）" "0" "$rc"
 RC=0; OUT="$(CLAUDE_PID=941 CLAUDE_CODE_SESSION_ID=sid-d TMUX_PANE=%41 bash "$BIN/oe-register" rename --name h5 --board "$(dboard)" -w "$W3" 2>&1)" || RC=$?
-ck  "別のペインの打ち直しは戻す（席の宣言の現統括の行は見ない）" "1" "$RC"
-ckc "別のペインの打ち直しの文" "$OUT" "もとの名前に戻しました"
+ck  "別のペインの再実行は戻す（席の宣言の現統括の行は見ない）" "1" "$RC"
+ckc "別のペインの再実行の文" "$OUT" "もとの名前に戻しました"
 ck  "binding は新しいプロセス" "941" "$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .binding.pid' "$OE_LEASE_DIR/$LD.json")"
 ck  "置き場のファイルは前の写しと同じ（binding は意図どおりに変わる）" "$S21" "$(dsnap | grep '^\./' || true)"
 ck  "名前は h2 のまま" "h2" "$(lname "$LD")"
@@ -812,9 +812,9 @@ rc=0; o="$(as_g bash "$BIN/oe-register" root -w "$W23" 2>&1)" || rc=$?
 ck  "root は診断を出して続く" "0" "$rc"
 ck  "root は古い形の ID の要求を、名前を見ずに新しい形の ID で書き直す" "$LG:1:gen2|cockpit ws23 gen2" "$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
 rn as_g "$W23" gen2 "$W23/.oe/supervisors/gen2/START-HERE-cockpit-succession.md"
-ck  "打ち直しは代つきの名前に書き直し、記録を消して終える" "0:no:$LG:1:gen2|cockpit ws23 gen2 gen2" "$RC:$(yn "$GJ"):$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
+ck  "再実行は代つきの名前に書き直し、記録を消して終える" "0:no:$LG:1:gen2|cockpit ws23 gen2 gen2" "$RC:$(yn "$GJ"):$(title_of sid-g | jq -r '"\(.request_id)|\(.name)"')"
 
-echo "=== (24) 名前のある統括の古い名前と付け替えの途中の名前（DJ-5）・同じ名前への同時の付け替え・落ちた記録への2つの打ち直し ==="
+echo "=== (24) 名前のある統括の古い名前と付け替えの途中の名前（DJ-5）・同じ名前への同時の付け替え・落ちた記録への2つの再実行 ==="
 fake_proc_add 961 "$ST" claude ttys961 961; fake_pane_add %61 /dev/ttys961
 as_h() { CLAUDE_PID=961 CLAUDE_CODE_SESSION_ID=sid-h TMUX_PANE=%61 "$@"; }
 GENV=(env CLAUDE_PID=960 CLAUDE_CODE_SESSION_ID=sid-g TMUX_PANE=%60)
@@ -845,18 +845,18 @@ ckc "ほかの統括の付け替えは、付け替えの途中の名前と出す
 ck  "ほかの統括の付け替えは何も書かない" "$SI" "$(snap "$W23/.oe/supervisors/iota" "$LI" %62 sid-i)"
 release
 wait_rc "$R"; ck  "止めていた付け替えは終える（同じ名前へ通ったのは1つだけ）" "0:gen4:iota" "$WRC:$(lname "$LG"):$(lname "$LI")"
-echo "  -- 落ちた付け替えの記録を、2つの打ち直しが同時に処理しようとする形 --"
+echo "  -- 落ちた付け替えの記録を、2つの再実行が同時に処理しようとする形 --"
 G4B="$W23/.oe/supervisors/gen4/START-HERE-cockpit-succession.md"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=6 as_g bash "$BIN/oe-register" rename --name gen5 --board "$G4B" -w "$W23" 2>&1)" || RC=$?
 ck  "前置き: 境（手順6）のあとで落とす" "137:gen5:yes" "$RC:$(lname "$LG"):$(yn "$GJ")"
 bg_paused 8 "$_TMP_DIR/r24b.out" "${GENV[@]}" bash "$BIN/oe-register" rename --name gen5 --board "$G4B" -w "$W23" || true
 R=$BG
 rn as_g "$W23" gen5 "$G4B"
-ck  "2つ目の打ち直しは止まる（exit 1）" "1" "$RC"
-ckc "2つ目の打ち直しは、1つ目が走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${LG}・付け替えのプロセス pid ${R}）"
-ck  "2つ目の打ち直しは記録を書き換えない（記録の pid は1つ目）" "$R" "$(jq -r '.pid' "$GJ")"
+ck  "2つ目の再実行は止まる（exit 1）" "1" "$RC"
+ckc "2つ目の再実行は、1つ目が走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${LG}・付け替えのプロセス pid ${R}）"
+ck  "2つ目の再実行は記録を書き換えない（記録の pid は1つ目）" "$R" "$(jq -r '.pid' "$GJ")"
 release
-wait_rc "$R"; ck  "1つ目の打ち直しが残りを終え、記録を消す" "0:gen5:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
+wait_rc "$R"; ck  "1つ目の再実行が残りを終え、記録を消す" "0:gen5:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
 
 echo "=== (25) 付け替えのあとに古いパスを渡す: prepare・start・take・retire は何も動かさずに止まる（古いパスが無い形と、作り直した形） ==="
 fake_proc_add 963 "$ST" claude ttys963 963; fake_pane_add %63 /dev/ttys963
@@ -901,12 +901,12 @@ for form in missing recreated; do
   ck  "${form}: retire のあとも、lease・登記・要求・置き場のファイルは前の写しと同じ" "$S25" "$(snap "$W23/.oe" "$LG" %63 sid-g2)"
 done
 
-echo "=== (26) 実装SO の1回目の指摘（統括 G）: 境の mv の前に始めた打ち直し・段 closed のまま交代・席が既に自分の take・ファイルの名前・記録を消せないとき ==="
+echo "=== (26) 実装SO の1回目の指摘（統括 G）: 境の mv の前に始めた再実行・段 closed のまま交代・席が既に自分の take・ファイルの名前・記録を消せないとき ==="
 trm "$OLDB"
 G2ENV=(env CLAUDE_PID=963 CLAUDE_CODE_SESSION_ID=sid-g2 TMUX_PANE=%63)
 PF2="$_TMP_DIR/pause2"
 gjfree() { local r=0; bash -c '. "$1/lib/supervisor-dir.sh"; oe_rename_jlock_free "$2" "$3"' _ "$PROJECT_DIR" "$W23" "$LG" 2>/dev/null || r=$?; echo "$r"; }
-echo "  -- 手順6の lease を書く mv を止めて bash だけを落とし、mv が終わる前に打ち直しを始める --"
+echo "  -- 手順6の lease を書く mv を止めて bash だけを落とし、mv が終わる前に再実行を始める --"
 bg_paused lease-mv "$_TMP_DIR/r26a.out" "${G2ENV[@]}" bash "$BIN/oe-register" rename --name gen6 --board "$NEWB" -w "$W23" || true
 R=$BG
 kill -9 "$R" 2>/dev/null || true; wait "$R" 2>/dev/null || true
@@ -914,17 +914,17 @@ trm "$PF2" || true
 OE_SUPERVISOR_RENAME_PAUSE_AT=resume OE_SUPERVISOR_RENAME_PAUSE_FILE="$PF2" "${G2ENV[@]}" bash "$BIN/oe-register" rename --name gen6 --board "$NEWB" -w "$W23" > "$_TMP_DIR/r26b.out" 2>&1 &
 R2=$!; BGPIDS="$BGPIDS $R2"
 for _ in $(seq 1 300); do [ -e "$PF2.at.resume" ] && break; sleep 0.05; done
-ck  "前置き: 打ち直しは lease を読んだあと、記録の横のロックを取る前で止まる（名前はまだ gen5・mv の子がロックを持つ）" "yes:gen5:75" "$(yn "$PF2.at.resume"):$(lname "$LG"):$(gjfree)"
+ck  "前置き: 再実行は lease を読んだあと、記録の横のロックを取る前で止まる（名前はまだ gen5・mv の子がロックを持つ）" "yes:gen5:75" "$(yn "$PF2.at.resume"):$(lname "$LG"):$(gjfree)"
 release
 for _ in $(seq 1 100); do [ "$(gjfree)" = 0 ] && break; sleep 0.05; done
 ck  "前置き: mv が終わると lease は gen6 になり、ロックは外れる" "gen6:0" "$(lname "$LG"):$(gjfree)"
 : > "$PF2"
 wait_rc "$R2"
-ck  "打ち直しは、ロックを取ったあとで lease を読み直し、境のあととして終える（exit 0・記録を消す）" "0:gen6:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
+ck  "再実行は、ロックを取ったあとで lease を読み直し、境のあととして終える（exit 0・記録を消す）" "0:gen6:no" "$WRC:$(lname "$LG"):$(yn "$GJ")"
 G6="$W23/.oe/supervisors/gen6"; G6B="$G6/START-HERE-cockpit-succession.md"
 ck  "席の宣言は新しい置き場へ移り、元の置き場は閉じる" "yes:yes" "$(yn "$G6B"):$(yn "$G5/.renamed-to")"
 
-echo "  -- 段 closed の記録を残したまま交代し、後継が打ち直して終える --"
+echo "  -- 段 closed の記録を残したまま交代し、後継がもう一度実行して終える --"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_g2 bash "$BIN/oe-register" rename --name gen7 --board "$G6B" -w "$W23" 2>&1)" || RC=$?
 ck  "前置き: 手順10のあとで落とす（段 closed・lease は gen7・記録の generation は 2）" "137:closed:gen7:2" "$RC:$(jq -r '.phase' "$GJ"):$(lname "$LG"):$(jq -r '.generation' "$GJ")"
 G7="$W23/.oe/supervisors/gen7"; G7B="$G7/START-HERE-cockpit-succession.md"; G7H="$G7/handoff.md"
@@ -935,12 +935,12 @@ as_g3() { CLAUDE_PID=964 CLAUDE_CODE_SESSION_ID=sid-g3 TMUX_PANE=%64 "$@"; }
 G3ENV=(env CLAUDE_PID=964 CLAUDE_CODE_SESSION_ID=sid-g3 TMUX_PANE=%64)
 rc=0; as_g3 bash "$BIN/oe-handoff" take -w "$W23" --board "$G7B" --handoff "$G7H" >/dev/null 2>&1 || rc=$?
 ck  "前置き: 段 closed の記録があっても、take は診断を出して進む（generation 3）" "0:3" "$rc:$(jq -r '.current_generation' "$OE_LEASE_DIR/$LG.json")"
-# take も同じ要求を書くので、打ち直しの前に古い値にしておき、打ち直しが書き直すことを見る（実装SO の2回目の指摘）
+# take も同じ要求を書くので、再実行の前に古い値にしておき、再実行が書き直すことを見る（実装SO の2回目の指摘）
 TF3="$OE_SESSION_TITLE_DIR/sid_g3.json"
 jq -c '.request_id = "stale"' "$TF3" > "$TF3.t" && mv "$TF3.t" "$TF3"
 ck  "前置き: 後継のセッション名の要求を古い値にする" "stale" "$(title_of sid-g3 | jq -r '.request_id')"
 rn as_g3 "$W23" gen7 "$G7B"
-ck  "後継の打ち直しは、lease の名前が記録の新しい名前なので、いまの generation で表示を直して記録を消す（exit 0）" "0:no" "$RC:$(yn "$GJ")"
+ck  "後継の再実行は、lease の名前が記録の新しい名前なので、いまの generation で表示を直して記録を消す（exit 0）" "0:no" "$RC:$(yn "$GJ")"
 ck  "後継のセッション名の要求は、いまの generation と新しい名前" "$LG:3:gen7" "$(title_of sid-g3 | jq -r '.request_id')"
 
 echo "  -- 付け替えが途中で止まっているあいだ、席が既に自分を指す take は成功で終えない --"
@@ -953,7 +953,7 @@ ckc "take は付け替えが途中で止まっていると出す" "$o" "途中�
 nck "take は「席は既に自分」で成功と出さない" "$o" "何もしていません"
 ck  "take は lease・登記・要求・置き場のファイルを書かない" "$S26" "$(snap "$G7" "$LG" %64 sid-g3)"
 rn as_g3 "$W23" gen8 "$G7B"
-ck  "打ち直しは戻す（exit 1・名前は gen7・記録は無い）" "1:gen7:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
+ck  "再実行は戻す（exit 1・名前は gen7・記録は無い）" "1:gen7:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
 
 echo "  -- ファイルの名前: 長すぎる名前は境の前で断る・空白のある名前・綴りの違う席の宣言 --"
 LONGN="page-board$(printf 'x%.0s' $(seq 1 230)).html"
@@ -990,7 +990,7 @@ chmod "$OEMODE" "$W23/.oe"
 ck  "記録を消せないときは exit 1 で、記録は残る" "1:yes" "$WRC:$(yn "$GJ")"
 ckc "記録を消せなかったと出す" "$(cat "$_TMP_DIR/r26c.out")" "を消せませんでした"
 rn as_g3 "$W23" gen9 "$G9/START-HERE-cockpit-succession.md"
-ck  "打ち直しは記録を消して終える（exit 0）" "0:no" "$RC:$(yn "$GJ")"
+ck  "再実行は記録を消して終える（exit 0）" "0:no" "$RC:$(yn "$GJ")"
 ck  "新しい置き場の許可は元の置き場と同じ" "750" "$(stat -f '%Lp' "$G9")"
 
 echo "  -- 生きた子の lease の label が空でも数える・委譲の lease のロックを待たない --"
@@ -1012,7 +1012,7 @@ ck  "--root でない統括の lease を作れる" "0" "$rc"
 ck  "作り終えたら名前のロックは残らない" "no" "$(yn "$OE_LEASE_DIR/.names.lock")"
 lib oe_lease_close "$o" >/dev/null 2>&1 || true
 
-echo "  -- 閉じた lease に段 closed の記録が残った形は、oe lease close の打ち直しで記録を消す --"
+echo "  -- 閉じた lease に段 closed の記録が残った形は、oe lease close の再実行で記録を消す --"
 fake_proc_add 965 "$ST" claude ttys965 965; fake_pane_add %65 /dev/ttys965
 as_j() { CLAUDE_PID=965 CLAUDE_CODE_SESSION_ID=sid-j TMUX_PANE=%65 "$@"; }
 W27J="$_TMP_DIR/ws27j"; new_ws "$W27J"
@@ -1024,8 +1024,8 @@ RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_j bash "$BIN/oe-register" renam
 rc=0; lib oe_lease_close "$LJ" >/dev/null 2>&1 || rc=$?
 ck  "前置き: 段 closed の記録を残して lease だけを閉じる（oe lease close が記録を消す前に落ちた形）" "137:0:closed:yes" "$RC:$rc:$(jq -r '.state' "$OE_LEASE_DIR/$LJ.json"):$(yn "$JJ")"
 rc=0; o="$(bash "$BIN/oe-lease" close "$LJ" 2>&1)" || rc=$?
-ck  "打ち直しは、もう閉じていると出して exit 1" "1" "$rc"
-ckc "打ち直しは段 closed の記録を消したと出す" "$o" "付け替えの記録（段 closed）を消しました"
+ck  "再実行は、もう閉じていると出して exit 1" "1" "$rc"
+ckc "再実行は段 closed の記録を消したと出す" "$o" "付け替えの記録（段 closed）を消しました"
 ck  "記録は消える" "no" "$(yn "$JJ")"
 
 echo "  -- 付け替えが記録を置く前に lease を閉じると、付け替えは記録を置かずに止まる --"
@@ -1052,7 +1052,7 @@ RC=0; OUT="$(OE_LEASE_DIR="$NOLD" as_g3 bash "$BIN/oe-register" rename --name ge
 ck  "lease の置き場が無ければ止まる（exit 1）" "1" "$RC"
 ck  "lease の置き場を作らない" "no" "$(yn "$NOLD")"
 
-echo "=== (28) 実装SO の2回目の指摘（close と記録を置く ln・打ち直しの本人・take の候補・席の宣言のハードリンク・子の label・.oe の symlink） ==="
+echo "=== (28) 実装SO の2回目の指摘（close と記録を置く ln・再実行の本人・take の候補・席の宣言のハードリンク・子の label・.oe の symlink） ==="
 echo "  -- 記録がまだ無ければ、記録の横のロックをほかが持っていても、close は試さずに閉じる（既存の verb に拒否を足さない） --"
 fake_proc_add 968 "$ST" claude ttys968 968; fake_pane_add %68 /dev/ttys968
 W28C="$_TMP_DIR/ws28c"; new_ws "$W28C"
@@ -1078,7 +1078,7 @@ ck  "close が lease を書く途中でも、記録の横のロックは空い�
 release; wait_rc "$R"
 ck  "close は閉じる（exit 0）" "0:closed" "$WRC:$(jq -r '.state' "$OE_LEASE_DIR/$LC2.json")"
 
-echo "  -- 打ち直しがロックを待つあいだに binding が張り替わったら止まる --"
+echo "  -- 再実行がロックを待つあいだに binding が更新されたら止まる --"
 G10="$W23/.oe/supervisors/gen10"; G10B="$G10/START-HERE-cockpit-succession.md"; G11="$W23/.oe/supervisors/gen11"
 RC=0; OUT="$(OE_SUPERVISOR_RENAME_CRASH_AT=10 as_g3 bash "$BIN/oe-register" rename --name gen11 --board "$G10B" -w "$W23" 2>&1)" || RC=$?
 ck  "前置き: 手順10のあとで落とす（段 closed・名前は gen11）" "137:closed:gen11" "$RC:$(jq -r '.phase' "$GJ"):$(lname "$LG")"
@@ -1089,14 +1089,14 @@ for _ in $(seq 1 300); do [ -e "$PF3.at.resume" ] && break; sleep 0.05; done
 fake_proc_add 969 "$ST" claude ttys969 969
 LGF="$OE_LEASE_DIR/$LG.json"
 jq -c '.current_generation as $g | .generations |= map(if .generation == $g then .binding.pid = 969 else . end)' "$LGF" > "$LGF.t" && mv "$LGF.t" "$LGF"
-ck  "前置き: 打ち直しは本人を確かめたあとで止まり、そのあいだに binding を別のプロセスに張り替える" "yes:969" "$(yn "$PF3.at.resume"):$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .binding.pid' "$LGF")"
+ck  "前置き: 再実行は本人を確かめたあとで止まり、そのあいだに binding を別のプロセスのものに更新する" "yes:969" "$(yn "$PF3.at.resume"):$(jq -r '.current_generation as $g | .generations[] | select(.generation==$g) | .binding.pid' "$LGF")"
 : > "$PF3"
 wait_rc "$R3"
-ck  "打ち直しは binding が自分でなくなったと見て止まる（exit 1・記録は段 closed のまま）" "1:closed" "$WRC:$(jq -r '.phase' "$GJ")"
+ck  "再実行は binding が自分でなくなったと見て止まる（exit 1・記録は段 closed のまま）" "1:closed" "$WRC:$(jq -r '.phase' "$GJ")"
 ckc "binding が自分でなくなったと出す" "$(cat "$_TMP_DIR/r28b.out")" "自分のプロセス（pid 964）でなくなりました"
 jq -c '.current_generation as $g | .generations |= map(if .generation == $g then .binding.pid = 964 else . end)' "$LGF" > "$LGF.t" && mv "$LGF.t" "$LGF"
 rn as_g3 "$W23" gen11 "$G10B"
-ck  "binding を戻して打ち直すと終える（exit 0・記録を消す）" "0:no" "$RC:$(yn "$GJ")"
+ck  "binding を戻してもう一度実行すると終える（exit 0・記録を消す）" "0:no" "$RC:$(yn "$GJ")"
 
 echo "  -- 席が既に自分の take は、binding の候補が複数でも、自分の lease の付け替えを見落とさない --"
 G11B="$G11/START-HERE-cockpit-succession.md"; G11H="$G11/handoff.md"
@@ -1110,7 +1110,7 @@ rc=0; o="$(OE_LEASE_ID="$GX" as_g3 bash "$BIN/oe-handoff" take -w "$W23" --board
 ck  "whoami が別の lease を指しても、take は自分の lease の付け替えが途中で止まっているので止まる（exit 1）" "1" "$rc"
 ckc "take は付け替えが途中で止まっていると出す" "$o" "途中で止まっています"
 rn as_g3 "$W23" gen12 "$G11B"
-ck  "打ち直しは戻す（exit 1・名前は gen11・記録は無い）" "1:gen11:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
+ck  "再実行は戻す（exit 1・名前は gen11・記録は無い）" "1:gen11:no" "$RC:$(lname "$LG"):$(yn "$GJ")"
 echo "  -- 席が既に自分の take は、ほかのワークスペースの lease の付け替えでは止まらない --"
 XJ="$W28X/.oe/.supervisor-rename-$GX.json"
 lib oe_supervisor_rename_journal create "$W28X" "$GX" "$(jq -cn --arg l "$GX" '{lease_id:$l, generation:1, nonce:"n28x", pid:1, phase:"copying", old_name:"other", new_name:"other2", board:"/nonexistent"}')" >/dev/null 2>&1 || true

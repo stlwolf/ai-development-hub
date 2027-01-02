@@ -75,7 +75,7 @@ elif [[ "$is_child" -eq 1 ]]; then
   role="child"
 fi
 
-# --- 出力（role があれば前置・改行は畳む・honest に空なら空行）---
+# --- 出力（role があれば前置・改行は空白に置き換える・honest に空なら空行）---
 label="${label//$'\n'/ }"
 label="${label//$'\r'/ }"
 if [[ -n "$role" && -n "$label" ]]; then

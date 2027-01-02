@@ -8,13 +8,13 @@ set -uo pipefail
 # test_oe_recover.sh — bin/oe-recover（#355・統括が応答しないときの復帰）の検証
 #
 # plan のテスト T-1〜T-8・T-11〜T-13 を見る（T-9・T-10 は test_delegate_send.sh と test_oe_vitals.sh）。
-#   T-1  落ち方 a: binding が自分なら張り替えず、2回打っても同じ結果
-#   T-2  落ち方 b: 張り替え（rebinds）・board（復帰の註）・registry（自分と子）・event。子の lease は書き換えない
+#   T-1  落ち方 a: binding が自分なら更新せず、2回実行しても同じ結果
+#   T-2  落ち方 b: 更新（rebinds）・board（復帰の註）・registry（自分と子）・event。子の lease は書き換えない
 #   T-3  前の binding が生きている・分からないときは何も書かずに止まり、案内が3つに分かれる（H1 の3つの節）
-#   T-4  張り替えのあと止まった状態から、別のプロセスで打ち直すと続きをやる
+#   T-4  更新のあと止まった状態から、別のプロセスでもう一度実行すると続きをやる
 #   T-5  同じ lease の復帰が走っているときは止まる（復帰のロック）
 #   T-6  復帰のあとの計画的な交代で、前の generation の binding が復帰した会話になる
-#   T-7  退任した generation・workspace の不一致・--lease の owner の確かめ
+#   T-7  退任した generation・workspace の不一致・--lease の owner の確認
 #   T-8  hint は生きていない lease だけに resume のコマンドを出し、何も書かない
 #   T-11 途中で binding がほかに移ると、それより後を書かずに止まる
 #   T-12 tmux を起こし直した状態で、子が先・親があと・孫ありでも registry が lease と一致する
@@ -35,7 +35,7 @@ _TMP_DIR="$(mktemp -d)"
 source "$SCRIPT_DIR/lib/exit-guard.sh"
 trap 'oe_test_save_rc "$?"; rm -rf "$_TMP_DIR"; oe_test_exit' EXIT
 START_MARK="$_TMP_DIR/.start-mark"; : > "$START_MARK"
-# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb を入口 bin/oe 越しの呼び出しに差し替える（既定では何も変えない）。
+# #605 の T-9: OE_TEST_VIA_ENTRY=1 のときだけ、verb をbin/oe 経由の呼び出しに差し替える（既定では何も変えない）。
 # shellcheck source=fixtures/via-entry.sh
 . "$SCRIPT_DIR/fixtures/via-entry.sh"
 VERB="$(via_entry_verb "$VERB" "$_TMP_DIR")"
@@ -43,7 +43,7 @@ REAL_HOME="${HOME:-}"
 export HOME="$_TMP_DIR/home"; mkdir -p "$HOME"
 unset TMUX_PANE PARENT_TMUX_PANE CLAUDE_PID CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OE_LEASE_ID OE_GENERATION OE_BOARD_FILE 2>/dev/null || true
 
-# --- 偽の道具。足がかりの oe-tree も偽の bin に置き、~/bin を PATH から外す ---
+# --- 偽のツール。足がかりの oe-tree も偽の bin に置き、~/bin を PATH から外す ---
 FAKE="$_TMP_DIR/bin"; mkdir -p "$FAKE"
 PS_TABLE="$_TMP_DIR/ps.table"   # pid|lstart|comm|tty|tpgid
 PANES="$_TMP_DIR/panes"         # "%N /dev/ttysNNN"
@@ -180,14 +180,14 @@ ck "前の binding を rebinds に残した" "1:101" "$(jq -r '.generations[0].r
 ck "generation は進まない" "1:1" "$(jq -r '"\(.current_generation):\(.generations|length)"' "$OE_LEASE_DIR/$SUP.json")"
 ck "lease の記録は検査を通る" "0" "$("$VALIDATE" "$OE_LEASE_DIR/$SUP.json" >/dev/null 2>&1; echo $?)"
 ck "board は自分を指す" "%2" "$(bash -c ". '$PROJECT_DIR/lib/seat.sh'; oe_seat_resolve '$BOARD'")"
-ckc "board に復帰の註" "$(cat "$BOARD")" "前のペイン \`%1\` は応答なし・復帰で張り替え"
+ckc "board に復帰の註" "$(cat "$BOARD")" "前のペイン \`%1\` は応答なし・復帰で書き換え"
 ck "registry: 自分は root" "" "$(reg_parent %2)"
 ck "registry: 子の親は自分" "%2" "$(reg_parent %3)"
 ck "子の lease の記録は書き換わらない" "$CH_BEFORE" "$(cat "$OE_LEASE_DIR/$CH.json")"
 ck "孫の lease の記録も書き換わらない" "$GC_BEFORE" "$(cat "$OE_LEASE_DIR/$GC.json")"
 ckc "古い子の一覧" "$OUT" "古い子 #7 old（%4）"
 ckc "古い子へ送るコマンド" "$OUT" "oe send %4"
-ckc "送れなかった送信を畳んで出す" "$OUT" "#9 child（lease ${CH}）: 2 回"
+ckc "送れなかった送信をまとめて出す" "$OUT" "#9 child（lease ${CH}）: 2 回"
 ckc "要照合と名乗る" "$OUT" "要照合"
 ckc "時刻で絞った報告のファイル" "$OUT" "report-9.md"
 ckc "検算: oe tree の行が alive" "$OUT" "oe tree --lease の自分の行は alive"
@@ -208,11 +208,11 @@ kill_pid 101
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 nck "送れた記録が無ければ印を付けない" "$OUT" "あとで送れた記録あり"
 
-echo "=== T-1 打ち直し（binding はもう自分）==="
+echo "=== T-1 再実行（binding はもう自分）==="
 BOARD_AFTER="$(cat "$BOARD")"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "終了コードは 0" "0" "$RC"
-ckc "張り替えは要らないと言う" "$OUT" "いまの binding はもう自分です"
+ckc "更新は要らないと言う" "$OUT" "いまの binding はもう自分です"
 ck "rebinds は増えない" "1" "$(jq -r '.generations[0].rebinds | length' "$OE_LEASE_DIR/$SUP.json")"
 ck "board は変わらない" "$BOARD_AFTER" "$(cat "$BOARD")"
 
@@ -248,10 +248,10 @@ three_sections "T-3 生きているか分からない"
 nck "閉じるコマンドを出さない" "$OUT" "kill-pane"
 nck "kill のコマンドも出さない" "$OUT" "が kill 101"
 
-echo "=== T-4 張り替えたあと止まった状態から、別のプロセスで打ち直す ==="
+echo "=== T-4 更新したあと止まった状態から、別のプロセスでもう一度実行する ==="
 setup restart
 kill_pid 101
-( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_claim "$SUP" "$(oe_lease_epoch "$SUP")" 201 "$S2" claude sid-sup )   # 前の復帰は張り替えただけで止まった
+( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_claim "$SUP" "$(oe_lease_epoch "$SUP")" 201 "$S2" claude sid-sup )   # 前の復帰は更新しただけで止まった
 kill_pid 201
 printf '%s\n' "701|$S6|claude|ttys002|701" >> "$PS_TABLE"
 run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=701 CLAUDE_CODE_SESSION_ID=sid-sup "$VERB" -w "$WS" --board "$BOARD"
@@ -322,12 +322,12 @@ run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_SESS
 ck "lease が決まらなければ止まる" "1" "$RC"
 ckc "hint を案内する" "$OUT" "oe recover hint"
 run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_SESSION_ID=sid-new "$VERB" -w "$WS" --board "$BOARD" --lease "$SUP"
-ck "--lease で統括なら owner の確かめを求める" "1:101" "$RC:$(lease_pid "$SUP")"
+ck "--lease で統括なら owner の確認を求める" "1:101" "$RC:$(lease_pid "$SUP")"
 ckc "--owner-confirmed を案内する" "$OUT" "--owner-confirmed"
 run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_SESSION_ID=sid-new "$VERB" -w "$_TMP_DIR" --board "$BOARD" --lease "$SUP" --owner-confirmed
 ck "workspace が違えば止まる" "1:101" "$RC:$(lease_pid "$SUP")"
 run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%2 CLAUDE_PID=201 CLAUDE_CODE_SESSION_ID=sid-new "$VERB" -w "$WS" --board "$BOARD" --lease "$SUP" --owner-confirmed
-ck "owner が確かめれば張り替える" "201" "$(lease_pid "$SUP")"
+ck "owner が確かめれば更新する" "201" "$(lease_pid "$SUP")"
 
 echo "=== T-8 hint ==="
 setup hint
@@ -359,7 +359,7 @@ echo "=== T-8b #562 T-7: agent が codex の lease には codex の resume の1�
   printf '%s\n' "$CX" > "$_TMP_DIR/case-hint/cx" )
 read -r CX < "$_TMP_DIR/case-hint/cx"
 run "$VERB" hint -w "$WS" --all
-# codex の1行は printf %q で引用するので、文字列の形は bash の版とロケールで変わる（#774）。
+# codex の1行は printf %q で引用するので、文字列の形は bash のバージョンとロケールで変わる（#774）。
 # bash 3.2 と、UTF-8 でないロケールの bash 5 は、ASCII でない文字を含む引数を $'…' で囲む。
 # そこで文字列では比べず、1行をシェルで評価して、codex に届く環境と引数を比べる。
 # cd と codex は関数に差し替え、実物は何も起こさない。
@@ -432,7 +432,7 @@ ckc "誤った会話での復帰にも次の手順を出す" "$OUT" "oe recover 
 printf '%s\n' "601|$S6|codex|ttys007|601" >> "$PS_TABLE"
 printf '%s\n' "%7 /dev/ttys007" >> "$PANES"
 codex_child 601 thread-main %7 "$LVERB" bind "$CX" -w "$CX_WS"
-ck "旧プロセスが生きていれば張り替えない" "5:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
+ck "旧プロセスが生きていれば更新しない" "5:$SNAP" "$RC:$(cat "$OE_LEASE_DIR/$CX.json")"
 awk -F '|' '$1 != 501' "$PS_TABLE" > "$PS_TABLE.next"; mv "$PS_TABLE.next" "$PS_TABLE"
 run "$VERB" hint -w "$WS" --all
 ckc "落ちた Codex の会話 ID で resume を案内する" "$OUT" "resume thread-main"
@@ -495,7 +495,7 @@ ck "event は complete=false" "false" "$(grep '"supervisor_recovery"' "$OE_EVENT
 echo "=== T-12 tmux を起こし直した（子が先・親があと・孫あり）==="
 setup restart-all
 kill_pid 101
-# 子が先に打つ。親（統括）はまだ復帰していないので、自分の行は書けない。
+# 子が先に実行する。親（統括）はまだ復帰していないので、自分の行は書けない。
 run env TMUX="/tmp/fake-sock,900,0" TMUX_PANE=%3 CLAUDE_PID=301 CLAUDE_CODE_SESSION_ID=sid-child "$VERB" -w "$_TMP_DIR/case-restart-all/cws"
 ck "子が先: 終了コードは 1" "1" "$RC"
 ckc "親を待つと言う" "$OUT" "親（統括）が復帰したあと"
@@ -514,14 +514,14 @@ kill_pid 101
 run as_sup "$VERB" -w "$WS"
 ck "終了コードは 1" "1" "$RC"
 ckc "board の場所を案内する" "$OUT" "oe recover --board"
-ck "張り替えはした" "201" "$(lease_pid "$SUP")"
+ck "更新はした" "201" "$(lease_pid "$SUP")"
 ck "registry は書いた" "%2" "$(reg_parent %3)"
 ck "event の undone に board" "board" "$(grep '"supervisor_recovery"' "$OE_EVENT_DIR/oe-events.jsonl" | tail -1 | jq -r '.undone | join(",")')"
 setup board-ro
 kill_pid 101
 chmod 444 "$BOARD"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
-ck "board が書けない: 終了コードは 1・張り替えはする" "1:201" "$RC:$(lease_pid "$SUP")"
+ck "board が書けない: 終了コードは 1・更新はする" "1:201" "$RC:$(lease_pid "$SUP")"
 ckc "board が書けないと言う" "$OUT" "を読めないか書けません"
 ck "board が書けない: registry は書いた" "%2" "$(reg_parent %3)"
 ck "board が書けない: board は変わらない" "%1" "$(bash -c ". '$PROJECT_DIR/lib/seat.sh'; oe_seat_resolve '$BOARD'")"
@@ -530,7 +530,7 @@ setup board-noline
 kill_pid 101
 printf '%s\n' "# board" "現統括の行が無い本文" > "$BOARD"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
-ck "現統括の行が無い: 終了コードは 1・張り替えはする" "1:201" "$RC:$(lease_pid "$SUP")"
+ck "現統括の行が無い: 終了コードは 1・更新はする" "1:201" "$RC:$(lease_pid "$SUP")"
 ckc "現統括の行が無いと言う" "$OUT" "「現統括:」の行か、その行のペインが見つかりません"
 ckc "行を足す案内を出す" "$OUT" "現統括: \`%2\`"
 ck "現統括の行が無い: registry は書いた" "%2" "$(reg_parent %3)"
@@ -544,12 +544,12 @@ BEFORE="$(cat "$BOARD")"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "名前の無い統括の席の宣言は書き換えない" "$BEFORE" "$(cat "$BOARD")"
 ckc "席の宣言が合わないと言う" "$OUT" "この lease（${SUP}）の統括の席の宣言ではありません"
-ckc "自分の席の宣言で打ち直す案内を出す" "$OUT" ".oe/supervisors/<名前>/"
-ck "lease の binding は張り替える（席の宣言とは別の工程）" "201" "$(lease_pid "$SUP")"
+ckc "自分の席の宣言でもう一度実行する案内を出す" "$OUT" ".oe/supervisors/<名前>/"
+ck "lease の binding は更新する（席の宣言とは別の工程）" "201" "$(lease_pid "$SUP")"
 BB="$WS/.oe/supervisors/beta/START-HERE.md"; mkdir -p "$(dirname "$BB")"
 printf '%s\n' "# board" "- 現統括: \`%1\`（統括5代目・鮮度: 2026-11-07）" "本文" > "$BB"
 run as_sup "$VERB" -w "$WS" --board "$BB"
-ckc "名前のある統括の席の宣言なら張り替える" "$(cat "$BB")" "現統括: \`%2\`"
+ckc "名前のある統括の席の宣言なら書き換える" "$(cat "$BB")" "現統括: \`%2\`"
 ck "復帰の登記の label は cockpit <名前>（名前を落とさない・実装SO の指摘）" "cockpit beta" "$(jq -r '.label' "$OE_DELEGATE_STATE_DIR/900__2.json" 2>/dev/null)"
 run "$VERB" hint -w "$WS"
 ckc "hint は統括の名前を見出しに出す" "$OUT" "cockpit beta（supervisor"
@@ -571,7 +571,7 @@ GM="$( . "$PROJECT_DIR/lib/lease.sh"; oe_lease_create supervisor cockpit "$WS" "
 ck "T-15: 前置き: 同じワークスペースに名前のある統括の lease がある" "gamma" "$(jq -r '.supervisor_name' "$OE_LEASE_DIR/$GM.json")"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "T-15: 終了コードは変わらない（0）" "0" "$RC"
-ck "T-15: binding は自分に張り替える" "201" "$(lease_pid "$SUP")"
+ck "T-15: binding は自分に更新する" "201" "$(lease_pid "$SUP")"
 ckc "T-15: 名前を付ける案内を診断として出す" "$OUT" "診断: このワークスペースでは統括に名前が要ります（同じワークスペースに名前のある統括「gamma」がいます）"
 ckc "T-15: 診断は oe register rename を案内する" "$OUT" "oe register rename --name"
 ck "T-15: 診断はいまの状況の節に出す（書いたもの・書かなかったものの節より前）" "1" "$(a="$(printf '%s\n' "$OUT" | grep -n '診断: このワークスペースでは' | head -1 | cut -d: -f1)"; b="$(printf '%s\n' "$OUT" | grep -n -- '--- 書いたもの・書かなかったもの ---' | head -1 | cut -d: -f1)"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo 1 || echo 0)"
@@ -596,12 +596,12 @@ jset copying
 BEFORE="$(cat "$BOARD")"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "T-16 stopped: exit 1" "1" "$RC"
-ck "T-16 stopped: binding は自分に張り替える（同じ会話で付け替えを打ち直せる）" "201" "$(lease_pid "$SUP")"
+ck "T-16 stopped: binding は自分に更新する（同じ会話で付け替えをもう一度実行できる）" "201" "$(lease_pid "$SUP")"
 ck "T-16 stopped: 席の宣言は書き換えない" "$BEFORE" "$(cat "$BOARD")"
 ck "T-16 stopped: 登記は書かない" "no" "$(has_reg %2)"
 ckc "T-16 stopped: 途中で止まった付け替えを出す" "$OUT" "統括の名前の付け替え（名前なし から engine へ）が途中で止まっています（lease ${SUP}・段 copying）"
-ckc "T-16 stopped: 戻すか終えるコマンドを出す" "$OUT" "oe register rename --name engine --board ${BOARD} を打つと"
-ckc "T-16 stopped: そのあと出たパスの席の宣言で打ち直すよう出す" "$OUT" "出たパスの席の宣言を --board に渡して oe recover をもう一度打ちます"
+ckc "T-16 stopped: 戻すか終えるコマンドを出す" "$OUT" "oe register rename --name engine --board ${BOARD} を実行すると"
+ckc "T-16 stopped: そのあと出たパスの席の宣言でもう一度実行するよう出す" "$OUT" "出たパスの席の宣言を --board に渡して oe recover をもう一度打ちます"
 ckc "T-16 stopped: 済んでいない工程に rename を入れる" "$OUT" "board と registry（統括の名前の付け替えが途中なので書かない）"
 three_sections "T-16 stopped"
 jset committed
@@ -614,7 +614,7 @@ jset copying
 hold_bg "$_TMP_DIR/rn-run.ready"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "T-16 running: exit 1" "1" "$RC"
-ck "T-16 running: binding を張り替えない" "101" "$(lease_pid "$SUP")"
+ck "T-16 running: binding を更新しない" "101" "$(lease_pid "$SUP")"
 ck "T-16 running: 登記は書かない" "no" "$(has_reg %2)"
 ckc "T-16 running: 走っていると出す" "$OUT" "統括の名前の付け替えが走っています（lease ${SUP}"
 ckc "T-16 running: 何も書いていないと出す" "$OUT" "何も書いていません（binding も張り替えていません）"
@@ -629,7 +629,7 @@ ck "T-16 running: ロックが外れて記録も無ければ、いつもの復�
 setup rn-unk; kill_pid 101
 printf 'not json' > "$WS/.oe/.supervisor-rename-$SUP.json"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
-ck "T-16 unknown: 読めない記録では exit 1 で binding を張り替えない" "1:101" "$RC:$(lease_pid "$SUP")"
+ck "T-16 unknown: 読めない記録では exit 1 で binding を更新しない" "1:101" "$RC:$(lease_pid "$SUP")"
 ckc "T-16 unknown: 記録を確かめるコマンドを出す" "$OUT" "jq . $WS/.oe/.supervisor-rename-$SUP.json"
 
 setup rn-closed; kill_pid 101
@@ -637,7 +637,7 @@ jset closed
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "T-16 closed: 止まらない（exit 0）" "0" "$RC"
 ckc "T-16 closed: 表示の反映が済んでいないと診断を出す" "$OUT" "診断: 統括の名前の付け替え（名前なし から engine へ）のあと、表示の反映（セッション名と登記の label）が済んでいません"
-ckc "T-16 closed: 席の宣言は張り替える" "$(cat "$BOARD")" "現統括: \`%2\`"
+ckc "T-16 closed: 席の宣言は書き換える" "$(cat "$BOARD")" "現統括: \`%2\`"
 
 setup rn-moved; kill_pid 101
 jq '.supervisor_name = "engine"' "$OE_LEASE_DIR/$SUP.json" > "$OE_LEASE_DIR/$SUP.json.tmp" && mv "$OE_LEASE_DIR/$SUP.json.tmp" "$OE_LEASE_DIR/$SUP.json"
@@ -648,7 +648,7 @@ BEFORE="$(cat "$BOARD")"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
 ck "T-16 moved: 閉じた置き場の席の宣言は書き換えない" "$BEFORE" "$(cat "$BOARD")"
 ckc "T-16 moved: 新しい席の宣言のパスを出す" "$OUT" "board（${BOARD}）は、統括の名前の付け替えで移りました。新しい席の宣言は ${NB} です。"
-ckc "T-16 moved: 新しいパスで打ち直すよう出す" "$OUT" "oe recover --board ${NB} をもう一度打ちます"
+ckc "T-16 moved: 新しいパスでもう一度実行するよう出す" "$OUT" "oe recover --board ${NB} をもう一度打ちます"
 ck "T-16 moved: exit 1（済んでいない工程が残る）" "1" "$RC"
 rm -f "$BOARD"
 run as_sup "$VERB" -w "$WS" --board "$BOARD"
@@ -657,7 +657,7 @@ ck "T-16 moved: 古いパスに席の宣言を作り直さない" "no" "$([ -e "
 mkdir -p "$(dirname "$NB")"; printf '%s\n' "# board" "- 現統括: \`%1\`（統括23代目・鮮度: 2026-11-07）" "本文" > "$NB"
 run as_sup "$VERB" -w "$WS" --board "$NB"
 ck "T-16 moved: 新しい席の宣言を渡せば通る" "0" "$RC"
-ckc "T-16 moved: 新しい席の宣言を張り替える" "$(cat "$NB")" "現統括: \`%2\`"
+ckc "T-16 moved: 新しい席の宣言を書き換える" "$(cat "$NB")" "現統括: \`%2\`"
 
 echo "=== 本物に届く経路が無い ==="
 ck "偽の ps と tmux が呼ばれた" "1" "$([ -s "$CALLS" ] && echo 1 || echo 0)"
@@ -666,8 +666,8 @@ if [ -n "$REAL_HOME" ]; then
 fi
 
 if [ "${OE_TEST_VIA_ENTRY:-}" = "1" ]; then
-  echo "=== 入口越しに呼んだ（#605 の T-9） ==="
-  ck "verb を入口越しに呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
+  echo "=== oe 経由で呼んだ（#605 の T-9） ==="
+  ck "verb を oe 経由で呼んだ回数が0でない" "1" "$([ "$(via_entry_count "$_TMP_DIR")" -gt 0 ] && echo 1 || echo 0)"
 fi
 
 echo ""

@@ -119,14 +119,14 @@ OE_EVENT_LOG=0 oe_event_child_spawned "%59" "%66" "#206 impl"
 OE_EVENT_LOG=0 oe_event_message_sent "%59" "%66" "x" "none"
 ck "no write when off" "0" "$(nlines)"
 
-echo "[8] label 内の改行（JSON 文字列内エスケープ）は焼く前に畳む（行境界の偽造防止）"
+echo "[8] label 内の改行（JSON 文字列内エスケープ）は焼く前に空白に置き換える（行境界の偽造防止）"
 reset_events
 printf '%s' '{"name":"#206\ninbox"}' > "$OE_PANE_ISSUE_DIR/$(keyfor %59)"  # JSON 内 escape \n
 oe_event_child_spawned "%59" "%66" "#206 impl"
 ck "1 physical line" "1" "$(nlines)"
 ck "label folded"    "#206 inbox" "$(last | jq -r .from.label)"
 
-echo "[8b] label 内 TAB/US も畳む（_oe_event_ident の US 区切り内部プロトコルを守る・実装SO cursor 指摘）"
+echo "[8b] label 内 TAB/US も空白に置き換える（_oe_event_ident の US 区切り内部プロトコルを守る・実装SO cursor 指摘）"
 printf '%s' '{"name":"foo\tbar"}' > "$OE_PANE_ISSUE_DIR/$(keyfor %59)"  # JSON 文字列内の TAB
 IFS=$'\037' read -r _ _l _p < <(_oe_event_ident "%59") || true
 ck "tab folded in label"       "foo bar" "$_l"
@@ -310,7 +310,7 @@ ck "壊れた nonce でも message_sent は残る" "message_sent" "$(last | jq -
 
 echo "[22] #299 P1: prompt_received は report_received と別イベント（意味を継がない）"
 # [16] が registry GC を模擬して spawn entry を消しているので、role 解決を見る本ブロックでは
-# fixture を張り直す（緩めるのでなく前提を戻す）。
+# fixture を作り直す（緩めるのでなく前提を戻す）。
 jq -cn '{pane:"%66",label:"#206 impl",workspace:"/w",parent_pane:"%59",role:"child"}' \
   > "$OE_DELEGATE_STATE_DIR/$(keyfor %66).json"
 reset_events
@@ -331,17 +331,17 @@ echo "[23] #299 P1: nonce 無し/壊れは emit しない（無しは無音・�
 reset_events
 _err="$(oe_event_prompt_received "%66" "%59" "" 2>&1 >/dev/null)"
 ck "nonce 無しは emit しない" "0" "$(nlines)"
-ck "nonce 無しは無音（人の手打ちで stderr を鳴らさない）" "" "$_err"
+ck "nonce 無しは無音（人が手で入力したときに stderr を鳴らさない）" "" "$_err"
 _err="$(oe_event_prompt_received "%66" "%59" "not-a-ulid" 2>&1 >/dev/null)"
 ck "壊れた nonce は emit しない" "0" "$(nlines)"
 ck "壊れた nonce は warn を出す" "1" "$(printf '%s' "$_err" | grep -c 'ULID の形ではない')"
 
-echo "[24] #299 P1: 同じ nonce の重複は write 側で潰さない（append-only を保つ・畳むのは read 側）"
+echo "[24] #299 P1: 同じ nonce の重複は write 側で潰さない（append-only を保つ・1件にまとめるのは read 側）"
 reset_events
 oe_event_prompt_received "%66" "%59" "$NONCE_OK"
 oe_event_prompt_received "%66" "%59" "$NONCE_OK"
 ck "2 行とも追記される" "2" "$(nlines)"
-ck "read 側で畳めば受領は 1 件" "1" \
+ck "read 側でまとめれば受領は 1 件" "1" \
   "$(jq -rs '[.[] | select(.type=="prompt_received") | .nonce] | unique | length' "$EVENTS")"
 
 echo "=== RESULT: pass=${PASS} fail=${FAIL} ==="

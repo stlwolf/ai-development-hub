@@ -36,7 +36,7 @@
           "session_ids": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" }, "uniqueItems": true, "description": "この generation の会話の session_id。登録するのは本人の verb だけ（DJ-18）。開いた lease のあいだで重ならない" },
           "rebinds": {
             "type": "array",
-            "description": "#355: 同じ generation の中で binding を別のプロセスに張り替えたとき、張り替える前の binding を張り替えと同じ1回の書き込みで足していく並び（古い順）。張り替えが無ければ項目ごと無い",
+            "description": "#355: 同じ generation の中で binding を別のプロセスに更新したとき、更新する前の binding を更新と同じ1回の書き込みで足していく並び（古い順）。更新が無ければ項目ごと無い",
             "items": {
               "type": "object",
               "required": ["pid", "started", "comm", "bound_at", "replaced_at"],
@@ -66,7 +66,7 @@
           "inherited_claim_sha256": {
             "type": "string",
             "pattern": "^([0-9a-f]{64})?$",
-            "description": "#495: この generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の sha256。1つの generation で1度だけ書く。後継の retire が、いまの節と同じなら前任が申告を書いていないと読んで閉じない。空の文字列は、この仕組みの無い版で書いた退任の申告を消した印（いまの節が引き継いだものか分からないので、控え直さず、比べもしない）。どちらも無い generation は項目ごと無い"
+            "description": "#495: この generation が初めて prepare を実行したときの、引き継ぎ文書の自己申告の節の sha256。1つの generation で1度だけ書く。後継の retire が、いまの節と同じなら前任が申告を書いていないと読んで閉じない。空の文字列は、この仕組みの無いバージョンで書いた退任の申告を消した印（いまの節が引き継いだものか分からないので、控え直さず、比べもしない）。どちらも無い generation は項目ごと無い"
           },
           "binding": {
             "oneOf": [

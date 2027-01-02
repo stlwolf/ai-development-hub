@@ -94,7 +94,7 @@ assert_eq "kvs not created" "false" "$( [[ -f "${OE_STATE_DIR}/${sid}.state.json
 
 # ---- Layer 2: oe_capture_cli (entry validation) ----
 echo ""
-echo "=== oe_capture_cli (入口バリデーション) ==="
+echo "=== oe_capture_cli (引数のバリデーション) ==="
 
 echo "-- pane_id 先頭ゼロ '07' → exit 2 --"
 rc=0; oe_capture_cli 07 >/dev/null 2>&1 || rc=$?

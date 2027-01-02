@@ -48,7 +48,7 @@ export OE_LAUNCHCTL="$FAKE_LC"
 export OE_LJ_RETRY_SLEEP=0
 unset OE_VITALS_PLIST_TEMPLATE 2>/dev/null || true
 
-# 1つの場合の足場: 一時ディレクトリの HOME・偽物の launchctl の状態・入口 ~/bin/oe・wez の stub。
+# 1つの場合の足場: 一時ディレクトリの HOME・偽物の launchctl の状態・~/bin/oe・wez の stub。
 setup() { # setup <name>
   C="$_TMP/$1"; FH="$C/home"; mkdir -p "$FH/bin" "$C/lc" "$C/lease"
   ln -s "$PROJECT_DIR/bin/oe" "$FH/bin/oe"

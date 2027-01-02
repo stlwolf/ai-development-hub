@@ -153,7 +153,7 @@ wez() {
 }
 
 # 非数値 timeout（"abc"）でクラッシュしないこと。set -e 下で関数がクラッシュすれば
-# このサブシェルは非 0 で落ち、wait_rc に拾われる。
+# このサブシェルは非 0 で落ち、wait_rc が受け取る。
 wait_rc=0
 ( oe_board_wait_ready "777" "abc" ) >/dev/null 2>&1 || wait_rc=$?
 assert_eq "非数値 timeout でクラッシュしない（return 0）" "0" "$wait_rc"

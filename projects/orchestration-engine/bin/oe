@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# oe — engine の入口。`oe <verb> [引数...]` で、同じディレクトリの oe-<verb> を exec する（#605）
+# oe — engine のコマンド。`oe <verb> [引数...]` で、同じディレクトリの oe-<verb> を exec する（#605）
 #
 # usage:
 #   oe <verb> [引数...]     同じディレクトリの oe-<verb> を、引数をそのままにして exec する
 #   oe -h | --help | help   使い方と verb の一覧を標準出力に出す（1行目は engine の bin/ の実体のパス）
 #   oe                      使い方と verb の一覧を標準エラーに出す（exit 2）
 #
-#   verb の使い方は `oe <verb> --help` で見る（入口は --help を verb へそのまま渡す）。
+#   verb の使い方は `oe <verb> --help` で見る（oe は --help を verb へそのまま渡す）。
 #   1サイクルの自律オーケストレーションの本体は `oe run`（bin/oe-run）である。
 #
 # 設計の正本は projects/orchestration-engine/docs/plans/2026-11-09-plan-605-single-entry-command.md（DJ-3・DJ-4）。
@@ -17,15 +17,15 @@
 # - 振り分け先は、解いたディレクトリの oe-<verb> だけを見る。PATH は探さず、書き換えない。
 # - 振り分けは exec で行う。プロセスが1段も増えないので、引数・標準入出力・終了コード・シグナル・環境変数は
 #   verb と呼び出し元の間で直に受け渡される（lease の本人確認は CLAUDE_PID とペインの前面のプロセスで行う）。
-# - verb の一覧は固定で持たない。oe-<verb> のファイルを足せば、入口を触らずに呼べる。名前 help だけは入口の
+# - verb の一覧は固定で持たない。oe-<verb> のファイルを足せば、oe を変えずに呼べる。名前 help だけは oe の
 #   help に使うので verb の候補にしない（oe-help を置いても一覧に出さず、呼べない）。
-# - 入口の判断（場所を解く・名前を確かめる・help を出す）は、すべてサブシェルの中で行う。本体のシェルでは
-#   変数に何も代入せずに exec する。呼び出し元が export した同名の変数（dir・verb など）を入口が書き換えて
+# - oe の判断（場所を解く・名前を確かめる・help を出す）は、すべてサブシェルの中で行う。本体のシェルでは
+#   変数に何も代入せずに exec する。呼び出し元が export した同名の変数（dir・verb など）を oe が書き換えて
 #   verb に渡すことがないようにするためである（実装SO の指摘 1。bash の local は export の属性を引き継ぐ）。
 #
-# exit: verb の終了コードのまま / 2 呼び方の誤り・Codex の sandbox の中で呼ばれた / 127 その verb が無い / 1 入口が自分の場所を解けない
+# exit: verb の終了コードのまま / 2 呼び方の誤り・Codex の sandbox の中で呼ばれた / 127 その verb が無い / 1 oe が自分の場所を解けない
 #
-# 差し替えの口（テスト用）: OE_ENTRY_LINK_LIMIT（symlink をたどる段の上限・既定 40）
+# 差し替え用の環境変数（テスト用）: OE_ENTRY_LINK_LIMIT（symlink をたどる段の上限・既定 40）
 
 set -uo pipefail
 
@@ -34,9 +34,9 @@ oe_entry_err() { printf 'oe: %s\n' "$1" >&2; }
 # Codex の sandbox の中で呼ばれたら、何もせずに止める（#562 の H10）。Codex は、つないだコマンドのすべての部分が
 # allow の規則に当たるときだけ sandbox の外で走らせるので、`mkdir … && oe send …` の oe は sandbox の中で走る。
 # 中では親の本人確認に使う ps が動かず、`--to-parent` が届かない。Codex は sandbox の中のコマンドに
-# CODEX_SANDBOX（macOS では seatbelt）を入れるので、それを見て、単独で打ち直す道を返す。変数には代入しない。
+# CODEX_SANDBOX（macOS では seatbelt）を入れるので、それを見て、単独で実行し直す方法を返す。変数には代入しない。
 if [ -n "${CODEX_SANDBOX:-}" ]; then
-  oe_entry_err "Codex の sandbox の中で呼ばれたので、何もせずに止めます（CODEX_SANDBOX=${CODEX_SANDBOX}）。oe で始まる1つのコマンドとして、ほかのコマンドとつながずに打ち直してください（単独なら規則で sandbox の外で走ります）"
+  oe_entry_err "Codex の sandbox の中で呼ばれたので、何もせずに止めます（CODEX_SANDBOX=${CODEX_SANDBOX}）。oe で始まる1つのコマンドとして、ほかのコマンドとつながずに実行し直してください（単独なら規則で sandbox の外で走ります）"
   exit 2
 fi
 
@@ -115,10 +115,10 @@ oe_entry_help() {
   oe_entry_list "$dir"
   printf '\n'
   printf 'verb の使い方は oe <verb> --help で見ます。\n'
-  printf 'exit: verb の終了コードのまま / 2 呼び方の誤り / 127 その verb が無い / 1 入口が自分の場所を解けない\n'
+  printf 'exit: verb の終了コードのまま / 2 呼び方の誤り / 127 その verb が無い / 1 oe が自分の場所を解けない\n'
 }
 
-# 入口の判断をすべて行うサブシェル。終わり方で本体のシェルに伝える。
+# oe の判断をすべて行うサブシェル。終わり方で本体のシェルに伝える。
 #   0   振り分けてよい（本体のシェルが exec する）
 #   100 help を出し終えた（本体のシェルは 0 で終わる）
 #   それ以外  その終了コードで終わる（誤りの文はここで出し終えている）
@@ -156,7 +156,7 @@ oe_entry_check() (
   case "$verb" in
     oe-*)
       if oe_entry_is_verb "$dir" "${verb#oe-}"; then
-        oe_entry_err "前置きの oe- は付けません。oe ${verb#oe-} と打ちます"
+        oe_entry_err "前置きの oe- は付けません。oe ${verb#oe-} と入力します"
       fi
       ;;
   esac

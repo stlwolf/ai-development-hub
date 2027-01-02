@@ -19,15 +19,15 @@ OE_SANITIZE_MAX_CP="${OE_SANITIZE_MAX_CP:-4000}"
 
 # oe_sanitize_conversation <text>
 #   会話到達面へ載せる前の無害化結果を stdout へ返す。段階（順序に意味あり）:
-#     1. ANSI/CSI エスケープ列の除去（ESC 起点。cntrl 畳みより前＝ESC を潰す前に列ごと消す）
+#     1. ANSI/CSI エスケープ列の除去（ESC 起点。cntrl の置き換えより前＝ESC を潰す前に列ごと消す）
 #     2. tool-call タグ列の neutralize: "<" 直後に空白を挿入し、tool-call トークンとして連続
 #        しない形へ壊す（DJ-2）。対象は open/close 両方かつ短形・antml 名前空間形の両方:
 #          <invoke / </invoke / <function_calls / </function_calls / <… / </antml…
 #        issue 列挙の <invoke・<function_calls・</antml に加え、observed の短形 open と実構文の
-#        名前空間形をまとめて捕捉する（実装SO cursor 指摘の under-capture を塞ぐ）。<div> 等は不介入。
+#        名前空間形をまとめて捕捉する（実装SO cursor 指摘の under-capture を防ぐ）。<div> 等は不介入。
 #     3. 行頭孤立トークン court の neutralize: 行全体が court の行のみ [court] へ（DJ-3）。
 #        mid-sentence / 複数語行 / 識別子（"The court ruled" 等）は不介入＝正当テキストの誤爆防止。
-#        cntrl 畳みより前＝行境界(\n)が生きているうちに (?m) で判定する。
+#        cntrl の置き換えより前＝行境界(\n)が生きているうちに (?m) で判定する。
 #     4. box-drawing（U+2500–257F）の除去。
 #     5. 残る制御文字を空白へ（[[:cntrl:]]: ESC/US/CR/TAB/NL/DEL 等）。read 側の US 区切り
 #        protocol 防御（oe-activity/oe-ack の同 gsub）とは層が別（こちらは write-time の無害化）。

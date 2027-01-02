@@ -20,39 +20,39 @@
 #                                          rebinds: [ { pid, started, comm, bound_at, replaced_at } ]（任意）,
 #                                          retire_declaration: { declared_at, expires_at, pid, started, handoff }（任意）,
 #                                          inherited_claim_sha256（任意） } ] }
-#   rebinds は、同じ generation の中で binding を別のプロセスに張り替えたときに、張り替える前の binding を
-#   張り替えと同じ1回の書き込みで足していく並びである（#355・復帰の verb が、張り替えたあとに止まっても
-#   前の binding を引けるようにするため）。張り替えが無ければ項目ごと無い。
+#   rebinds は、同じ generation の中で binding を別のプロセスに更新したときに、更新する前の binding を
+#   更新と同じ1回の書き込みで足していく並びである（#355・復帰の verb が、更新したあとに止まっても
+#   前の binding を引けるようにするため）。更新が無ければ項目ごと無い。
 #   supervisor_name（任意・#671）は、統括の lease に付けた統括の名前である。名前の無い統括の lease は項目ごと無い。
 #   名前の決まりは lib/supervisor-dir.sh、同じワークスペースの開いた統括の lease のあいだで名前を重ねない。
 #   retire_declaration（任意・#710）は退任の申告で、下の「退任の申告」の節の関数が書き・消し・読む。
-#   inherited_claim_sha256（任意・#495）は、その generation が初めて prepare を打ったときの、引き継ぎ文書の自己申告の節の
+#   inherited_claim_sha256（任意・#495）は、その generation が初めて prepare を実行したときの、引き継ぎ文書の自己申告の節の
 #   sha256（小文字の16進64桁）である。後継の retire が、いまの節と同じなら前任が申告を書いていないと読む。空の文字列は、
-#   この仕組みの無い版で prepare を打ってあった generation で打ち直した印で、いまの節が引き継いだものか分からない。
+#   この仕組みの無いバージョンで prepare を実行してあった generation で、もう一度実行した印で、いまの節が引き継いだものか分からない。
 #   控え直さず、比べもしない。
 #   型は schemas/oe-lease.schema.json、検査は scripts/validate-lease.sh。
 #
 # 書き込みの決まり（DJ-5・owner の答え Q72）:
 #   - 書き込みは lease ごとのロックの中で行い、epoch を比べてから書く。epoch が効くのは lease の記録への
 #     書き込みだけで、古い generation の送信やファイルの編集を止める fencing は入れない。
-#   - binding を張り替えてよいのは、前の binding が無いか、張り替える側が前の binding のプロセスそのものか、
+#   - binding を更新してよいのは、前の binding が無いか、更新する側が前の binding のプロセスそのものか、
 #     前の binding のプロセスが生きていないと機械で確かめられたときだけ。生きているか分からなければ断る。
 #   - session_id を正本に登録するのは本人だけで、自分の pid と開始時刻が binding と一致するときに限る（DJ-18）。
-#     1つの session_id は開いた lease の1か所にしか入れない。この確かめは、すべての lease に共通の1つの
+#     1つの session_id は開いた lease の1か所にしか入れない。この確認は、すべての lease に共通の1つの
 #     ロックの中で行う（lease ごとのロックでは、別々の lease への同時の登録を防げない）。
 #   - Codex は最初の会話を同じ generation の復帰と報告に使う（#653）。Claude の /clear 後の追加登録とは扱いが異なる。
 #   - 保証するのは「正本の binding が1つになる」までである。同じ会話の2つ目のプロセスが起きること自体は防がない。
 #
 # 置き場の env: OE_LEASE_DIR（既定 ~/.claude/state/oe-lease）
 # 退任の申告の期限の env: OE_LEASE_DECLARATION_TTL_SEC（秒・既定 7200・#710）
-# 差し替えの口（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
+# 差し替え用の環境変数（テスト用）: OE_LEASE_NOW_ISO・OE_LEASE_NOW_EPOCH・OE_LEASE_LOCK_RETRY・OE_LEASE_LOCK_STALE_MIN
 #   OE_LEASE_NOW_EPOCH は、置き場が既定（HOME の下）のときは効かない（#710。本物の環境に残っても、退任の申告の期限と
 #   gc は実際の時刻で決まる）。既定かは、いまの置き場が、読み込んだときに既定として選んだ置き場か、いまの HOME の下の
 #   既定と同じディレクトリか（末尾の / や symlink の別表記も同じと読む）で決める。
 #
 # 戻り値の決まり（関数に共通）:
 #   0 成功 / 1 対象が無い・何もしなかった / 2 呼び方の誤り・前提の不足 / 3 epoch が合わない（取り合いに負けた）
-#   4 ロックが取れない / 5 張り替えを断った（前の binding が生きている・分からない・本人でない）
+#   4 ロックが取れない / 5 更新を断った（前の binding が生きている・分からない・本人でない）
 #   6 エージェント名が無効か、Codex の会話 ID が lease と不一致 / 7 lease が閉じている・generation が退任している / 8 session_id がほかの lease にある
 #   11 統括の名前が使えない（同じワークスペースの開いた統括の lease が同じ名前を持つ・名前のフォルダが予約している・#671）
 #   12 有効な退任の申告が無い・退任の申告の引き継ぎ文書が渡されたパスと違う（oe_lease_advance の planned・#710）
@@ -178,7 +178,7 @@ _oe_lease_write() {
 
 # _oe_lease_rename_guard <lease_id> <読んだ記録> — lease のロックの中で呼ぶ（#727）。
 #   その lease の付け替えの記録があり、付け替えが走っていれば（記録の横のロックが取れない）13、確かめられなければ 2、
-#   それ以外は 0。記録が無ければファイルが在るかを1回見るだけで、新しい道具を使わない。
+#   それ以外は 0。記録が無ければファイルが在るかを1回見るだけで、新しいツールを使わない。
 #   この関数を呼ぶ verb が記録の横のロックを持っていれば（持っている印がこの lease）、その fd で試し直すので自分に阻まれない。
 _oe_lease_rename_guard() {
   local id="$1" ws jf rc=0
@@ -197,7 +197,7 @@ _oe_lease_rename_guard() {
 #   supervisor_name（#671）は統括の lease にだけ付けられる。無ければ項目ごと書かない（名前の無い統括）。
 #   名前が重ならないかはこの関数では見ない（oe_lease_name_check と oe_lease_names_lock を呼ぶ側が使う）。
 #   名前の無い統括の lease は、名前が要るワークスペース（oe_lease_name_required）では作らずに rc 11 を返し、理由と目的ごとに
-#   打つものを stderr に出す（#727・DJ-1）。判定から作成までを名前のロックの中で行うため、統括の lease を作る呼び手は、名前の
+#   実行するコマンドを stderr に出す（#727・DJ-1）。判定から作成までを名前のロックの中で行うため、統括の lease を作る呼び手は、名前の
 #   有無によらず oe_lease_names_lock を取ってから呼ぶ（bin/oe-lease の create と adopt）。
 #   rc: 0 作った / 2 呼び方の誤り・前提の不足 / 11 名前が要るワークスペースで名前が無い
 oe_lease_create() {
@@ -244,7 +244,7 @@ oe_lease_get() {
 
 oe_lease_epoch() { oe_lease_get "${1:-}" | jq -r '.epoch'; }
 
-# --- binding を書く・張り替える ---
+# --- binding を書く・更新する ---
 # oe_lease_bind <lease_id> <expect_epoch> <pid> <started> <comm>
 #   いまの generation の binding を書く。同じ pid と開始時刻なら何もせず 0 を返す（epoch も増やさない）。
 oe_lease_bind() {
@@ -352,10 +352,10 @@ oe_lease_codex_session_matches() {
 
 # --- 本人が binding と session_id を一緒に取る（bind の verb と create --root が使う） ---
 # oe_lease_claim <lease_id> <expect_epoch> <pid> <started> <comm> <session_id>
-#   binding の張り替え（oe_lease_bind と同じ決まり）と session_id の登録（oe_lease_register_session と同じ決まり）を、
+#   binding の更新（oe_lease_bind と同じ決まり）と session_id の登録（oe_lease_register_session と同じ決まり）を、
 #   すべての lease に共通のロック → lease のロックの中で確かめてから、1回の書き込みで行う。session_id がほかの
 #   開いた lease か、同じ lease の別の generation にあれば、binding も変えずに 8 で止まる（実装SO の指摘）。
-#   別のプロセスへ張り替えるときは、張り替える前の binding を同じ書き込みで rebinds に足す（#355）。
+#   別のプロセスへ更新するときは、更新する前の binding を同じ書き込みで rebinds に足す（#355）。
 oe_lease_claim() {
   local id="${1:-}" expect="${2:-}" pid="${3:-}" started="${4:-}" comm="${5:-}" sid="${6:-}" file glock lock rc=0 cur gen old_pid old_started f other self=0 now
   _oe_lease_valid_id "$id" || return 2
@@ -747,7 +747,7 @@ oe_lease_set_parent() {
 
 # --- 閉じる ---
 # oe_lease_open_children <lease_id> — その lease を親に持つ、開いた lease の ID を1行ずつ出す（無ければ何も出さない）。
-#   読めない・空・項目の欠けた記録が1つでもあれば 2（「子が無い」に畳まない）。jq は空のファイルに成功を返すので、
+#   読めない・空・項目の欠けた記録が1つでもあれば 2（「子が無い」としては扱わない）。jq は空のファイルに成功を返すので、
 #   どのファイルにも記録がちょうど1件あり、lease_id がファイルの名前と同じで、親の ID も所定の形かを見る。
 oe_lease_open_children() {
   local files
@@ -945,20 +945,20 @@ oe_lease_name_required_reason() {
 }
 
 # oe_lease_name_required_text <workspace> <oe_lease_name_required の出力>（#727・DJ-1・DJ-11）
-#   名前が要るワークスペースで、名前の無い統括の lease を作らないときに出す文（複数行）。目的ごとに打つものを出す。
-#   交代の後継が take の前に oe register root を打つことがあるので、take を先に挙げる。
+#   名前が要るワークスペースで、名前の無い統括の lease を作らないときに出す文（複数行）。目的ごとに実行するコマンドを出す。
+#   交代の後継が take の前に oe register root を実行することがあるので、take を先に挙げる。
 oe_lease_name_required_text() {
   local ws="${1:-}" why="${2:-}"
   printf 'このワークスペース（%s）では、統括に名前が要ります（%s）。名前の無い統括の lease は作りません。\n' "$ws" "$(oe_lease_name_required_reason "$why")"
-  printf '  - 交代の後継なら、先に oe handoff take を打ちます（前任の lease を引き継ぐので、新しく作りません）。\n'
+  printf '  - 交代の後継なら、先に oe handoff take を実行します（前任の lease を引き継ぐので、新しく作りません）。\n'
   printf '  - 新しく統括を立てるなら、名前を付けて席を取ります（oe register root --name <名前>。lease だけを作るなら oe lease create --root --label cockpit --name <名前>）。\n'
-  printf '  - いまいる名前の無い統括に名前を付けるなら、その統括が oe register rename --name <名前> --board <席の宣言> を打ちます。\n'
+  printf '  - いまいる名前の無い統括に名前を付けるなら、その統括が oe register rename --name <名前> --board <席の宣言> を実行します。\n'
 }
 
 # oe_lease_name_required_hint <workspace> <oe_lease_name_required の出力>（#727・DJ-1・DJ-11）
-#   名前が要るワークスペースで、名前の無い統括が oe register root・take・recover を打ったときの診断の文（1行）。止めない。
+#   名前が要るワークスペースで、名前の無い統括が oe register root・take・recover を実行したときの診断の文（1行）。止めない。
 oe_lease_name_required_hint() {
-  printf 'このワークスペースでは統括に名前が要ります（%s）が、この統括には名前がありません。名前を付けるには oe register rename --name <名前> --board <席の宣言> を打ちます' \
+  printf 'このワークスペースでは統括に名前が要ります（%s）が、この統括には名前がありません。名前を付けるには oe register rename --name <名前> --board <席の宣言> を実行します' \
     "$(oe_lease_name_required_reason "${2:-}")"
 }
 
@@ -1136,7 +1136,7 @@ oe_lease_whoami() {
       current_generation, source: $src }'
 }
 
-# --- いまのペインを引く（送る前の確かめ・DJ-6） ---
+# --- いまのペインを引く（送る前の確認・DJ-6） ---
 # oe_lease_resolve_pane <lease_id> — いまの generation の binding と照らしたペインを出す。
 #   rc: 0 引けた / 1 候補が無い / 3 候補が分かれた / 5 本人を確かめられない（不一致）/ 6 確かめられない（ps や tmux）
 #       / 7 lease が閉じている / 9 binding が無い / 2 呼び方の誤り
