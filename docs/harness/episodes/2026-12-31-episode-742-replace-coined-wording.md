@@ -71,3 +71,81 @@ owner が会話で何度も直させた言い回しが、配布物・engine・de
 - PR #872 はまだ master に入っていない。重なる10ファイルには、入るまで触らない。
 
 昇格の印: 独自の用語を直すときは、別の用語に替える前に、用語を作らずに文で書けないかを先に見る
+
+### Step 6: 直す前のテストの結果を取り、スクリプトの種類ごとに直し始めた（I1・I2）
+
+- テストは、本物の tmux・launchd・`~/.claude` に触らないように、環境変数を空にした sandbox の中で流した。直す前の commit を別の作業ツリーに出し、93本を bash 5 と 3.2 で1回ずつ流した。
+- 直す前から落ちるものが3本あった。`test_build.py` は、sandbox の中で Chrome を起こせないためである。sandbox の外では593件がすべて通るので、こちらを比べる元にした。`test_launchd_job.sh` は、sandbox の中で `/bin/ps` を起こせないためである。`test_exit_guard.sh` は、`test_lease_finish.sh` に終了の見張りが無いためで、この作業の前から master で落ちている。この issue の範囲の外なので直していない。
+- 始めは2つの bash のテストを同時に流し、機械の負荷の平均が138まで上がった。直したあとのテストは、片方ずつ、並列を4本までにして流した。
+
+### Step 7: `canonical/`・engine・decision を直した（I3〜I6）
+
+- 1か所ずつ「行・前の文・後の文」を書いたファイルを作り、スクリプトで当てた。1つでも当たらなければ何も書かない作りにしたので、行のずれで別の文を変えることは起きなかった。後の文に対象の語が残っているときと、英数字の並びが変わるときも断るようにした。断られた所は読んで、意味が変わらないことを確かめてから通した。
+- コードは、コメントと日本語を除いて直す前と比べた。違いは36か所で、どれも画面の文やコメントの中の英数字（`oe` などの名前を補ったもの）だった。1か所ずつ理由を書いて通した。
+- 一緒に変わる文の組は、下の「一緒に直した文の組」にある。
+- 引き継ぎ文書のひな形と、見張りの launchd の job のひな形を直した。sync のあとに2つのことが1回ずつ起きる。前のひな形で作った書きかけの引き継ぎ文書では、「前の世代が書いた申告が残っています」の案内が、申告を書いていなくても出る。見張りの job は、ひな形と手元の plist が違うので登録し直される。
+
+### Step 8: 教訓の記録を直した（I7）
+
+- 教訓の記録は、`trigger`・`prediction`・`exclusions`・本文の文だけを直し、`id`・日付・出典・`observations` は変えない。PR #872 と重なる記録（直したのは Step 9 のあと）の1件で、ファイルの全行に語の置き換えを当てたため、`observations` の中まで変わった。差分を読んで気づき、欄ごとに直す前と比べるスクリプトを作って戻した。同じスクリプトで教訓の記録と decision の207件を確かめ、変えてはいけない欄に違いは無い。
+- `validate-knowledge` は、`observations` の文が変わっても通る。形を見る検査なので、書き換えてはいけない文が変わったことは見つけられない。
+
+昇格の印: 書き換えてはいけない欄のある記録をまとめて直すときは、形の検査とは別に、その欄が直す前と同じであることを比べる
+
+### Step 9: PR #872 が入ったので master を取り込み、用語の組を直した（I8）
+
+- 取り込みは merge で行った。統括の承認の記録が plan の commit を指しているので、rebase で commit を作り直すと、記録と合わなくなるためである。
+- 用語の4語を、定める文書（`document-format.md`・`implementer-contract`・`unmet-gate-check`・`doc-flow-guardrail`）と使う文書で、同じコミットで直した。owner が決めた3語が文に合わない所は無かった。
+- 表の「張り直しの entry」は、owner の答えのとおり「受け付けた内容を承認の記録に書き足す」という文にした。`entry` という名前は照合の手順の中で何度も使うので、最初に出る所に「書き足した1件を entry と呼ぶ」と書いた。
+- `unmet-gate-check` の読み替えの1文は、規則の説明と、照合を頼むときに渡すプロンプトのひな形の2か所に同じ文で置いた。照合する側が読むのはひな形だけで、規則の説明だけに書いても届かないためである。
+- `document-format.md` の「補完マーカーを塞がない」は、意味を確かめると「補完マーカーも使える」だったので、そう書いた。
+- `so-compare.sh` は画面の文が3行変わった。`test_so_compare_version.sh` は、このスクリプトのハッシュを期待値に持っていて落ちた。テストに書かれた手順のとおり、期待値を新しいハッシュに変えた。振る舞いは変えていないので、宣言したバージョンは上げていない。
+- `oe recover` の画面の文は、README が `lib/seat.sh` の書く文を引用していた。README だけを先に直して、引用が1か所食い違った。引用の元を探して直した。
+
+## 一緒に直した文の組
+
+画面に出す文を変えると、それを照らすテストと、その文を引用する文書も変わる。次の組は、同じコミットで直した。
+
+| 文を出す所 | 照らすテスト | 引用する所 |
+|---|---|---|
+| `bin/oe`（sandbox の中で止まる案内・help） | `test_oe_entry.sh` | `bin/README.md` |
+| `bin/oe-handoff`（`prepare`・`take`・`retire` の案内） | `test_handoff_prepare.sh`・`test_handoff_take.sh`・`test_handoff_take_declaration.sh`・`test_handoff_retire.sh`・`test_lease_handoff.sh` | `doc-flow-guardrail`・`bin/README.md` |
+| `bin/oe-register`・`lib/lease.sh`（名前が要るときの案内） | `test_lease.sh`・`test_multi_supervisor.sh`・`test_oe_register.sh` | `doc-flow-guardrail` |
+| `bin/oe-recover`・`lib/seat.sh`（復帰の案内・席の註） | `test_oe_recover.sh`・`test_handoff_take.sh` | `bin/README.md` |
+| `bin/oe-lease`・`lib/lease-finish.sh`（閉じる前の検証の結果） | `test_lease_finish.sh`・`test_supervisor_rename.sh` | `delegate-task` |
+| `lib/supervisor-rename.sh`・`lib/supervisor-dir.sh`・`lib/supervisor_rename_files.py`（名前の付け替え） | `test_supervisor_rename.sh`・`test_supervisor_dir.sh`・`test_merge.py`・`test_ledger.py` | `judgment-board-flow`・`bin/README.md` |
+| `bin/oe-confirm`（検知器の鮮度） | `test_oe_confirm.sh` | `bin/README.md` |
+| `scripts/so-compare.sh`・`lib/so-verdict.sh`（Codex のツールの障害） | `test_so_verdict.sh`・`test_so_compare_version.sh` | `so-compare`・`peer-ai-review` |
+| `lib/agent.sh`（Codex の子に渡す決まりの文） | `test_agent.sh` | `bin/README.md` |
+
+## 変えた見出しと題
+
+owner の答え（GATE 3）のとおり、見出しと decision の題も直した。前の題で探す人のために、対応を残す。過去の plan・episode・discussion は前の題のまま指している。
+
+| 文書 | 前 | 後 |
+|---|---|---|
+| `cloud/README.md` | 一覧に入れたものの既知の穴 | 一覧に入れたものの既知の問題 |
+| `document-format.md` | 10. 遷移規則（タスク種別 → 入口層） | 10. 遷移規則（タスク種別 → 最初に書く文書） |
+| `document-format.md` | 13.4 dead-pointer の張替（昇格の1単位） | 13.4 dead-pointer の更新（昇格の1単位） |
+| `humanize-ja/SKILL.md` | Web 版の Claude や ChatGPT で使うとき | Web の Claude や ChatGPT で使うとき |
+| `paste-prompt.md` | Web 版の Claude や ChatGPT に貼る文 | Web の Claude や ChatGPT に貼る文 |
+| `runbook-authoring/SKILL.md` | AI の入口のスキルに書く文 | AI が最初に読み込むスキルに書く文 |
+| `so-compare/SKILL.md` | Codex の道具の障害（#448） | Codex のツールの障害（#448） |
+| `unmet-gate-check/SKILL.md` | 判定は5値で返す（畳まない） | 判定は5値で返す（別の値にまとめない） |
+| `2026-10-24-decision-536-one-pager-question-cards.md` | 題: html-one-pager の問いのカードと答え方 — 書き方は塊のまま検査で止め、答えたカードはブラウザの開閉で畳み、一覧から選ぶ問いは表を名指してどの判断のページにも置く | 題: html-one-pager の問いのカードと答え方 — 書き方は塊のまま検査で止め、答えたカードはブラウザの開閉で折りたたみ、一覧から選ぶ問いは表を名指してどの判断のページにも置く |
+| `2026-10-24-decision-536-one-pager-question-cards.md` | 決定2（ブラウザの開閉で畳み、JS は答えに応じた1回だけ） | 決定2（ブラウザの開閉で折りたたみ、JS は答えに応じた1回だけ） |
+| `2026-10-24-decision-536-one-pager-question-cards.md` | 決定4（回収の確かめと表の除き方） | 決定4（回収の確認と表の除き方） |
+| `2026-10-29-decision-558-one-pager-tabs.md` | 題: html-one-pager のタブ — 定義はデータの tabs に1つだけ置き、本文はパネルだけを書き、帯は答える部品の帯と同じ貼り付く箱に入れ、切り替えは別の小さな JS が1つの入口で受け持つ | 題: html-one-pager のタブ — 定義はデータの tabs に1つだけ置き、本文はパネルだけを書き、帯は答える部品の帯と同じ貼り付く箱に入れ、切り替えは別の小さな JS が1か所で処理する |
+| `2026-10-29-decision-558-one-pager-tabs.md` | 決定4（帯の置き場・静的に描く・別の小さな JS・1つの入口） | 決定4（帯の置き場・静的に描く・別の小さな JS・1か所での処理） |
+| `bin/README.md` | oe — 入口（verb をサブコマンドで振り分ける・#605） | oe — verb をサブコマンドで振り分けるコマンド（#605） |
+| `2026-07-09-decision-238-239-succession-watchdog-lean-arch.md` | 注意点・残る穴（段階1 でカバーしない） | 注意点・残る抜け（段階1 でカバーしない） |
+| `2026-10-07-decision-411-branch-promotion-in-same-pr.md` | 題: 枝の作業から出た昇格は同じ PR に入れてマージ前に着地させる — ゲート6 の昇格は作業層に残ったものに絞る | 題: ブランチの作業から出た昇格は同じ PR に入れてマージ前に着地させる — ゲート6 の昇格は作業層に残ったものに絞る |
+| `2026-10-07-decision-411-branch-promotion-in-same-pr.md` | 枝の作業から出た昇格の範囲（owner の裁定・2026-10-07 の2回目） | ブランチの作業から出た昇格の範囲（owner の裁定・2026-10-07 の2回目） |
+| `2026-10-18-decision-391-post-approval-plan-change-classes.md` | 題: 承認のあとの plan の変化は効果で3つの級に分け、owner の再承認は「変更」だけに求める — baseline は承認時の commit で固定し、一致は変化の検知にだけ使う | 題: 承認のあとの plan の変化は効果で3つのレベルに分け、owner の再承認は「変更」だけに求める — baseline は承認時の commit で固定し、一致は変化の検知にだけ使う |
+| `2026-10-25-decision-538-judgment-board-flow.md` | 題: 判断ボードの流れは engine の部品のスキルに書き、待たせた問いは台帳で持ち、「追加」の印は回収のあとの案内で外し、台帳には書き足す道具を足す | 題: 判断ボードの流れは engine の部品のスキルに書き、待たせた問いは台帳で持ち、「追加」の印は回収のあとの案内で外し、台帳には書き足すツールを足す |
+| `2026-11-08-decision-355-supervisor-recovery.md` | 題: #355 応答しない統括の復帰は、同じ会話のまま binding を張り替え、派生の記録を lease から作り直す | 題: #355 応答しない統括の復帰は、同じ会話のまま binding を更新し、派生の記録を lease から作り直す |
+| `2026-11-08-decision-355-supervisor-recovery.md` | D1 同じ会話の復帰では generation を進めず、binding だけを張り替える | D1 同じ会話の復帰では generation を進めず、binding だけを更新する |
+| `2026-11-10-decision-605-single-entry-command.md` | 題: engine の入口を oe の1本にし、verb はファイル名 oe-<verb> のとおり平らに並べ、束ねるのは verb の中のサブコマンドにする | 題: engine のコマンドを oe の1本にし、verb はファイル名 oe-<verb> のとおり平らに並べ、束ねるのは verb の中のサブコマンドにする |
+| `2026-11-10-decision-605-single-entry-command.md` | 決定1 入口の名前は oe にし、1サイクルの本体は oe run に移す（Q103） | 決定1 コマンドの名前は oe にし、1サイクルの本体は oe run に移す（Q103） |
+| `2026-11-10-decision-605-single-entry-command.md` | 決定3 入口は振り分け役に徹し、呼び出し元の状態を何も変えない | 決定3 oe は振り分け役に徹し、呼び出し元の状態を何も変えない |
+| `2026-12-08-decision-726-vitals-single-job.md` | 題: engine は人が手で打つ工程を仕組みに入れず、統括の見張りは1本の launchd の job が開いている統括の全員を見て、その job は engine のコマンドが登録し直す | 題: engine は人が手で実行する工程を仕組みに入れず、統括の見張りは1本の launchd の job が開いている統括の全員を見て、その job は engine のコマンドが登録し直す |
