@@ -108,6 +108,10 @@
 | `state.col_wake` | 何が起きたら動くか |
 | `state.col_since_trigger` | 止めた日 |
 | `state.col_ended` | 終わった日 |
+| `diagram.open` | 拡大して見る |
+| `diagram.close` | 閉じる |
+| `diagram.fit` | 全体を表示 |
+| `diagram.hint` | ホイールかピンチで拡大・縮小、ドラッグで移動、Esc で閉じる |
 
 各 key の意味は次のとおりである。
 
@@ -125,6 +129,7 @@
 - `text.folded_answer`・`text.unfold`・`text.fold` は、カードの頭の下の開閉の行の文である。畳んでいるときは `text.folded_answer`（`{label}` には選んだ選択肢の名前か、`text.unanswered` が入る）と `text.unfold` が、開いているときは `text.fold` が出る。
 - `text.delegate` と `text.cannot_judge` は、`build.py` がすべての判定カードの書き手の選択肢のあとに、この順で足す選択肢の名前である。key はそれぞれ `_delegate` と `_cannot_judge` で、データには書かない。`text.delegate` は推奨に任せる答えで、`text.cannot_judge` は聞かれていることか前提が分からず、説明を求める合図である（答えではない）。`text.folded_cannot_judge` は、「判断できない」を選んだカードを畳んだときに、`text.folded_answer` の代わりに出す文である。
 - `text.tabs` は、タブの帯の名前である（読み上げで、帯とタブの並びの名前として使う。画面には出ない）。タブの名前の横の未回答の件数は、`status.awaiting` の言葉で出す。
+- `diagram.*` は、図（`figure.hp-diagram`）を画面いっぱいに広げて見る操作の文である。`diagram.open` は図の右上のボタン、`diagram.close` と `diagram.fit` は広げた画面の上の帯のボタン、`diagram.hint` は帯に出す操作の説明である（幅の狭い画面では出さない）。`build.py` が図のあるページにだけ埋め込み、ページの JS に渡すデータ（labels）には入れない。
 
 ## 識別子の接頭辞
 

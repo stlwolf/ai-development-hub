@@ -10,9 +10,13 @@ diagram.py の MERMAID_CONFIG）。Mermaid の版を上げたら、描き直し�
 import contextlib
 import importlib.util
 import io
+import json
 import os
+import pathlib
 import re
+import shutil
 import tempfile
+import time
 import unittest
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +33,9 @@ def load(name, file):
 
 diagram = load("html_one_pager_diagram", "diagram.py")
 build = load("html_one_pager_build_for_diagram", "build.py")
+# headless の Chrome を探す・動かす道具は test_build.py のものを使う（HP_CHROME・HP_REQUIRE_BROWSER の扱いも同じ）
+test_build = load("html_one_pager_test_build_for_diagram", os.path.join("tests", "test_build.py"))
+NOW = "2026-12-18T03:00:00+09:00"
 
 
 def fixture(name):
@@ -132,6 +139,30 @@ class Figure(unittest.TestCase):
         plain = build.render(data, labels, now, None, "<p>図なし</p>")
         self.assertNotIn(".hp-diagram-canvas svg", plain)
 
+    def test_zoom_parts_only_with_diagram(self):
+        """図を広げる JS（diagram.js）と型（#hp-diagram-tpl）は、図のあるページにだけ入る。型の文は用語集の diagram.* の語で、
+        ページの JS に渡すデータ（labels）には入れない。ボタンは型の中にだけあり、JS が動かない表示には出ない。"""
+        data = build.load_data(os.path.join(SKILL, "examples", "approve.json"))
+        labels = build.load_glossary(build.DEFAULT_GLOSSARY)
+        now = build.parse_now(NOW)
+        page = build.render(data, labels, now, None, "<section><h2>つながり</h2>%s</section>" % self.fragment())
+        plain = build.render(data, labels, now, None, "<p>図なし</p>")
+        tpl = re.search(r'<template id="hp-diagram-tpl">(.*?)</template>', page, re.S)
+        self.assertIsNotNone(tpl)
+        for key in ("diagram.open", "diagram.close", "diagram.fit", "diagram.hint"):
+            self.assertIn(">%s<" % build.esc(labels[key]), tpl.group(1))
+        self.assertIn('<dialog class="hp-diagram-zoom"', tpl.group(1))
+        self.assertNotIn("<svg", tpl.group(1))  # SVG は型に入れない（開くときに図から移す）
+        with open(build.DIAGRAM_JS, encoding="utf-8") as f:
+            js = f.read().rstrip("\n")
+        self.assertIn(js, page)
+        main = page[page.index('<main class="hp-main">'):page.index("</main>")]
+        self.assertNotIn("hp-diagram-open", main)
+        page_data = json.loads(re.search(r'<script type="application/json" id="hp-data">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual([k for k in page_data["labels"] if k.startswith("diagram.")], [])
+        self.assertNotIn("hp-diagram-tpl", plain)
+        self.assertNotIn(js, plain)
+
     def test_example_body_builds(self):
         """見本（examples/map-c4.json と map-c4-body.html）が check と build を通る。"""
         data = build.load_data(os.path.join(SKILL, "examples", "map-c4.json"))
@@ -142,6 +173,175 @@ class Figure(unittest.TestCase):
                             None, body)
         self.assertEqual(build.external_loads(page), [])
         self.assertEqual(page.count('class="hp-diagram"'), 2)
+
+
+# 見本のページを headless の Chrome で開き、図を広げる操作を CDP の入力（ホイール・マウス・指・キー）で行って測る。
+# 測る図は見本の2つ目（コンテナの図・縦に長い）。SVG の要素を window に持っておき、移したあとも同じ要素かを見る
+ZOOM_STATE_JS = """(() => {
+  const d = document.querySelector("dialog.hp-diagram-zoom"), svg = document.getElementById("fig-l2-svg");
+  const stage = d && d.querySelector(".hp-diagram-stage"), close = d && d.querySelector(".hp-diagram-close");
+  const r = svg.getBoundingClientRect(), cr = close ? close.getBoundingClientRect() : null;
+  return {open: !!d && d.open, same: svg === window.__svg, in_stage: !!stage && svg.parentNode === stage,
+          home: svg.parentNode === window.__home, next: svg.nextSibling === window.__next,
+          style: svg.getAttribute("style"), ids: document.querySelectorAll("[id='fig-l2-svg']").length,
+          svgs: document.querySelectorAll("svg").length, w: r.width, h: r.height, transform: svg.style.transform,
+          stage: stage ? {x: stage.getBoundingClientRect().left, y: stage.getBoundingClientRect().top,
+                          w: stage.clientWidth, h: stage.clientHeight} : null,
+          dialog_w: d ? d.getBoundingClientRect().width : 0, scroll_left: d ? d.scrollLeft : 0,
+          close_right: cr ? cr.right : 0, vw: document.documentElement.clientWidth,
+          focus: document.activeElement ? document.activeElement.className : "",
+          bg: d ? getComputedStyle(d).backgroundColor : "", buttons: document.querySelectorAll(".hp-diagram-open").length};
+})()"""
+ZOOM_OPEN_JS = """(() => {
+  const svg = document.getElementById("fig-l2-svg");
+  window.__svg = svg; window.__home = svg.parentNode; window.__next = svg.nextSibling; window.__style = svg.getAttribute("style");
+  document.querySelector("#fig-l2 .hp-diagram-open").click();
+  return window.__style;
+})()"""
+DARK_BG = "rgb(21, 26, 24)"  # page.css の暗い表示の --bg（#151a18）
+LIGHT_BG = "rgb(245, 246, 244)"  # 明るい表示の --bg（#f5f6f4）
+
+
+class ZoomInBrowser(unittest.TestCase):
+    """図を画面いっぱいに広げる操作（diagram.js）を、明るい表示・暗い表示（1280x800）と幅の狭い画面（390x844・指）で確かめる。
+    通信は使わない（Google Fonts は読めないが、操作と配置は変わらない）。"""
+
+    VIEWS = {"light": (1280, 800, "light", False), "dark": (1280, 800, "dark", False), "narrow": (390, 844, "light", True)}
+
+    @classmethod
+    def setUpClass(cls):
+        chrome = test_build.find_chrome()
+        if not chrome:
+            if os.environ.get("HP_REQUIRE_BROWSER"):
+                raise AssertionError("HP_REQUIRE_BROWSER が立っているのに、headless の Chrome が見つからない（HP_CHROME で場所を渡せる）")
+            raise unittest.SkipTest("headless の Chrome が見つからない（HP_CHROME で場所を渡せる）")
+        data = build.load_data(os.path.join(SKILL, "examples", "map-c4.json"))
+        with open(os.path.join(SKILL, "examples", "map-c4-body.html"), encoding="utf-8") as f:
+            body = f.read()
+        page = build.standalone(build.render(data, build.load_glossary(build.DEFAULT_GLOSSARY), build.parse_now(NOW), None, body))
+        cls.tmp = tempfile.mkdtemp()
+        path = os.path.join(cls.tmp, "page.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(page)
+        cls.url = pathlib.Path(path).as_uri()
+        cls.seen = {}
+        pipe = test_build.ChromePipe(chrome, cls.tmp, offline=True)
+        try:
+            for name in cls.VIEWS:
+                cls.seen[name] = cls.run_view(pipe, name)
+        finally:
+            pipe.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @staticmethod
+    def wait(pipe, session, js, limit=10):
+        deadline = time.monotonic() + limit
+        while True:
+            got = pipe.evaluate(js, session)["value"]
+            if got or time.monotonic() > deadline:
+                return got
+            time.sleep(0.05)
+
+    @classmethod
+    def run_view(cls, pipe, name):
+        width, height, scheme, touch = cls.VIEWS[name]
+        tab = pipe.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        session = pipe.call("Target.attachToTarget", {"targetId": tab, "flatten": True})["sessionId"]
+        pipe.call("Page.enable", session=session)
+        pipe.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": touch}, session)
+        pipe.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]}, session)
+        if touch:
+            pipe.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session)
+        pipe.call("Page.navigate", {"url": cls.url}, session)
+        cls.wait(pipe, session, 'document.readyState === "complete" && !!document.querySelector(".hp-diagram-open")')
+        out = {"before": pipe.evaluate(ZOOM_STATE_JS, session)["value"]}
+        out["style_before"] = pipe.evaluate(ZOOM_OPEN_JS, session)["value"]
+        cls.wait(pipe, session, 'document.querySelector("dialog.hp-diagram-zoom").open')
+        out["open"] = st = pipe.evaluate(ZOOM_STATE_JS, session)["value"]
+        cx, cy = st["stage"]["x"] + st["stage"]["w"] / 2, st["stage"]["y"] + st["stage"]["h"] / 2
+        if touch:
+            # 2本の指を左右に開く（ピンチ）。そのあと1本の指で動かす
+            def touches(kind, pts):
+                pipe.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": px, "y": py, "id": i} for i, (px, py) in enumerate(pts)]}, session)
+            touches("touchStart", [(cx - 40, cy), (cx + 40, cy)])
+            for k in range(1, 11):
+                touches("touchMove", [(cx - 40 - 10 * k, cy), (cx + 40 + 10 * k, cy)])
+            touches("touchEnd", [])
+            out["zoomed"] = pipe.evaluate(ZOOM_STATE_JS, session)["value"]
+            touches("touchStart", [(cx, cy)])
+            for k in range(1, 6):
+                touches("touchMove", [(cx - 20 * k, cy - 10 * k)])
+            touches("touchEnd", [])
+        else:
+            for _ in range(3):
+                pipe.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": cx, "y": cy, "deltaX": 0, "deltaY": -300}, session)
+            out["zoomed"] = pipe.evaluate(ZOOM_STATE_JS, session)["value"]
+            mouse = {"button": "left", "clickCount": 1}
+            pipe.call("Input.dispatchMouseEvent", dict(mouse, type="mousePressed", x=cx, y=cy, buttons=1), session)
+            for k in range(1, 6):
+                pipe.call("Input.dispatchMouseEvent", dict(mouse, type="mouseMoved", x=cx - 30 * k, y=cy - 15 * k, buttons=1), session)
+            pipe.call("Input.dispatchMouseEvent", dict(mouse, type="mouseReleased", x=cx - 150, y=cy - 75, buttons=0), session)
+        out["moved"] = pipe.evaluate(ZOOM_STATE_JS, session)["value"]
+        for kind in ("keyDown", "keyUp"):
+            pipe.call("Input.dispatchKeyEvent", {"type": kind, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, session)
+        # 閉じて、SVG が元の場所に戻り、フォーカスがボタンに戻るまで待つ（close の事象は閉じたあとに遅れて届く）。
+        # そうならなければ上限の秒数のあとに測り、検査が落ちる
+        cls.wait(pipe, session, '!document.querySelector("dialog.hp-diagram-zoom").open'
+                                ' && document.getElementById("fig-l2-svg").parentNode === window.__home'
+                                ' && document.activeElement && document.activeElement.classList.contains("hp-diagram-open")')
+        out["closed"] = pipe.evaluate(ZOOM_STATE_JS, session)["value"]
+        pipe.call("Target.closeTarget", {"targetId": tab})
+        return out
+
+    def test_buttons_are_added(self):
+        for name, seen in self.seen.items():
+            with self.subTest(name):
+                self.assertEqual(seen["before"]["buttons"], 2)  # 見本の図は2つ
+                self.assertFalse(seen["before"]["open"])
+
+    def test_open_moves_the_svg_itself(self):
+        for name, seen in self.seen.items():
+            with self.subTest(name):
+                st = seen["open"]
+                self.assertTrue(st["open"])
+                self.assertTrue(st["same"] and st["in_stage"], "SVG の要素そのものが広げた画面に移っていない")
+                self.assertEqual(st["ids"], 1)  # 複製しないので id は重ならない
+                self.assertEqual(st["svgs"], seen["before"]["svgs"])
+                # 開いた直後は画面に収まる
+                self.assertLessEqual(st["w"], st["stage"]["w"])
+                self.assertLessEqual(st["h"], st["stage"]["h"])
+                self.assertEqual(st["focus"], "hp-diagram-close")
+
+    def test_zoom_and_move(self):
+        for name, seen in self.seen.items():
+            with self.subTest(name):
+                self.assertGreater(seen["zoomed"]["w"], seen["open"]["w"] * 1.5, "ホイールかピンチで大きくならない")
+                self.assertAlmostEqual(seen["zoomed"]["w"] / seen["open"]["w"], seen["zoomed"]["h"] / seen["open"]["h"], places=2)
+                self.assertNotEqual(seen["moved"]["transform"], seen["zoomed"]["transform"], "ドラッグで動かない")
+
+    def test_escape_puts_it_back(self):
+        for name, seen in self.seen.items():
+            with self.subTest(name):
+                st = seen["closed"]
+                self.assertFalse(st["open"])
+                self.assertTrue(st["same"] and st["home"] and st["next"], "閉じたあと、SVG が元の場所に戻っていない")
+                self.assertEqual(st["style"], seen["style_before"])
+                self.assertEqual(st["ids"], 1)
+                self.assertEqual(st["focus"], "hp-diagram-open")
+
+    def test_colors_follow_the_theme(self):
+        self.assertEqual(self.seen["light"]["open"]["bg"], LIGHT_BG)
+        self.assertEqual(self.seen["dark"]["open"]["bg"], DARK_BG)
+
+    def test_narrow_screen_fits(self):
+        # 長い題でも広げた画面は画面の幅に収まり、閉じるボタンが画面の中にある（題は「…」で切る）
+        st = self.seen["narrow"]["open"]
+        self.assertEqual((st["vw"], st["dialog_w"], st["stage"]["w"]), (390, 390, 390))
+        self.assertEqual(st["scroll_left"], 0)
+        self.assertLessEqual(st["close_right"], 390)
 
 
 class Cli(unittest.TestCase):

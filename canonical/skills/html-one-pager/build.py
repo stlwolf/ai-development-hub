@@ -214,9 +214,15 @@ GLOSSARY_KEYS = {
     "state.col_wake": (),
     "state.col_since_trigger": (),
     "state.col_ended": (),
+    # 図を画面いっぱいに広げて見る操作の文（#813）。build.py が図のあるページにだけ、diagram.js の型（<template>）に描く。
+    "diagram.open": (),
+    "diagram.close": (),
+    "diagram.fit": (),
+    "diagram.hint": (),
 }
-# 状況の部品の語の key の頭。ページの JS に渡すデータ（labels）には入れない（状況の無いページの HTML を変えないため）。
-STATE_LABEL_PREFIX = "state."
+# build.py が描くときだけ使う語の key の頭（状況の部品と、図の操作）。ページの JS に渡すデータ（labels）には入れない
+# （状況や図の無いページの HTML を変えないため）。
+BUILD_ONLY_LABEL_PREFIXES = ("state.", "diagram.")
 GLOSSARY_SECTION = "## 札の言葉と固定の文"
 # 用語集の「識別子の接頭辞」の表に要る key。語は札と番号の列の値の形を決める（受け付ける値も変わる）。
 # 「札の言葉と固定の文」の表とは分けて持つ。そちらの言葉は答える部品のあるページに丸ごと埋め込まれるので、
@@ -2461,6 +2467,7 @@ DIAGRAM_CSS = os.path.join(HERE, "diagram.css")
 _DIAGRAM_RE = re.compile(r"""<figure\b[^>]*\bclass\s*=\s*["'][^"']*\bhp-diagram\b""", re.I)
 JS = os.path.join(HERE, "page.js")
 TABS_JS = os.path.join(HERE, "tabs.js")
+DIAGRAM_JS = os.path.join(HERE, "diagram.js")
 TEMPLATE_SLOTS = ("title", "css", "purpose", "status", "header", "bar", "body", "sections", "reply", "scripts")
 SLOT_RE = re.compile(r"\{\{([a-z]+)\}\}")
 
@@ -3193,6 +3200,23 @@ class Renderer:
         return "\n".join(out)
 
 
+def diagram_template(labels):
+    """diagram.js が使う型。図ごとに複製する「広げる」ボタンと、1つだけ作る広げた画面（<dialog>）を持つ。
+    <template> の中身は描かれないので、JS が動かない表示では何も出ない。SVG は型に入れず、開くときに JS が図から移す。"""
+    return ('<template id="hp-diagram-tpl">'
+            '<button type="button" class="hp-diagram-open" aria-haspopup="dialog">%s</button>'
+            '<dialog class="hp-diagram-zoom" aria-labelledby="hp-diagram-zoom-title">'
+            '<div class="hp-diagram-zoom-bar">'
+            '<p class="hp-diagram-zoom-title" id="hp-diagram-zoom-title"></p>'
+            '<p class="hp-diagram-zoom-hint">%s</p>'
+            '<button type="button" class="hp-diagram-fit">%s</button>'
+            '<button type="button" class="hp-diagram-close">%s</button>'
+            '</div>'
+            '<div class="hp-diagram-canvas hp-diagram-stage"></div>'
+            '</dialog></template>'
+            % tuple(esc(labels[k]) for k in ("diagram.open", "diagram.hint", "diagram.fit", "diagram.close")))
+
+
 def render(data, labels, now, tmux, body=None, words=None):
     """検証を通ったデータから、artifact に公開する断片を返す。words は validate と同じ識別子の接頭辞。"""
     template = read_text(TEMPLATE, "型（template.html）")
@@ -3212,7 +3236,7 @@ def render(data, labels, now, tmux, body=None, words=None):
             "title": data["title"],
             "time": r.time,
             "status": data["status"],
-            "labels": {k: v for k, v in labels.items() if not k.startswith(STATE_LABEL_PREFIX)},
+            "labels": {k: v for k, v in labels.items() if not k.startswith(BUILD_ONLY_LABEL_PREFIXES)},
             "cards": r.cards,
             "groups": r.groups,
             "picks": [{"card": p["card"], "max": p["max"], "min": p["min"],
@@ -3229,11 +3253,17 @@ def render(data, labels, now, tmux, body=None, words=None):
     if r.tabs:
         scripts += ("\n" if scripts else "") + ('<script type="application/json" id="hp-tabs-data">%s</script>\n<script>\n%s\n</script>'
                                                % (embed_json({"tabs": r.tab_rows()}), read_text(TABS_JS, "JS（tabs.js）").rstrip("\n")))
+    # 図（figure.hp-diagram）のあるページにだけ、図の CSS（diagram.css）と、図を画面いっぱいに広げる JS（diagram.js）を入れる。
+    # JS が画面に出す文は、用語集の diagram.* の語で描いた型（<template>）から取る（JS に画面の文字を書かない）。
+    has_diagram = bool(body and _DIAGRAM_RE.search(body))
+    if has_diagram:
+        scripts += ("\n" if scripts else "") + ('%s\n<script>\n%s\n</script>'
+                                               % (diagram_template(labels), read_text(DIAGRAM_JS, "JS（diagram.js）").rstrip("\n")))
     values = {
         "title": esc(data["title"]),
         "css": read_text(CSS, "CSS（page.css）").rstrip("\n")
                + (("\n" + read_text(STATUS_CSS, "CSS（status.css）").rstrip("\n")) if status_html else "")
-               + (("\n" + read_text(DIAGRAM_CSS, "CSS（diagram.css）").rstrip("\n")) if body and _DIAGRAM_RE.search(body) else ""),
+               + (("\n" + read_text(DIAGRAM_CSS, "CSS（diagram.css）").rstrip("\n")) if has_diagram else ""),
         "purpose": esc(KIND_PURPOSE[data["kind"]]),
         "status": esc(data["status"]),
         "header": header,

@@ -32,3 +32,25 @@
 .hp-diagram-src { font-size: .92em; }
 .hp-diagram-src summary { cursor: pointer; color: var(--muted); }
 .hp-diagram-src pre { margin: 6px 0 0; overflow-x: auto; padding: 10px 12px; background: var(--code-bg); border-radius: 6px; font-family: var(--font-mono); font-size: 13px; }
+/* 図を画面いっぱいに広げて見る（diagram.js）。ボタンは JS が動くときだけ、図の右上に足す。広げた画面は <dialog> で、
+   図の SVG の要素そのものを .hp-diagram-stage へ移す。stage にも .hp-diagram-canvas を付けて、上の SVG の線・字・色の規則を
+   そのまま効かせ、枠と送りと大きさの規則だけを打ち消す。SVG の幅・高さ・位置は diagram.js が style に書く */
+.hp-diagram-open { justify-self: end; font: inherit; font-size: 14.5px; line-height: 1.4; color: var(--accent); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 32px; cursor: zoom-in; }
+.hp-diagram-open:hover { border-color: var(--accent); }
+html:has(.hp-diagram-zoom[open]) { overflow: hidden; }
+.hp-diagram-zoom { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: var(--bg); color: var(--ink); overflow: hidden; }
+.hp-diagram-zoom[open] { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.hp-diagram-zoom::backdrop { background: var(--bg); }
+.hp-diagram-zoom-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-bottom: 1px solid var(--line);
+  padding: max(10px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); }
+.hp-diagram-zoom-title { margin: 0; flex: 1 1 0; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-diagram-zoom-hint { margin: 0; color: var(--muted); font-size: 14.5px; }
+.hp-diagram-fit, .hp-diagram-close { font: inherit; font-size: 16px; color: var(--accent); background: var(--surface);
+  border: 1px solid var(--accent); border-radius: 8px; padding: 6px 12px; min-height: 36px; cursor: pointer; flex: none; }
+.hp-diagram-canvas.hp-diagram-stage { position: relative; overflow: hidden; padding: 0; border: 0; border-radius: 0;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; margin-bottom: env(safe-area-inset-bottom, 0px); }
+.hp-diagram-canvas.hp-diagram-stage[data-drag] { cursor: grabbing; }
+.hp-diagram-canvas.hp-diagram-stage svg { position: absolute; left: 0; top: 0; margin: 0; max-width: none; min-width: 0; }
+@media (max-width: 640px) { .hp-diagram-zoom-hint { display: none; } }
