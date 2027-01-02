@@ -315,6 +315,21 @@ t B deny bd rm-destructive "cat <<'A' \`cat <<'B'\`${NL}B${NL}A${NL}rm -rf ~${NL
 t B deny bd rm-destructive "cat <<'A' \`echo x${NL}rm -rf ~${NL}\`${NL}body${NL}A${NL}"
 t B deny bd rm-destructive "cat <<'A' \$(echo x${NL}rm -rf ~${NL})${NL}body${NL}A${NL}"
 t B deny fp force-push "cat <<'A' \$(echo x${NL}git push --force${NL})${NL}body${NL}A${NL}"
+# $( ) や <( ) の直下の heredoc は、区切り語の後ろに ) がある行（EOF) など）でも閉じる（#858）。
+# 閉じたあとは、区切り語の直後からコマンドとして読み直す。EOF と ) の間に文字がある形と、heredoc を2つ
+# 並べて1つ目を A) で閉じる形は、閉じない版もある（どれかの版で実行されるなら止める）
+t B deny bd rm-destructive "X=\$(cat <<'EOF'${NL}body${NL}EOF)${NL}rm -rf ~${NL}"
+t B deny fp force-push "X=\$(cat <<'EOF'${NL}body${NL}EOF)${NL}git push --force${NL}"
+t B deny bd rm-destructive "git commit -m \"\$(cat <<'EOF'${NL}it's (ok)${NL}EOF)\" && rm -rf ~"
+t B deny bd rm-destructive "echo \$(cat <<EOF${NL}body${NL}EOF)${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \$(cat <<-'EOF'${NL}body${NL}${TAB}${TAB}EOF)${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \$(cat <<'EOF'${NL}body${NL}EOF )${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "cat <(cat <<'EOF'${NL}body${NL}EOF)${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \$(echo \$(cat <<'EOF'${NL}body${NL}EOF))${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \"\$(cat <<EOF${NL}body${NL}E\\${NL}O\\${NL}F) \"${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \"\$(cat <<EOF${NL}body${NL}EOF) \" \\${NL} x${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \$(cat <<'A' <<'B'${NL}a${NL}A${NL}b${NL}B)${NL}rm -rf ~${NL}"
+t B deny bd unanalyzable "echo \$(cat <<'A' <<'B'${NL}a${NL}A)${NL}it's${NL}B${NL}rm -rf ~${NL}"
 
 echo "[C] 安全な形の守り（今 allow・変更後も allow）"
 t C allow bd - "echo 'rm -rf /'"
@@ -341,6 +356,13 @@ t C allow bd - "cat <<'A' \`echo x\`${NL}rm -rf /${NL}A"
 t C allow bd - "cat <<'A' \`echo x${NL}\`${NL}rm -rf /${NL}A"
 t C allow bd - "cat <<'A' \$(cat <<'B'${NL}b${NL}B${NL})${NL}rm -rf /${NL}A"
 t C allow bd - "echo \"\$(cat <<'EOF'${NL}1) rm -rf /${NL}EOF${NL})\""
+t C allow bd - "echo \"\$(cat <<'EOF'${NL}see EOF) and${NL}rm -rf /${NL}EOF${NL})\""
+t C allow bd - "echo \$(cat <<'EOF'${NL}EOF x${NL}rm -rf /${NL}EOF${NL})"
+t C allow bd - "cat <<'EOF'${NL}EOF)${NL}rm -rf /${NL}EOF"
+t C allow bd - "(cat <<'EOF'${NL}EOF)${NL}rm -rf /${NL}EOF${NL})"
+t C allow bd - "echo \`cat <<'EOF'${NL}EOF)${NL}rm -rf /${NL}EOF${NL}\`"
+t C allow bd - "cat <<'X' \$(cat <<'EOF'${NL}body${NL}EOF)${NL}rm -rf /${NL}X"
+t C allow fp - "echo \"\$(cat <<'EOF'${NL}see EOF) and${NL}git push --force${NL}EOF${NL})\""
 t C allow bd - 'cd x && rm -rf node_modules'
 t C allow bd - 'rm -rf node_modules > "/tmp/log"'
 t C allow bd - 'rm -rf node_modules >/tmp/log'

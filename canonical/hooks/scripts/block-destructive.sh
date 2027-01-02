@@ -362,10 +362,9 @@ _cmd_fill() { # $1 = 必要なバイト数
   return 0
 }
 
-# 位置を $1 に戻す。buf がもう先へ進んでいれば、そこから写し直す。
+# 位置を $1 に戻し、buf をそこから写し直す（buf は先へ進んでいることも、長い行を読んで広がっていることもある）。
 _cmd_rewind() {
-  i=$1
-  if (( i < base )); then base=$i; buf="${s:base:_C_BUF}"; fi
+  i=$1; base=$1; buf="${s:base:_C_BUF}"
 }
 
 # 位置 i から続く「\ と改行」を読み飛ばす。bash は字句を読む前に取り除くので、演算子や $ の直後にも入る。
@@ -556,16 +555,33 @@ _cmd_odd_trailing_backslash() {
   return 1
 }
 
+# i を、本文の行の頭から区切り語の直後まで進める。引用なしの本文では、途中の「\ と改行」も読み飛ばす
+# （連結した行の長さからは元の位置を求められないので、元の文字列をたどる）。
+_cmd_skip_word() { # $1 = 区切り語の長さ, $2 = <<- なら 1, $3 = 引用ありなら 1
+  local left=$1 tabs=$2
+  while :; do
+    if (( $3 == 0 )); then _cmd_skip_cont; else _cmd_fill 3; fi
+    if (( tabs == 1 )) && [[ "${buf:i-base:1}" == $'\t' ]]; then i=$((i + 1)); continue; fi
+    tabs=0
+    if (( left == 0 )); then return 0; fi
+    i=$((i + 1)); left=$((left - 1))
+  done
+}
+
 # 改行の直後に、いまの文脈で積んだ heredoc の本文を順に読む（i は本文の先頭）。
 # 区切り語の行（<<- なら、そのままの行と、先頭のタブを除いた行の両方を比べる）まで。無ければ残り全部が本文。
 # 引用ありの本文はデータで何もしない。引用なしの本文は \ と改行を連結してから区切り語と
 # 比べ、本文全体を「データの中の $( ) と ` ` だけ実行される」モード（h）で列に積む。
+# $( ) と <( ) の直下では、区切り語で始まり後ろに ) がある行（EOF) など）も本文の終わりで、bash は区切り語の
+# 直後からコマンドとして読み直す。続く heredoc がまだあるときは、残りの読み方が版で違うので止める（#858）。
 _cmd_heredoc_bodies() {
-  local k=$_C_HB cnt=${#_C_HD_WORD[@]} word wq strip line cmp body tab=$'\t'
+  local k=$_C_HB cnt=${#_C_HD_WORD[@]} word wq strip line cmp body tab=$'\t' paren=0 at
+  if (( _C_DEPTH > 0 )) && [[ "${_C_ST_KIND[_C_DEPTH-1]}" == p ]]; then paren=1; fi
   while (( k < cnt )); do
     word="${_C_HD_WORD[k]}"; wq="${_C_HD_Q[k]}"; strip="${_C_HD_STRIP[k]}"
     body=''
     while (( i < n )); do
+      at=$i
       _cmd_next_line
       if (( wq == 0 )); then
         while (( i < n )) && _cmd_odd_trailing_backslash "$line"; do
@@ -575,6 +591,13 @@ _cmd_heredoc_bodies() {
       cmp="$line"
       if (( strip == 1 )); then cmp="${cmp#"${cmp%%[!"$tab"]*}"}"; fi
       if [[ "$cmp" == "$word" || "$line" == "$word" ]]; then break; fi
+      if (( paren == 1 )) && [[ "$cmp" == "$word"*')'* ]]; then
+        if (( k + 1 < cnt )); then
+          deny "Heredoc closed by its delimiter followed by ')' while another heredoc is still open; put each delimiter alone on its line. Blocked conservatively: $cmd" "unanalyzable"
+        fi
+        _cmd_rewind "$at"; _cmd_skip_word "${#word}" "$strip" "$wq"
+        break
+      fi
       if (( wq == 0 )); then body+="$line"$'\n'; fi
     done
     if (( wq == 0 )) && [[ "$body" == *"\$("* || "$body" == *'`'* ]]; then
