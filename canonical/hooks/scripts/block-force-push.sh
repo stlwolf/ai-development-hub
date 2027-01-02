@@ -176,7 +176,8 @@ trap on_unexpected_exit EXIT
 # 判定に入れる（rm -rf $(echo /) を止めるため）。
 #
 # 走査器は文字列を1回だけ通す（各周回で必ず位置が進む）。扱うのは、引用符（'…'・"…"・
-# $'…'）、$( ) と ` `（文脈を積んで同じ走査で segment にする）、$(( )) と (( )) と $[ ]
+# $'…'）、$( )（文脈を積んで同じ走査で segment にする）、` `（bash と同じく、先に閉じの ` までを
+# 切り出し、\ を解いてから、その文字列を走査する。#858）、$(( )) と (( )) と $[ ]
 # （算術式。中の $( ) と ` ` だけ見る）、${ }（引用符と ${ の入れ子を追い、1 token に残す。
 # 中の $( ) は見る）、# の注釈（語の先頭だけ）、heredoc（区切り語の引用の有無・<<- のタブ・
 # 引用なしの本文の \ と改行の連結）、転送（演算子と相手を token から除く）、\ と改行の連結
@@ -217,6 +218,7 @@ _C_RE_DQ=$'^[^\\"`$]*'                       # 二重引用符の中: \ " ` $ �
 _C_RE_HD=$'^[^\\`$]*'                        # 引用なし heredoc の本文: \ ` $ 以外（" は文字）
 _C_RE_AR=$'^[^()$`]*'                        # $(( )) / (( )) の中: ( ) $ ` 以外（中身は見ない）
 _C_RE_AQ=$'^[^][$`]*'                        # $[ ] の中: [ ] $ ` 以外
+_C_RE_BT=$'^[^\\`]*'                         # ` ` の中身の切り出し: \ ` 以外
 _C_RE_VB=$'^[^}{$`"\'\\\\]*'                 # ${ } の中（引用の外）: } { $ ` " ' \ 以外
 _C_RE_PL=$'^[^ \t\n\\\'"$`#&|;(){}!<>]*'     # 引用符の外: 区切り・引用・転送などの記号以外
 _C_SET_MT=$'\n\\\'"$`#&|;(){}!<>'             # 引用符の外で「語と空白だけの並び」を止める記号（空白とタブは含めない）
@@ -249,7 +251,9 @@ cmd_fast_skip() {
 _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_Q=''; _C_DROP=0; _C_DEPTH=0; _C_CURDEPTH=0; _C_RD=0; _C_WB=1
 _C_SL=0; _C_PSEG=(''); _C_PDEF=(''); _C_PTOK=(''); _C_PIN=(''); _C_PINN=(0)
 _C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_SL=()
-_C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=()
+# _C_HB = いまの文脈で積んだ heredoc が、待ち行列の何番目から始まるか。置換の中の改行で読むのは
+# その置換の中で積んだ分だけで、外側の行の heredoc は、外側の改行まで待つ（#858）。
+_C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=(); _C_HB=0; _C_ST_HB=()
 
 # 今の token を segment に加える。転送の相手（_C_DROP=1）なら捨てる。
 _cmd_tok_end() {
@@ -301,6 +305,7 @@ _cmd_push() { # $1 = 種類
     _C_PSEG[_C_SL]=''; _C_PDEF[_C_SL]=''; _C_PTOK[_C_SL]=''; _C_PIN[_C_SL]=''; _C_PINN[_C_SL]=0
     _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_TOK=''; _C_TOKQ=0; _C_DROP=0
   fi
+  _C_ST_HB+=("$_C_HB"); _C_HB=${#_C_HD_WORD[@]}
   _C_Q=''; _C_RD=0; _C_WB=1
   _C_DEPTH=$((_C_DEPTH + 1))
 }
@@ -310,6 +315,7 @@ _cmd_push() { # $1 = 種類
 #   の語を外側の segment の「置換の中の語」に足す（中の語も外側の引数になる）。
 #   置換を含んだ語は字面に $( ) や ` ` を残し引用扱いにする（絶対パスに見せない・既知の名前に当てない）。
 #   外側の語・segment・置換の中の語の途中までは外側の slot に残っているので、変数は空から続ける。
+# b: 中で積んで本文をまだ読んでいない heredoc は、bash と同じく、ここで終わったことにする（#858）。
 # v: 語は続きなので segment は触らない。
 _cmd_pop() {
   local k=$((_C_DEPTH - 1)) kind s
@@ -329,12 +335,14 @@ _cmd_pop() {
     case "$kind" in p) _C_TOK=')' ;; b) _C_TOK='`' ;; r) _C_TOK='))' ;; q) _C_TOK=']' ;; esac
     _C_Q="${_C_ST_Q[k]}"; _C_DROP="${_C_ST_DROP[k]}"; _C_RD="${_C_ST_RD[k]}"
   fi
-  unset '_C_ST_SEGN[k]' '_C_ST_DEFERN[k]' '_C_ST_TOKQ[k]' '_C_ST_SL[k]' '_C_ST_Q[k]' '_C_ST_KIND[k]' '_C_ST_DROP[k]' '_C_ST_RD[k]'
+  if [[ "$kind" == b ]]; then _cmd_heredoc_drop; fi
+  _C_HB="${_C_ST_HB[k]}"
+  unset '_C_ST_HB[k]' '_C_ST_SEGN[k]' '_C_ST_DEFERN[k]' '_C_ST_TOKQ[k]' '_C_ST_SL[k]' '_C_ST_Q[k]' '_C_ST_KIND[k]' '_C_ST_DROP[k]' '_C_ST_RD[k]'
   _C_DEPTH=$((_C_DEPTH - 1))
   _C_WB=0
 }
 
-# 以下の _cmd_* は cmd_scan から呼ばれ、cmd_scan のローカル変数 s（文字列）・n（長さ）・
+# 以下の _cmd_* は _cmd_scan_text から呼ばれ、そのローカル変数 s（文字列）・n（長さ）・
 # i（位置）・base・buf・line を動的スコープで読み書きする（bash の関数のローカル変数は
 # 呼び出し先から見える）。
 
@@ -344,6 +352,49 @@ _cmd_fill() { # $1 = 必要なバイト数
     base=$i; buf="${s:base:_C_BUF + $1}"
   fi
   return 0
+}
+
+# 位置を $1 に戻す。buf がもう先へ進んでいれば、そこから写し直す。
+_cmd_rewind() {
+  i=$1
+  if (( i < base )); then base=$i; buf="${s:base:_C_BUF}"; fi
+}
+
+# 位置 i から続く「\ と改行」を読み飛ばす。bash は字句を読む前に取り除くので、演算子や $ の直後にも入る。
+_cmd_skip_cont() {
+  while _cmd_fill 4 && [[ "${buf:i-base:2}" == "\\"$'\n' ]]; do i=$((i + 2)); done
+}
+
+# バッククォートの中身を走査する（i は開きの ` の次。閉じの ` の次まで進める）。bash は、引用符や注釈や
+# heredoc を見ずに、\ の付かない次の ` までを切り出し、\$ \` \\ と「\ と改行」を解いてから、その文字列を
+# コマンドとして読む。同じ順で読まないと、中で開いた引用符・注釈・heredoc が閉じの ` を越えて、後ろの
+# 行を飲み込む（#858）。二重引用符の中では \" も解く。閉じの ` が無ければ残り全部を中身とする。
+_cmd_backtick() { # $1 = いまの状態（二重引用符の中なら "）
+  local body='' piece='' ch nx
+  while (( i < n )); do
+    # _cmd_fill $((_C_WIN + 3)) と同じ（` ` を密に並べた行で効くので、関数呼び出しを省く）
+    if (( i + _C_WIN + 3 > base + ${#buf} && base + ${#buf} < n )); then base=$i; buf="${s:base:_C_BUF + _C_WIN + 3}"; fi
+    [[ "${buf:i-base:_C_WIN}" =~ $_C_RE_BT ]]
+    piece+="${BASH_REMATCH[0]}"; i=$((i + ${#BASH_REMATCH[0]}))
+    ch="${buf:i-base:1}"
+    if [[ "$ch" == '`' ]]; then break; fi
+    if [[ "$ch" == "\\" ]]; then
+      nx="${buf:i-base+1:1}"
+      case "$nx" in
+        '$'|'`'|"\\") piece+="$nx" ;;
+        $'\n') ;;
+        '"') if [[ "$1" == '"' ]]; then piece+='"'; else piece+='\"'; fi ;;
+        *) piece+="\\$nx" ;;
+      esac
+      i=$((i + 2))
+    fi
+    # 1文字ずつ長い body に足すと長さの2乗の時間がかかるので、窓の大きさまで piece にためる
+    if (( ${#piece} >= _C_WIN )); then body+="$piece"; piece=''; fi
+  done
+  i=$((i + 1))
+  _cmd_push b
+  if [[ -n "$body$piece" ]]; then _cmd_scan_text "$body$piece"; fi
+  _cmd_pop
 }
 
 # 今の token が数字だけなら fd 番号（2>&1 の 2）なので捨てる。それ以外は普通に終える。
@@ -359,16 +410,6 @@ _cmd_tok_fd_end() {
 # << は heredoc、<<< は here-string。相手が ( なら process substitution で、入れ子の文脈として走査する。
 _cmd_redirect() {
   local op="${buf:i-base:1}"
-  if [[ "$op" == '<' && "${buf:i-base+1:1}" == '<' ]]; then
-    if [[ "${buf:i-base+2:1}" == '<' ]]; then
-      _cmd_tok_fd_end
-      i=$((i + 3))
-      _C_DROP=1
-      return 0
-    fi
-    _cmd_heredoc_start
-    return 0
-  fi
   _cmd_tok_fd_end
   case "$op" in
     '&')
@@ -380,8 +421,15 @@ _cmd_redirect() {
       case "${buf:i-base:1}" in '>'|'|'|'&') i=$((i + 1)) ;; esac
       ;;
     '<')
-      i=$((i + 1))
-      case "${buf:i-base:1}" in '>'|'&') i=$((i + 1)) ;; esac
+      i=$((i + 1)); _cmd_skip_cont
+      case "${buf:i-base:1}" in
+        '<')
+          i=$((i + 1)); _cmd_skip_cont
+          if [[ "${buf:i-base:1}" == '<' ]]; then i=$((i + 1)); _C_DROP=1; else _cmd_heredoc_start; fi
+          return 0
+          ;;
+        '>'|'&') i=$((i + 1)) ;;
+      esac
       ;;
   esac
   if [[ "${buf:i-base:1}" == '(' ]]; then
@@ -391,20 +439,28 @@ _cmd_redirect() {
   _C_DROP=1
 }
 
-# heredoc の区切り語を読み、待ち行列に積む（i は << の位置）。区切り語には token と同じ
-# 引用の規則（'…'・"…"・$'…'・\）を当てる。引用符か \ が1つでもあれば「引用あり」とし、
+# heredoc の区切り語を読み、待ち行列に積む（i は << の次の位置）。区切り語には token と同じ
+# 引用の規則（'…'・"…"・$"…"・$'…'・\）を当てる。引用符か \ が1つでもあれば「引用あり」とし、
 # 値は引用を解いたものにする（空も有効）。\ と改行は連結で引用ではない。
+# 置換（$( )・` `・${ }・$[ ]・<( )・>( )）を含む区切り語と、\' と \\ 以外の \ を含む $'…' は、ここで止める。
+# bash はこれも1つの語として読み、値は版で変わる（$( x  y ) は 5.2 で $(x y) になり、\u は 3.2 では
+# 解かない）。値を取り違えると、実行される行を本文と見て通してしまう（#858）。
+# shellcheck disable=SC2016  # '$(' '${' などは字面と比べる文字列で、展開させない
 _cmd_heredoc_start() {
-  local strip=0 word='' wq=0 ch nx
-  _cmd_tok_fd_end
-  i=$((i + 2))
+  local strip=0 word='' wq=0 ch nx at
   if [[ "${buf:i-base:1}" == '-' ]]; then strip=1; i=$((i + 1)); fi
-  while _cmd_fill 3 && [[ "${buf:i-base:1}" == ' ' || "${buf:i-base:1}" == $'\t' ]]; do i=$((i + 1)); done
+  while _cmd_skip_cont && [[ "${buf:i-base:1}" == ' ' || "${buf:i-base:1}" == $'\t' ]]; do i=$((i + 1)); done
   while (( i < n )); do
     _cmd_fill 3
     ch="${buf:i-base:1}"
     case "$ch" in
-      ' '|$'\t'|$'\n'|';'|'|'|'&'|'<'|'>'|'('|')') break ;;
+      ' '|$'\t'|$'\n'|';'|'|'|'&'|'('|')') break ;;
+      '<'|'>')
+        at=$i; i=$((i + 1)); _cmd_skip_cont
+        if [[ "${buf:i-base:1}" == '(' ]]; then _cmd_heredoc_unreadable; fi
+        _cmd_rewind "$at"; break
+        ;;
+      '`') _cmd_heredoc_unreadable ;;
       "'")
         wq=1; i=$((i + 1))
         while (( i < n )) && _cmd_fill 3 && [[ "${buf:i-base:1}" != "'" ]]; do word+="${buf:i-base:1}"; i=$((i + 1)); done
@@ -413,30 +469,36 @@ _cmd_heredoc_start() {
       '"')
         wq=1; i=$((i + 1))
         while (( i < n )) && _cmd_fill 3 && [[ "${buf:i-base:1}" != '"' ]]; do
-          ch="${buf:i-base:1}"
-          if [[ "$ch" == "\\" ]]; then
-            nx="${buf:i-base+1:1}"
-            case "$nx" in '$'|'`'|'"'|"\\") ch="$nx"; i=$((i + 1)) ;; esac
-          fi
+          ch="${buf:i-base:1}"; nx="${buf:i-base+1:1}"
+          case "$ch$nx" in
+            '`'*|'$('|'${'|'$[') _cmd_heredoc_unreadable ;;
+            "\\"$'\n') i=$((i + 2)); continue ;;
+            "\\"[\$\`\"\\]) ch="$nx"; i=$((i + 1)) ;;
+          esac
           word+="$ch"; i=$((i + 1))
         done
         i=$((i + 1))
         ;;
       '$')
-        if [[ "${buf:i-base+1:1}" == "'" ]]; then
-          wq=1; i=$((i + 2))
-          while (( i < n )) && _cmd_fill 3 && [[ "${buf:i-base:1}" != "'" ]]; do
-            ch="${buf:i-base:1}"
-            if [[ "$ch" == "\\" ]]; then
-              nx="${buf:i-base+1:1}"
-              case "$nx" in "'") ch="'"; i=$((i + 1)) ;; "\\") ch="\\"; i=$((i + 1)) ;; esac
-            fi
-            word+="$ch"; i=$((i + 1))
-          done
-          i=$((i + 1))
-        else
-          word+='$'; i=$((i + 1))
-        fi
+        i=$((i + 1)); _cmd_skip_cont
+        case "${buf:i-base:1}" in
+          '('|'{'|'[') _cmd_heredoc_unreadable ;;
+          '$') word+='$$'; i=$((i + 1)) ;;
+          '"') ;;
+          "'")
+            wq=1; i=$((i + 1))
+            while (( i < n )) && _cmd_fill 3 && [[ "${buf:i-base:1}" != "'" ]]; do
+              ch="${buf:i-base:1}"
+              if [[ "$ch" == "\\" ]]; then
+                i=$((i + 1)); ch="${buf:i-base:1}"
+                case "$ch" in "'"|"\\") ;; *) _cmd_heredoc_unreadable ;; esac
+              fi
+              word+="$ch"; i=$((i + 1))
+            done
+            i=$((i + 1))
+            ;;
+          *) word+='$' ;;
+        esac
         ;;
       "\\")
         if [[ "${buf:i-base+1:1}" == $'\n' ]]; then i=$((i + 2)); else wq=1; word+="${buf:i-base+1:1}"; i=$((i + 2)); fi
@@ -445,6 +507,20 @@ _cmd_heredoc_start() {
     esac
   done
   _C_HD_WORD+=("$word"); _C_HD_Q+=("$wq"); _C_HD_STRIP+=("$strip")
+}
+
+# 値を求められない区切り語で止める。
+_cmd_heredoc_unreadable() {
+  deny "Heredoc delimiter too complex to analyze (a substitution or an escape inside it); use a plain word such as 'EOF'. Blocked conservatively: $cmd" "unanalyzable"
+}
+
+# いまの文脈で積んだ heredoc を、待ち行列から捨てる（末尾から外すので、配列に穴は空かない）。
+_cmd_heredoc_drop() {
+  local k=${#_C_HD_WORD[@]}
+  while (( k > _C_HB )); do
+    k=$((k - 1))
+    unset '_C_HD_WORD[k]' '_C_HD_Q[k]' '_C_HD_STRIP[k]'
+  done
 }
 
 # i から次の改行の手前までを line に入れ、i を改行の次へ進める（改行が無ければ末尾まで）。
@@ -472,12 +548,12 @@ _cmd_odd_trailing_backslash() {
   return 1
 }
 
-# 改行の直後に、待ち行列の heredoc の本文を順に読む（i は本文の先頭）。
-# 区切り語の行（<<- なら先頭のタブを除いて比べる）まで。無ければ残り全部が本文。
+# 改行の直後に、いまの文脈で積んだ heredoc の本文を順に読む（i は本文の先頭）。
+# 区切り語の行（<<- なら、そのままの行と、先頭のタブを除いた行の両方を比べる）まで。無ければ残り全部が本文。
 # 引用ありの本文はデータで何もしない。引用なしの本文は \ と改行を連結してから区切り語と
 # 比べ、本文全体を「データの中の $( ) と ` ` だけ実行される」モード（h）で列に積む。
 _cmd_heredoc_bodies() {
-  local k=0 cnt=${#_C_HD_WORD[@]} word wq strip line cmp body tab=$'\t'
+  local k=$_C_HB cnt=${#_C_HD_WORD[@]} word wq strip line cmp body tab=$'\t'
   while (( k < cnt )); do
     word="${_C_HD_WORD[k]}"; wq="${_C_HD_Q[k]}"; strip="${_C_HD_STRIP[k]}"
     body=''
@@ -490,7 +566,7 @@ _cmd_heredoc_bodies() {
       fi
       cmp="$line"
       if (( strip == 1 )); then cmp="${cmp#"${cmp%%[!"$tab"]*}"}"; fi
-      if [[ "$cmp" == "$word" ]]; then break; fi
+      if [[ "$cmp" == "$word" || "$line" == "$word" ]]; then break; fi
       if (( wq == 0 )); then body+="$line"$'\n'; fi
     done
     if (( wq == 0 )) && [[ "$body" == *"\$("* || "$body" == *'`'* ]]; then
@@ -498,7 +574,7 @@ _cmd_heredoc_bodies() {
     fi
     k=$((k + 1))
   done
-  _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=()
+  _cmd_heredoc_drop
 }
 
 # 文字列を1回走査して segment を登録する。$2 はこの文字列の入れ子の深さ、$3 はモード
@@ -509,15 +585,25 @@ _cmd_heredoc_bodies() {
 # shellcheck disable=SC2016  # '$(' '${' などは語の字面に残す文字列で、展開させない
 cmd_scan() {
   local LC_ALL=C
-  local s="$1" n i=0 base=0 buf c nx k st line chunk run joined oldifs flags
-  local -a words
   _C_CURDEPTH="$2"
-  n=${#s}
-  buf="${s:0:_C_BUF}"
   _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_Q="${3:-}"; _C_DROP=0; _C_DEPTH=0; _C_RD=0; _C_WB=1
   _C_SL=0; _C_PSEG=(''); _C_PDEF=(''); _C_PTOK=(''); _C_PIN=(''); _C_PINN=(0)
   _C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_SL=()
-  _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=()
+  _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=(); _C_HB=0; _C_ST_HB=()
+  _cmd_scan_text "$1"
+  # h モードの外側（heredoc の本文そのもの）はデータなので segment にしない。
+  if [[ "$_C_Q" == h ]]; then _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; fi
+  _cmd_seg_end
+}
+
+# 走査の本体。いまの状態のまま $1 を最後まで読む。` ` の中身（解いた文字列）も _cmd_backtick が
+# ここへ渡す。位置と文字列はこの関数のローカル変数なので、戻れば外側の続きから読める。
+# shellcheck disable=SC2016  # '$(' '${' などは語の字面に残す文字列で、展開させない
+_cmd_scan_text() {
+  local s="$1" n i=0 base=0 buf c nx k st line chunk run joined oldifs flags depth=$_C_DEPTH
+  local -a words
+  n=${#s}
+  buf="${s:0:_C_BUF}"
   while (( i < n )); do
     # _cmd_fill $((_C_WIN + 3)) と同じ（1周ごとの関数呼び出しを省く）
     if (( i + _C_WIN + 3 > base + ${#buf} && base + ${#buf} < n )); then base=$i; buf="${s:base:_C_BUF + _C_WIN + 3}"; fi
@@ -610,7 +696,7 @@ cmd_scan() {
               if (( _C_DEPTH > 0 )) && [[ "${_C_ST_KIND[_C_DEPTH-1]}" == v ]]; then _C_TOK+='"'; fi
             fi
             i=$((i + 1)); continue ;;
-          '`') _C_TOK+='`'; _cmd_push b; i=$((i + 1)); continue ;;
+          '`') _C_TOK+='`'; i=$((i + 1)); _cmd_backtick "$st"; continue ;;
           '$')
             nx="${buf:i-base+1:1}"
             if [[ "$nx" == '(' ]]; then
@@ -644,7 +730,7 @@ cmd_scan() {
               i=$((i + 1))
             fi
             ;;
-          '`') _cmd_push b; i=$((i + 1)) ;;
+          '`') i=$((i + 1)); _cmd_backtick '' ;;
           *) i=$((i + 1)) ;;
         esac
         continue ;;
@@ -663,7 +749,7 @@ cmd_scan() {
             elif [[ "$nx" == '[' ]]; then _C_TOK+='$['; _cmd_push q; i=$((i + 2))
             else _C_TOK+='$'; i=$((i + 1)); fi
             ;;
-          '`') _C_TOK+='`'; _cmd_push b; i=$((i + 1)) ;;
+          '`') _C_TOK+='`'; i=$((i + 1)); _cmd_backtick '' ;;
           '"') _C_TOK+='"'; _C_Q='"'; i=$((i + 1)) ;;
           "'")
             # 外側が二重引用符の中なら、${ } の中の ' は文字（置換を無効にしない）
@@ -689,7 +775,7 @@ cmd_scan() {
         ;;
       $'\n')
         _cmd_seg_end; i=$((i + 1))
-        if (( ${#_C_HD_WORD[@]} > 0 )); then _cmd_heredoc_bodies; fi
+        if (( ${#_C_HD_WORD[@]} > _C_HB )); then _cmd_heredoc_bodies; fi
         ;;
       "\\")
         nx="${buf:i-base+1:1}"
@@ -715,10 +801,7 @@ cmd_scan() {
           *) _C_TOK+='$'; _C_WB=0; i=$((i + 1)) ;;
         esac
         ;;
-      '`')
-        if (( _C_DEPTH > 0 )) && [[ "${_C_ST_KIND[_C_DEPTH-1]}" == b ]]; then _cmd_pop; else _C_TOK+='`'; _cmd_push b; fi
-        i=$((i + 1))
-        ;;
+      '`') _C_TOK+='`'; i=$((i + 1)); _cmd_backtick '' ;;
       '#')
         if (( _C_WB == 1 )); then
           _cmd_next_line; i=$((i - 1))
@@ -770,10 +853,7 @@ cmd_scan() {
     esac
   done
   # 閉じていない置換は、中身を segment として残し、外側へ戻ってから閉じる（外側を捨てない）。
-  while (( _C_DEPTH > 0 )); do _cmd_pop; done
-  # h モードの外側（heredoc の本文そのもの）はデータなので segment にしない。
-  if [[ "$_C_Q" == h ]]; then _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; fi
-  _cmd_seg_end
+  while (( _C_DEPTH > depth )); do _cmd_pop; done
 }
 
 # shell の token の後ろをオプションとして歩き、-c があればその文字列を列に積む（積んだら 0）。

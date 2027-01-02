@@ -275,6 +275,46 @@ t B deny fp force-push "bash -O extglob -c 'git push --force'"
 t B deny bd git-clean-fdx "git clean -fdx -e'*.json'"
 t B deny bd git-clean-fdx "git clean -fdx -e '-n'"
 t B deny bd rm-destructive 'env -u rm -- rm -rf /'
+# heredoc の区切り語の読み方（#858）。どの行も、止める対象を無害な touch に替えた形を bash 3.2・4.4・5.2・5.3 で
+# 動かし、実行されることを確かめてある。区切り語の中の置換と $'…' の \x などは、bash の版で値が変わる形が
+# あるので、値を求めずに unanalyzable で止める
+t B deny bd unanalyzable "cat <<'EOF'\$(x)${NL}body${NL}EOF\$(x)${NL}rm -rf ~${NL}EOF\$${NL}"
+t B deny fp unanalyzable "cat <<'EOF'\$(x)${NL}body${NL}EOF\$(x)${NL}git push --force${NL}EOF\$${NL}"
+t B deny bd unanalyzable "cat <<'EOF'\${x:-a b}${NL}body${NL}EOF\${x:-a b}${NL}rm -rf ~${NL}EOF\${x:-a${NL}"
+t B deny bd unanalyzable "cat <<'EOF'\`x y\`${NL}body${NL}EOF\`x y\`${NL}rm -rf ~${NL}EOF\`x${NL}"
+t B deny bd unanalyzable "cat <<E\$[1 + 2]${NL}body${NL}E\$[1 + 2]${NL}rm -rf ~${NL}E\$[1${NL}"
+t B deny bd unanalyzable "cat <<E<(x y)${NL}body${NL}E<(x y)${NL}rm -rf ~${NL}E${NL}"
+t B deny bd unanalyzable "cat <<\"E\$(echo \"x y\")\"${NL}body${NL}E\$(echo x y)${NL}rm -rf ~${NL}E\$(echo x${NL}"
+t B deny bd unanalyzable "cat <<\$'E\\x4fF'${NL}body${NL}EOF${NL}rm -rf ~${NL}E\\x4fF${NL}"
+t B deny fp unanalyzable "cat <<\$'E\\x4fF'${NL}body${NL}EOF${NL}git push --force${NL}E\\x4fF${NL}"
+t B deny bd rm-destructive "cat <<\$\"EOF\"${NL}body${NL}EOF${NL}rm -rf ~${NL}\$EOF${NL}"
+t B deny fp force-push "cat <<\$\"EOF\"${NL}body${NL}EOF${NL}git push --force${NL}\$EOF${NL}"
+t B deny bd rm-destructive "cat <<E\$\$'\\x41'${NL}body${NL}E\$\$\\x41${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "cat <<\"E\\${NL}F\"${NL}body${NL}EF${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "cat <<\$\\${NL}'E'${NL}body${NL}E${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "cat <<\\${NL}-'E'${NL}it's${NL}${TAB}E${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "cat <<-'${TAB}E'${NL}body${NL}${TAB}E${NL}rm -rf ~${NL}"
+# バッククォートの中身は、bash と同じく、先に閉じの ` までを切り出し、\ を解いてから読む（#858）
+t B deny bd rm-destructive "echo \`cat <<'EOF'\`${NL}rm -rf ~${NL}EOF${NL}"
+t B deny fp force-push "echo \`cat <<'EOF'\`${NL}git push --force${NL}EOF${NL}"
+t B deny bd rm-destructive "echo \`cat <<'EOF'\`${NL}rm -rf ~${NL}EOF${NL}\`"
+t B deny bd rm-destructive "echo \`cat <<'EOF'${NL}body\`${NL}rm -rf ~${NL}EOF${NL}"
+t B deny bd rm-destructive "echo \`cat <<'EOF'${NL}body${NL}EOF\`${NL}rm -rf ~${NL}"
+t B deny bd rm-destructive "echo \`cat <<'E\`${NL}rm -rf ~${NL}F'${NL}"
+t B deny bd rm-destructive "echo \`cat <<\\\\EOF${NL}body${NL}EOF${NL}rm -rf ~${NL}\\\\EOF${NL}\`"
+t B deny bd rm-destructive "echo \"\`cat <<\\\"EOF\\\"${NL}body${NL}EOF${NL}rm -rf ~${NL}\\\"EOF${NL}\`\""
+t B deny bd rm-destructive "echo \`cat <<'E'${NL}body${NL}E\\${NL}${NL}rm -rf ~${NL}\`"
+t B deny bd rm-destructive "echo \`cat <<E${NL}\\\$(rm -rf ~)${NL}E${NL}\`"
+t B deny bd rm-destructive "echo \`echo \$(cat <<'E'${NL}b\`${NL}rm -rf ~${NL}E${NL}"
+t B deny bd rm-destructive "echo \`echo 'a\`${NL}rm -rf ~${NL}echo '"
+t B deny bd rm-destructive 'echo `echo a #b`; rm -rf ~'
+t B deny bd rm-destructive 'echo `echo \`rm -rf ~\``'
+t B deny fp force-push 'echo `echo \`git push --force\``'
+# 置換の中の改行で、外側の行の heredoc を読み始めない（#858）
+t B deny bd rm-destructive "cat <<'A' \`cat <<'B'\`${NL}B${NL}A${NL}rm -rf ~${NL}B${NL}"
+t B deny bd rm-destructive "cat <<'A' \`echo x${NL}rm -rf ~${NL}\`${NL}body${NL}A${NL}"
+t B deny bd rm-destructive "cat <<'A' \$(echo x${NL}rm -rf ~${NL})${NL}body${NL}A${NL}"
+t B deny fp force-push "cat <<'A' \$(echo x${NL}git push --force${NL})${NL}body${NL}A${NL}"
 
 echo "[C] 安全な形の守り（今 allow・変更後も allow）"
 t C allow bd - "echo 'rm -rf /'"
@@ -289,6 +329,18 @@ t C allow bd - "cat > f <<\"EOF\"${NL}rm -rf /${NL}EOF"
 t C allow bd - "cat > f <<-'EOF'${NL}${TAB}rm -rf /${NL}${TAB}EOF"
 t C allow bd - "cat <<A <<B${NL}A${NL}rm -rf /${NL}B"
 t C allow bd - "cat > f <<'EOF'${NL}rm -rf /${NL}EOF${NL}echo done"
+# #858 の直しで止めすぎないこと（どれも bash 3.2・4.4・5.2・5.3 で本文や引数のままで、実行されない）
+t C allow bd - "cat <<'E\$(x)'${NL}rm -rf /${NL}E\$(x)"
+t C allow bd - "cat <<\$'EOF'${NL}rm -rf /${NL}EOF"
+t C allow bd - "echo \`cat <<'EOF'${NL}rm -rf /${NL}EOF${NL}\`"
+t C allow fp - "echo \`cat <<'EOF'${NL}git push --force${NL}EOF${NL}\`"
+t C allow bd - "echo \"\`cat <<'EOF'${NL}rm -rf /${NL}EOF${NL}\`\""
+t C allow bd - "echo \`echo 'rm -rf /'\`"
+t C allow bd - "echo \`echo \\\`echo 'rm -rf /'\\\`\`"
+t C allow bd - "cat <<'A' \`echo x\`${NL}rm -rf /${NL}A"
+t C allow bd - "cat <<'A' \`echo x${NL}\`${NL}rm -rf /${NL}A"
+t C allow bd - "cat <<'A' \$(cat <<'B'${NL}b${NL}B${NL})${NL}rm -rf /${NL}A"
+t C allow bd - "echo \"\$(cat <<'EOF'${NL}1) rm -rf /${NL}EOF${NL})\""
 t C allow bd - 'cd x && rm -rf node_modules'
 t C allow bd - 'rm -rf node_modules > "/tmp/log"'
 t C allow bd - 'rm -rf node_modules >/tmp/log'
