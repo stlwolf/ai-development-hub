@@ -25,6 +25,10 @@ observations:
     ref: "#671"
     state: followed
     note: "試していなかった点の確かめ（I1-1）と実物の確かめ（I3-4）で、検証用のペインの claude を exec env … claude の形で起こし、bash モードの oe register root で lease の本人確認が通った"
+  - date: 2026-12-25
+    ref: "#820"
+    state: followed
+    note: "reopen は子のペインを exec env … claude の形で起こす。テストで exec の形を確かめ、tmux ごと落とす試験で、開き直した子が自分の oe recover で本人確認を通ることを3回見た"
 exclusions:
   - "人が対話のシェルで claude を打つ場合（シェルがジョブ制御で claude を別のプロセスグループに置くので、前面のプロセスは claude になる）"
   - "claude を exec で起こす場合（ペインの最初のプロセスも前面のプロセスも claude になる）"
