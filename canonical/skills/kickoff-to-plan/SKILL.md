@@ -220,14 +220,14 @@ Kickoff:
 ### Step 1b: SQLite ライブラリ代替調査（Step 0/1 で解明不十分な場合）
 
 - better-sqlite3 以外の選択肢を調査
-- sql.js（WASM版）の制約を確認
+- sql.js（WASM ビルド）の制約を確認
 ```
 
 Plan:
 ```
 Step 1b: SQLite ライブラリ代替調査（条件: Step 0/1 で解明不十分な場合）
   - better-sqlite3 以外の選択肢を調査
-  - sql.js（WASM版）の制約を確認
+  - sql.js（WASM ビルド）の制約を確認
 ```
 
 ### Step 4: 完全性チェック

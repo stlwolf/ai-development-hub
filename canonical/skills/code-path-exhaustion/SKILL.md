@@ -65,14 +65,14 @@ hypothesis ファイル（確定時証跡）→ closure 時に `episode-retrospe
 
 - `persistent-exploration`: 諦めず代替アプローチを尽くす突破口チェックリスト（手段集合）。本スキルとの差は**時系列の前後ではなく役割**: 本スキル＝「外部要因に飛ぶ gate＋コードパス read-state の証跡フォーマット」、persistent＝「突破口チェックリスト」。手順3 で persistent を**内包**し、実運用では両者を交互に行き来する（線形の前後ではない）。
 - `reframe-on-stall-rule`: 空転時のゼロベース作り直し（探索中の反射）。仮説が同じ抽象度で横滑りしているなら本スキルの外部化と同時に効きうる — 仮説を外部化してなお空転なら reframe で枠ごと組み直す。
-- `sentry-investigation`: Sentry API のパターン集（道具）。本スキルはコードパス網羅の起動条件。
+- `sentry-investigation`: Sentry API のパターン集（ツール）。本スキルはコードパス網羅の起動条件。
 - `issue-debug`: 調査フロー全体。本スキルはその Step（コード探索→原因分析）での「外部要因ゲート」。
 - `exhaustion-before-conclusion-rule`: 傘原則。本スキルはバグ調査ドメインの層2。
 - `predecision-exploration`（#77）: 設計確定の層2（別ドメイン・別トリガ）。確定時証跡＋外部化のパターンは共通。
 
 ## 限界
 
-- compliance はモデル依存。hook は **advisory（ブロックしない）**。hard 版は段階導入に移行: 生成・反証の物理分離は **`oe-refute`（Stage A・engine 統合の同期反証 verb・PR #184）で着地**（独立レーンが生成と物理分離で反証）。決定的な強制ブロック・スクリプト層の収束カウント（hard 化）は engine verify ゲート拡張（Stage B）／ #24（フック軸・Stage C）／ CLI cockpit の infra 強化待ちで defer。
+- compliance はモデル依存。hook は **advisory（ブロックしない）**。hard な仕組みは段階導入に移行: 生成・反証の物理分離は **`oe-refute`（Stage A・engine 統合の同期反証 verb・PR #184）で着地**（独立レーンが生成と物理分離で反証）。決定的な強制ブロック・スクリプト層の収束カウント（hard 化）は engine verify ゲート拡張（Stage B）／ #24（フック軸・Stage C）／ CLI cockpit の infra 強化待ちで defer。
 - hook は現状 **Claude 側のみ**配線（codex / cursor は PostToolUse 未配線）。スキル本体は3者配信される。
 
 ## 参照

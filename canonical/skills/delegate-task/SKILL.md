@@ -15,7 +15,7 @@ description: 親子 Claude Code セッション間の委譲操作を行う。del
 ## 前提
 
 - tmux 環境（`$TMUX_PANE` が設定されていること）
-- engine の入口 `oe` が呼べること（`oe delegate` / `oe send` / `oe list` / `oe report` の形で呼ぶ。入口が PATH に無いときの呼び方は `doc-flow-guardrail` の「verb 解決規約」節）
+- engine のコマンド `oe` が呼べること（`oe delegate` / `oe send` / `oe list` / `oe report` の形で呼ぶ。`oe` が PATH に無いときの呼び方は `doc-flow-guardrail` の「verb 解決規約」節）
 - `jq` が PATH にあること（アドレッシング解決に使用）
 
 ---
@@ -25,7 +25,7 @@ description: 親子 Claude Code セッション間の委譲操作を行う。del
 | コマンド | 方向 | 役割 |
 |---------|------|------|
 | `oe-delegate` | 親 → 子 | 子ペインを起動（spawn）し、最初のキックを送る。registry に登録 |
-| `oe-send` | 任意 → 任意 | 既存ペインへ 1 行 / brief を送る汎用入口。宛先はラベル or `%N` |
+| `oe-send` | 任意 → 任意 | 既存ペインへ 1 行 / brief を送る汎用のコマンド。宛先はラベル or `%N` |
 | `oe-list` | — | 宛先候補を source 列付きで一覧（誤送信防止） |
 | `oe-register` | — | 手動起動 pane を登記（`root`=自己 root / `link %N`=相手を自分の下に）。spawn を経ない pane を oe-tree / cockpit に現す |
 | `oe-report` | 子 → 親 | （legacy）子→親の申し送り。**戻しは `oe send --to-parent` に一本化**（`oe-report` は古い子が残っていないと確かめてから廃止する） |
@@ -67,9 +67,9 @@ oe delegate -w "$REPO" --label "#N" --agent codex --brief "$REPO/.oe/brief-N.md"
 - 子の報告（`oe send`）を承認の画面に止めないために、hub が配る実行ポリシーの規則（`~/.codex/rules/oe-child.rules`・`oe` の1行）が要る。無ければ `oe delegate` が1行知らせて続ける（報告のたびに承認の要求に回る）。
 - git の書き込み（本体の `.git` と worktree の gitdir）・engine の状態の置き場・tmux のソケットは、`oe delegate` が起こす1行で、その子のセッションにだけ渡す。子は sandbox の中で `git add`・`git commit` までできる。sandbox の中のプロセスの直接の通信は閉じているので、`git push` と `gh` はそのままでは通らない（push と PR は統括が行う）。
 - Codex の sandbox は安全の境界ではない。子は tmux のソケットを通せば親と同じ権限でコマンドを走らせられ、共通の `.git` と engine の記録にも書ける（Claude の子と同じ）。Claude の子と違って判定器が子の操作を裁かないので、外から来た文（Web のページ・知らない人が書いた issue や PR）を読ませる作業を Codex の子に任せない。
-- 子が `oe` をほかのコマンドとつないで打つと、`oe` は sandbox の中で走って止まり、「単独で打ち直す」と返す。
-- 子の決まりの文は「委譲の書面で頼まれた作業についてだけ親へ報告する」で、`oe send --to-parent` は、Codex の子の主の会話（記録の `source` が `cli`）でない会話（Codex の記憶の整理・子が打った `codex exec` など）からは送らずに exit 6 で断る。
-- 受領の印と拍動の hook（`canonical/hooks/codex.hooks.json` の `UserPromptSubmit`・`PostModelRequest`）は、owner が Codex の `/hooks` で信頼を登録してから動く。無くても、`oe delegate` が起こしたときと子が `oe send` を打つたびに engine が書く拍動の床で、lease からペインを引ける。
+- 子が `oe` をほかのコマンドとつないで実行すると、`oe` は sandbox の中で走って止まり、「単独で実行し直す」と返す。
+- 子の決まりの文は「委譲の書面で頼まれた作業についてだけ親へ報告する」で、`oe send --to-parent` は、Codex の子の主の会話（記録の `source` が `cli`）でない会話（Codex の記憶の整理・子が実行した `codex exec` など）からは送らずに exit 6 で断る。
+- 受領の印と拍動の hook（`canonical/hooks/codex.hooks.json` の `UserPromptSubmit`・`PostModelRequest`）は、owner が Codex の `/hooks` で信頼を登録してから動く。無くても、`oe delegate` が起こしたときと子が `oe send` を実行するたびに engine が書く拍動の床で、lease からペインを引ける。
 - 新しい workspace（worktree ごと）を初めて開くとき、Codex はフォルダの信頼の確認を出す。`oe delegate` は、workspace のもとのリポジトリ（main の作業ツリー）を owner が Codex で信頼済み（`$CODEX_HOME/config.toml` の `[projects."<path>"]`・読むだけで書き換えない）のときだけ Enter を1回送って進む。信頼されていないとき・画面を読めないときは、最初の1行を送らずに exit 4 で止まり案内を出す（ペインは残る）。そのときは人が子のペインで答えてから、最初の1行を `oe send` で送る。
 - Codex の子が自分の pid を読む（`oe lease bind`・`oe recover`）には、`oe` が規則で sandbox の外に出ている必要がある（sandbox の中では `ps` が失敗する）。
 
@@ -100,14 +100,14 @@ oe delegate -w "$REPO" --label "#N" "Issue #N を実装して。リポジトリ:
 
 `oe-delegate` は spawn + キックに専念し、戻し（report）を一切焼き付けない（Unix 哲学・単機能）。
 子に報告させたいなら、その指示は **task / brief の本文に自分で書く**。戻しの送信自体は子が
-汎用の `oe send` で行う（形は下記「戻し」・入口 `oe` が PATH に在るかは `command -v oe` で確かめる）。
+汎用の `oe send` で行う（形は下記「戻し」・コマンド `oe` が PATH に在るかは `command -v oe` で確かめる）。
 
 ### worktree 作成分担（子が自作・統括は hands-off）
 
 委譲では **worktree を作るのは子**で、統括（親）は作らない。誰が作るかを取り違えると統括の pane が迷子になる。
 
 - **子が自分の worktree を作る**: 子は自分の pane で `wt switch --create <branch>` を実行する（`wt switch` がそのペインの pane-issue state＝`#N` を書き、以後 `oe send "#N"` で指せる。issue 起点でも同じ）。並列委譲でも**各子がそれぞれ自分の分を作る**。
-- **統括（親）は事前作成しない・hands-off**: 親が `wt switch --create` すると親自身のペインの pane-issue state（`#N`）が張り替わり、親ペイン自身が迷子になる（`oe-send` の宛先解決もずれる）。**hands-off が統括の条件**。親がどうしても worktree を用意する稀な場合だけ、pane-issue state を書き換えない `git worktree add`（`wt switch` による pane-issue 更新を避ける）を使う。
+- **統括（親）は事前作成しない・hands-off**: 親が `wt switch --create` すると親自身のペインの pane-issue state（`#N`）が書き換わり、親ペイン自身が迷子になる（`oe-send` の宛先解決もずれる）。**hands-off が統括の条件**。親がどうしても worktree を用意する稀な場合だけ、pane-issue state を書き換えない `git worktree add`（`wt switch` による pane-issue 更新を避ける）を使う。
 - **per-issue は end-to-end で子へ**: 各 issue の最初の洗い出しから先の作業（設計 SO / 調査 / 実装）を統括が自分の会話で巻き取らず、issue ごとに子スレッドへ一気通貫で委譲する（親 lean）。複数の issue をまとめて read-only で洗い出す最初の作業だけは親 or 使い捨て subagent が担ってよい。
 - **マージ・worktree 掃除は親 / 人間（Human Gate、HG）**: 子は完了報告のみ行い、マージも worktree 掃除もしない。
 
@@ -154,7 +154,7 @@ oe delegate -w "$REPO" --label "#N" --elevated \
 
 ## send（既存ペインへの送信）
 
-`oe-delegate` で起動した子に限らず、**既に動いているペイン**へ 1 行や brief を送る。親→子の追加指示、関連の薄い側道会話、（必要なら）子→親の返しにも使える汎用入口。
+`oe-delegate` で起動した子に限らず、**既に動いているペイン**へ 1 行や brief を送る。親→子の追加指示、関連の薄い側道会話、（必要なら）子→親の返信にも使える汎用のコマンド。
 
 ```bash
 # ラベルで送る（registry / pane-issue で解決）
@@ -211,11 +211,11 @@ oe list
 
 Claude Code の auto モードで動く統括が、owner の承認を `oe send` で子へ中継したとき、判定器（auto mode の classifier）がその送信を止めることがある。ほかのツール（Codex・Cursor）と、auto モードでない Claude Code には当てはまらない。
 
-1. **同じ中継を、形を変えて撃ち直さない。** 文を隠す、別の道具で送る、といった撃ち直しは、判定器の迂回に当たる。
+1. **同じ中継を、形を変えて撃ち直さない。** 文を隠す、別のツールで送る、といった撃ち直しは、判定器の迂回に当たる。
 2. **owner に、親（統括）のペインで次のどちらかをしてもらうよう頼む。** 頼むときは、止められた送信の宛先と本文をそのまま示す。
    - 次の発話で、中継する変更を具体的に名指す（どの子に、何を承認したと伝えるか）。判定器はそれを承認として読み、もう一度判断する。「送ってよい」のように動作だけを言うと、止まったままになりうる。
    - 端末の `claude` で、`Blocked by auto mode` の確認が出ていればそこで許可する。出ていなければ、`/permissions` の「Recently blocked」のタブ（2.1.314 より前は「Recently denied」）で、止められた行を選び、本文を読んでから `r` を押し、`Esc` で閉じる。どちらもその1回だけの許可にする。確認の画面の「Always allow」は選ばない（`oe send` の許可の規則が残り、以後の送信が判定器を通らなくなる）。デスクトップアプリの `/permissions` にはこのタブが無いので、アプリでは1つ目の手順を使う。
-3. **それでも通らなければ、手を打つのをやめて owner に状況を報告し、扱いを決めてもらう。** owner が子のペインへ直接打つことを、既定の手当てにしない。
+3. **それでも通らなければ、手段を変えて試すのをやめて owner に状況を報告し、扱いを決めてもらう。** owner が子のペインへ直接入力することを、既定の手当てにしない。
 4. **中継の文には owner の言葉をそのまま引く。** 中継の文は、子の側では利用者の発話として届く。owner が言っていない承認を書かない。
 
 この手順は暫定である。`Recently blocked` と名指しの手順は Claude Code の公式の文書にあるが、`oe send` の中継の拒否でどちらが効くかは確かめていない。例外の文と hook を試す #471 の結果で書き直す。
@@ -234,9 +234,9 @@ oe register root --label "#N"
 oe register link "%37" --label "#150"
 ```
 
-- `link` の guard: target 非生存 / `%self` / 生存する別親の子 → 拒否（他人の子の横取り防止・`--force` で reparent）。target が自分の祖先（登記の親をたどって当たるペイン、または lease の祖先）→ 拒否（親子の輪を作らない・`--force` でも上書きしない）。向きを入れ替えたいときは、拒否の文の案内に従う。自分の登記に生きた親がいれば、先に自分を `root --force` で root にすると lease の親も外れて link できる。登記に自分の行が無い・親が空・親が gone のときは、`root --force` を打っても lease の親は外れず、lease の祖先への link は拒否されたままになる。orphan（親 gone）は引き取り可・既に自分の子は冪等
+- `link` の guard: target 非生存 / `%self` / 生存する別親の子 → 拒否（他人の子の横取り防止・`--force` で reparent）。target が自分の祖先（登記の親をたどって当たるペイン、または lease の祖先）→ 拒否（親子の輪を作らない・`--force` でも上書きしない）。向きを入れ替えたいときは、拒否の文の案内に従う。自分の登記に生きた親がいれば、先に自分を `root --force` で root にすると lease の親も外れて link できる。登記に自分の行が無い・親が空・親が gone のときは、`root --force` を実行しても lease の親は外れず、lease の祖先への link は拒否されたままになる。orphan（親 gone）は引き取り可・既に自分の子は冪等
 - `root` の guard: 生きた親を持つ委譲子の自己 root 化（cold-start 手順の誤実行など）は拒否（detach 防止・`--force` で明示 re-root）
-- `root` は統括の lease も作る（#727）。同じリポジトリに名前のある統括が開いているか、名前の無い置き場を統括の名前の付け替えで閉じたリポジトリでは、名前の無い `root` は登記も lease も書かずに止まる。そのときは `--name <統括の名前>` を付けて打つ（例: `oe register root --label "#N" --name <名前>`。名前は英小文字で始まり、英小文字・数字・`-` の24文字まで）。付けた名前のフォルダ（`.oe/supervisors/<名前>/`）は、統括をやめたあとも名前の予約として残る。名前の決まりは `doc-flow-guardrail` の③の手順4 にある
+- `root` は統括の lease も作る（#727）。同じリポジトリに名前のある統括が開いているか、名前の無い置き場を統括の名前の付け替えで閉じたリポジトリでは、名前の無い `root` は登記も lease も書かずに止まる。そのときは `--name <統括の名前>` を付けて実行する（例: `oe register root --label "#N" --name <名前>`。名前は英小文字で始まり、英小文字・数字・`-` の24文字まで）。付けた名前のフォルダ（`.oe/supervisors/<名前>/`）は、統括をやめたあとも名前の予約として残る。名前の決まりは `doc-flow-guardrail` の③の手順4 にある
 - 登記後は `oe send "#N"` / `oe-list` / `oe-tree` が通常どおり解決する（registry の record を書くだけ・既存挙動は不変）
 
 ---
@@ -319,19 +319,19 @@ ps -o %cpu= -p "$PID"
 
 **片方だけでは足りない。両方通す。それでも十分条件にはならない。**
 
-まず入力欄の行を正しく取る。**`❯` を含む行を拾い、その最後の1行を取る**（送信済みメッセージの echo も `❯` を含むが画面の上方に出るので、最後の1行が入力欄になる）。capture の前にペインが mode に入っていないか確かめる（トラックパッドのスクロールで copy-mode に入ると、入力欄が視野から外れて材料そのものが消える）。長い入力は折り返されるので `-J` で結合する。
+まず入力欄の行を正しく取る。**`❯` を含む行を集め、その最後の1行を取る**（送信済みメッセージの echo も `❯` を含むが画面の上方に出るので、最後の1行が入力欄になる）。capture の前にペインが mode に入っていないか確かめる（トラックパッドのスクロールで copy-mode に入ると、入力欄が視野から外れて材料そのものが消える）。長い入力は折り返されるので `-J` で結合する。
 
 ```bash
 tmux display-message -p -t "%N" '#{pane_in_mode}'          # 1 なら先に解除する
 tmux capture-pane -p -e -J -t "%N" -S -6 | grep '❯' | tail -n 1
 ```
 
-⚠ **属性付き（`-e`）の capture では、`❯` に行頭の錨を打ってはいけない。** 属性付きの行は `❯` より前に属性のエスケープ列が来るので、行頭を要求すると**1行も取れない**。engine の `lib/delegate-send.sh` は行頭に錨を打つ形を使っているが、あちらが読んでいるのは**属性なしの capture** である。**錨の有無は capture の取り方とセットで決まる**ので、検出器を別の取り方へ移すときはそのまま持っていかない。
+⚠ **属性付き（`-e`）の capture では、`❯` に行頭の錨を付けてはいけない。** 属性付きの行は `❯` より前に属性のエスケープ列が来るので、行頭を要求すると**1行も取れない**。engine の `lib/delegate-send.sh` は行頭に錨を付ける形を使っているが、あちらが読んでいるのは**属性なしの capture** である。**錨の有無は capture の取り方とセットで決まる**ので、検出器を別の取り方へ移すときはそのまま持っていかない。
 
 - **属性を見る**: 取れた行の `❯` の**後ろ**が `ESC[2m`（薄い表示）で始まっていれば、それは補完の予測であって未送信の入力ではない。見るのは**後ろだけ**にする — `❯` の前に付く色の属性は場面で変わる（`ESC[39m` のことも `ESC[37m` のこともある）ので、そちらを判定材料にしない。**この署名は検証した環境で観測されたものであって、一般の契約ではない。** 描画は TUI の実装に依存し、属性の並びは結合されうる。**判定が外れたときにまず疑うのは子ではなく自分の検出器**である。
-- **送信記録と突合する**: engine の送信イベント記録（既定は `~/.claude/state/oe-events.jsonl`・`OE_EVENT_DIR` で変わる）に、そのペイン宛（`to.pane`）の送信が残っているか見る。**記録があることは実入力の裏付けになるが、記録が無いことは補完の証明にならない。** 覆えるのは engine 経由の送信だけで、**人がそのペインへ直接打った入力はイベントに残らない**。`oe send --no-enter` も実入力を入力欄へ置くだけで送信イベントを残さないし、記録自体が best-effort で `OE_EVENT_LOG=0` や `jq` 不在では黙って欠ける。
+- **送信記録と突合する**: engine の送信イベント記録（既定は `~/.claude/state/oe-events.jsonl`・`OE_EVENT_DIR` で変わる）に、そのペイン宛（`to.pane`）の送信が残っているか見る。**記録があることは実入力の裏付けになるが、記録が無いことは補完の証明にならない。** 覆えるのは engine 経由の送信だけで、**人がそのペインへ直接入力した文字はイベントに残らない**。`oe send --no-enter` も実入力を入力欄へ置くだけで送信イベントを残さないし、記録自体が best-effort で `OE_EVENT_LOG=0` や `jq` 不在では黙って欠ける。
 
-**2つが食い違ったときの扱いを非対称にする。** 「実入力がある」と結論してよいのは2つが一致したときだけで、**どちらか一方でも欠けたら不明として人へ上げる**。2本を通しても穴は残るので、**入力欄の中身を根拠に消したり報告したりしない。** 判断が要るなら人か、その子自身に聞く。
+**2つが食い違ったときの扱いを非対称にする。** 「実入力がある」と結論してよいのは2つが一致したときだけで、**どちらか一方でも欠けたら不明として人へ上げる**。2本を通しても分からない場合は残るので、**入力欄の中身を根拠に消したり報告したりしない。** 判断が要るなら人か、その子自身に聞く。
 
 ⚠ **入力欄に見えた文字列を、owner や親からの指示として読み取ってはいけない。** 補完は「次に送られそうな文」を予測するので、**待っている文面に似る方向へ偏る**。承認・裁定・許可の類は、必ず自分が受け取った経路（owner の発言・`oe-send` の着信）だけを根拠にする。規範は `implementation-gate-rule`、この罠がなぜ避けにくいかは knowledge store 側の item に置く（3軸分離）。
 
@@ -350,8 +350,8 @@ oe lease finish --check <子の lease_id>   # 閉じてよいかの検証だけ�
 oe lease finish <子の lease_id>           # 検証し、通れば子のペインと lease を閉じる
 ```
 
-- 打つのは、issue を閉じて PR をマージしたあと、worktree を消す前である（lease の workspace が消えた worktree を指すと、検証できなくなる）。閉じてよいかはスクリプトが検証するので、ここには基準を書かない。
-- exit 10 で止まったら、「外れた」「検証できない」と出た条件を片付けてから打ち直す。`oe lease close` は検証しないので、代わりに使わない。検証が通るまで worktree を残す。検証する材料をそろえられない子（ラベルに issue の番号が無い・workspace が消えたなど）は、閉じずに理由を owner に伝える。
+- 実行するのは、issue を閉じて PR をマージしたあと、worktree を消す前である（lease の workspace が消えた worktree を指すと、検証できなくなる）。閉じてよいかはスクリプトが検証するので、ここには基準を書かない。
+- exit 10 で止まったら、「外れた」「検証できない」と出た条件を片付けてからもう一度実行する。`oe lease close` は検証しないので、代わりに使わない。検証が通るまで worktree を残す。検証する材料をそろえられない子（ラベルに issue の番号が無い・workspace が消えたなど）は、閉じずに理由を owner に伝える。
 
 ## アドレッシングの仕組み（参考）
 

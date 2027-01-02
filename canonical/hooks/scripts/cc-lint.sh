@@ -119,7 +119,7 @@ hfr_deny_detail() {
 }
 
 # 前提コマンドの検査。jq 不在は trap でも rc=2 へ収束するが、それだと利用者に出る
-# メッセージが「hook internal error (exit 127)」という汎用文になる。入口で明示的に
+# メッセージが「hook internal error (exit 127)」という汎用文になる。最初に明示的に
 # 検査して何が足りないかを伝える（trap は backstop として残す）。
 # **deny() は使えない** — あれは jq で JSON を組むので、jq 不在ではそれ自体が落ちる。
 require_jq() {

@@ -14,7 +14,7 @@ depends:
 
 > **不変条件**: 設計を確定する前に、初期案セットの外にある代替探索 SO を最低1回**実行**し、その結果（探索木＋SO 出力パス＋採否）を**確定前に artifact へその場で残す**。記録を closure（episode）まで先送りしない。
 
-「収束をスクリプト層のカウントで判定する」hard 版は本スキルには含まない（defer、限界参照）。
+「収束をスクリプト層のカウントで判定する」hard な仕組みは本スキルには含まない（defer、限界参照）。
 
 ## いつ使うか
 
@@ -54,7 +54,7 @@ wez notify の option C（TTY 直接書き込み）は、A/B 仮決定**後・�
 ## 暫定停止条件（確定的収束ではない）
 
 - 目安: 最低1回のゼロベース SO で新カテゴリの案が出なければ、確定に進んでよい。
-- これは disposition（モデル依存の暫定停止）であって確定的な収束判定ではない。「収束をモデルに委ねない＝スクリプト層カウント」は hard 版（defer）の領分。新カテゴリが出続ける場合の上限・打切りは人間判断。
+- これは disposition（モデル依存の暫定停止）であって確定的な収束判定ではない。「収束をモデルに委ねない＝スクリプト層カウント」は hard な仕組み（defer）の領分。新カテゴリが出続ける場合の上限・打切りは人間判断。
 
 ## ライフサイクル上の位置づけ
 
@@ -67,7 +67,7 @@ wez notify の option C（TTY 直接書き込み）は、A/B 仮決定**後・�
 
 ## 境界（重なり回避）
 
-- `so-compare` 選択肢拡張: SO のテンプレ（道具）。本スキルは「確定前に**実 SO を1回回し証跡を残す**」起動条件＋探索木＋確定時記録。
+- `so-compare` 選択肢拡張: SO のテンプレ（ツール）。本スキルは「確定前に**実 SO を1回回し証跡を残す**」起動条件＋探索木＋確定時記録。
 - `exhaustion-before-conclusion-rule`: 傘原則。本スキルは設計ドメインの層2。Minimal discipline（結論時に未探索を明示）を設計確定局面で具体化（探索木＋DJ 単位の確定前証跡）。
 - `reframe-on-stall-rule`: 空転時の作り直し（探索中）。確定間際の空転は両者が効きうる — まず本スキルで代替を出し、なお空転なら reframe で枠ごと組み直す。
 - `question-driven-design`: 設計を質問で掘る前段。QDD 完了 ≠ 探索完了。
@@ -77,7 +77,7 @@ wez notify の option C（TTY 直接書き込み）は、A/B 仮決定**後・�
 ## 限界
 
 - 遵守はモデル依存。**確定的トリガ（hook, #24）は未実装**（spot-check 後）。発火は description マッチ＋kickoff 予防＋（plan-mode 経路の）DJ-GATE。
-- **hard 版は段階導入に移行**（旧: 全 defer）: 生成・反証の物理分離は **`oe-refute`（Stage A・engine 統合の同期反証 verb・PR #184）で着地**（生成と物理分離した独立レーンが反証）。oe-refute は exit code（survived 0 / refuted 3）を持つが Stage A では advisory（JSON verdict が正本）＝一次検証の機械義務化そのものは Stage B/C 待ち。出力差分 reject／スクリプト層カウント収束は engine verify ゲート拡張（Stage B）、決定的トリガは Stage C（#24）待ちで defer。本スキルの soft forcing はこの上で動く。
+- **hard な仕組みは段階導入に移行**（旧: 全 defer）: 生成・反証の物理分離は **`oe-refute`（Stage A・engine 統合の同期反証 verb・PR #184）で着地**（生成と物理分離した独立レーンが反証）。oe-refute は exit code（survived 0 / refuted 3）を持つが Stage A では advisory（JSON verdict が正本）＝一次検証の機械義務化そのものは Stage B/C 待ち。出力差分 reject／スクリプト層カウント収束は engine verify ゲート拡張（Stage B）、決定的トリガは Stage C（#24）待ちで defer。本スキルの soft forcing はこの上で動く。
 - episode への蒸留の追記信頼性は #159（未着手）依存。ただし**確定時証跡（手順4）は本スキルが今担保する**ので、#159 未着手でも確定前 forcing は成立する。
 
 ## 参照

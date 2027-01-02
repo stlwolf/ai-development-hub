@@ -25,7 +25,7 @@
 #       model       = stdin .model の id と display_name。**.model が object でないとき（文字列 / null /
 #                     欠落）は {} を書く**。素朴に .model.id を引くと jq が "Cannot index string with
 #                     string" で落ち、書き込み全体が失敗して既存キーの契約まで死ぬ（#327 で実測）。
-#                     display_name は 1M 版の区別（"Opus 5 (1M context)"）を末尾に持つので、消費者側で
+#                     display_name は 1M のモデルの区別（"Opus 5 (1M context)"）を末尾に持つので、消費者側で
 #                     頭から切らないこと。**id / display_name は string 以外なら空にする** — 配列や
 #                     object をそのまま保存すると、消費者側の @tsv が rc=5 で落ちて sidecar のレコード
 #                     全体（有効な ts / context_pct / pane を含む）が脱落する（#327 の実装SO 指摘）。
@@ -34,7 +34,7 @@
 #                     xhigh / max のどれかのときだけ**項目を足し、それ以外（欠落・object でない・未知の値・
 #                     文字列でない）は項目ごと出さない（いままでと同じ出力）。model と同じく、入力の形が
 #                     違っても jq 全体を落とさない。
-#   - write は atomic（同一 dir 内 temp + rename）。毎秒級 write × 別プロセス read の競合で
+#   - write は atomic（同一 dir 内 temp + rename）。毎秒程度の write × 別プロセス read の競合で
 #     consumer が半端な JSON を読まないようにする。
 #
 # 非破壊（status bar を壊さない）:

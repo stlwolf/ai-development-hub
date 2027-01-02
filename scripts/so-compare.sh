@@ -581,7 +581,7 @@ if $RUN_CODEX && ! command -v "$CODEX_CMD" &>/dev/null; then
     reject "unavailable:${CODEX_CMD}" "環境" "--claude-only で Claude のみ実行できます"
 fi
 if $RUN_CODEX && ! command -v jq &>/dev/null; then
-    reject "unavailable:jq" "環境" "Codex の道具の障害を JSONL から確認するため jq が必要です"
+    reject "unavailable:jq" "環境" "Codex のツールの障害を JSONL から確認するため jq が必要です"
 fi
 if $RUN_CLAUDE && ! command -v "$CLAUDE_CMD" &>/dev/null; then
     reject "unavailable:${CLAUDE_CMD}" "環境" "--codex-only で Codex のみ実行できます"
@@ -1611,8 +1611,8 @@ for tool in "${TOOLS_RUN[@]}"; do
         esac
         tool_status=$(grep '^tool_status=' "$meta" | cut -d= -f2 || true)
         case "$tool_status" in
-            degraded) status_label="${C_YELLOW}道具の障害を検知（通常SOには数えない）${C_RESET}" ;;
-            unknown) status_label="${C_YELLOW}道具の障害を確認できない（通常SOには数えない）${C_RESET}" ;;
+            degraded) status_label="${C_YELLOW}ツールの障害を検知（通常SOには数えない）${C_RESET}" ;;
+            unknown) status_label="${C_YELLOW}ツールの障害を確認できない（通常SOには数えない）${C_RESET}" ;;
         esac
         retry_label=""
         if [[ "${meta_retry:-}" == "1" ]]; then

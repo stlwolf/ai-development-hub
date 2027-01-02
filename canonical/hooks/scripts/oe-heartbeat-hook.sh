@@ -18,12 +18,12 @@
 #   - lease_id / generation: 環境の OE_LEASE_ID と OE_GENERATION（形が正しいときだけ）
 #   - agent: "codex"（この hook は Codex にだけ配る。ほかのエージェントに配るなら OE_HB_AGENT で上書き）
 #
-# 書くのは、ペインの主の会話（対話の画面の会話）だけである（#562 のマージ後の確かめ）。次の会話は書かない:
+# 書くのは、ペインの主の会話（対話の画面の会話）だけである（#562 のマージ後の確認）。次の会話は書かない:
 #   - サブエージェント（標準入力に agent_id がある）
 #   - 記録を持たない内部の会話（transcript_path が無い。Codex の記憶の整理などは同じプロセスの中で走り、
 #     ペインの環境を引き継ぐ）
-#   - 記録の先頭の session_meta.source が exec か、文字列でない（サブエージェント）会話（ペインから打った codex exec・
-#     so-compare の Codex のレーンなど。打ったペインの TMUX_PANE と lease の環境を引き継ぐので、書くとそのペインの
+#   - 記録の先頭の session_meta.source が exec か、文字列でない（サブエージェント）会話（ペインから実行した codex exec・
+#     so-compare の Codex のレーンなど。実行したペインの TMUX_PANE と lease の環境を引き継ぐので、書くとそのペインの
 #     拍動が2件になる）。cli・vscode など対話の画面の source は外さない（主の会話を落とさない・実装SO の指摘）
 #   lease の有無では見分けない（統括のペインの codex exec は統括の lease を引き継ぐ）。記録の先頭が読めないとき
 #   （まだ作られていない・書きかけ）・session_meta が無いときは書く（主の会話の最初の hook を落とさない）。

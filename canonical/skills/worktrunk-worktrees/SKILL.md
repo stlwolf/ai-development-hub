@@ -32,7 +32,7 @@ wt switch --create fix/#456_token_validation --base master
 wt switch --create fix/#456_token_validation --base main
 ```
 
-- `--base` 省略時はデフォルトブランチ（master または main）の最新版から作成される
+- `--base` 省略時はデフォルトブランチ（master または main）の最新のコミットから作成される
 - ブランチ名のフォーマット: `{prefix}/#{issue番号}_{簡潔な説明}`（branch-naming スキル参照）
 
 ### 作成後の位置確認

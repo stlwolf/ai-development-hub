@@ -109,8 +109,8 @@ body="${branch}"
 title="$(printf '%s' "$title" | tr -d '\033\007;' | tr '\n\r' '  ')"
 body="$(printf '%s' "$body" | tr -d '\033\007;' | tr '\n\r' '  ')"
 
-# HOME の可否は非空では足りない。HOME=/ と HOME=// は「/」直下のマーカーを拾い、相対 HOME は
-# 作業ディレクトリ配下を拾う（CWD を握れる側がデバッグを立てられる）。engine 側の
+# HOME の可否は非空では足りない。HOME=/ と HOME=// は「/」直下のマーカーを読み、相対 HOME は
+# 作業ディレクトリ配下を読む（CWD を握れる側がデバッグを立てられる）。engine 側の
 # _oe_home_usable（#341）と同じ述語を、単体配布のためインラインで持つ。
 _notify_home_usable() { case "${HOME:-}" in /|//) return 1;; /*) return 0;; *) return 1;; esac; }
 

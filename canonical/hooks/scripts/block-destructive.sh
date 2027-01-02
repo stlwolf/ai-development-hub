@@ -125,7 +125,7 @@ hfr_deny_detail() {
 }
 
 # 前提コマンドの検査。jq 不在は trap でも rc=2 へ収束するが、それだと利用者に出る
-# メッセージが「hook internal error (exit 127)」という汎用文になる。入口で明示的に
+# メッセージが「hook internal error (exit 127)」という汎用文になる。最初に明示的に
 # 検査して何が足りないかを伝える（trap は backstop として残す）。
 # **deny() は使えない** — あれは jq で JSON を組むので、jq 不在ではそれ自体が落ちる。
 require_jq() {
@@ -313,7 +313,7 @@ _cmd_push() { # $1 = 種類
   _C_DEPTH=$((_C_DEPTH + 1))
 }
 
-# 置換の閉じ。中身の最後の segment を閉じ、外側の状態に戻る。
+# 置換の終わり。中身の最後の segment を閉じ、外側の状態に戻る。
 # p/b/r/q: 中の segment（この slot で閉じたものだけ。さらに深い置換の語はそこに含まれている）
 #   の語を外側の segment の「置換の中の語」に足す（中の語も外側の引数になる）。
 #   置換を含んだ語は字面に $( ) や ` ` を残し引用扱いにする（絶対パスに見せない・既知の名前に当てない）。
@@ -631,7 +631,7 @@ cmd_scan() {
           *) _C_TOK+="$c"; i=$((i + 1)); continue ;;
         esac ;;
       r|q)
-        # 算術式の中。中身は見ず、$( ) と ` ` だけ拾う。括弧の入れ子を数え、)) か ] で抜ける。
+        # 算術式の中。中身は見ず、$( ) と ` ` だけ取り出す。括弧の入れ子を数え、)) か ] で抜ける。
         case "$c" in
           '('|'[') _C_RD=$((_C_RD + 1)); i=$((i + 1)) ;;
           ')'|']')
@@ -894,7 +894,7 @@ cmd_pick_separator() {
   deny "Command contains every control byte the hook uses as a separator; blocked conservatively: $cmd" "unanalyzable"
 }
 
-# 入口。列の深さが上限を超えたら「解析できない」として deny する（保守的）。
+# 最初に呼ぶ関数。列の深さが上限を超えたら「解析できない」として deny する（保守的）。
 cmd_analyze() { # $1 = コマンド全文, $2 = 判定の関数名
   local judge="$2" qi=0 text d seg
   if (( ${#1} > CMD_MAX_LEN )); then

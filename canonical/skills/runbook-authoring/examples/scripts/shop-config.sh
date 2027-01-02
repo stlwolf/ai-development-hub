@@ -78,7 +78,7 @@ state_problem() {
 require_basics() {
   local bad
   if ! have_tools; then
-    ng C1 '依存（diff・cmp・sha256 の道具）が無い'
+    ng C1 '依存（diff・cmp・sha256 のツール）が無い'
     exit 2
   fi
   bad=$(state_problem)
@@ -158,9 +158,9 @@ changed_keys() {
 check_prereq() {
   local worst=0 bad
   if have_tools; then
-    ok C1 '依存（diff・cmp・sha256 の道具）がある'
+    ok C1 '依存（diff・cmp・sha256 のツール）がある'
   else
-    ng C1 '依存（diff・cmp・sha256 の道具）が無い'
+    ng C1 '依存（diff・cmp・sha256 のツール）が無い'
     worst=2
   fi
   if [ -n "${SHOP_TOKEN:-}" ]; then

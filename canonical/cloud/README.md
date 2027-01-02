@@ -39,13 +39,13 @@ hook が動かないので、`careful-operations-rule.md` の Blocked の型は�
 |---|---|
 | `so-compare`・`arena-compare`（スキル）・`peer-ai-review`・`arena-perspectives`（コマンド） | `so-compare`・`arena-compare` の CLI と、Codex・Cursor の CLI |
 | `issue-debug`（コマンド） | 手順のゲートで `arena-perspectives` と `peer-ai-review` を必ず呼び、3者の合意まで求める |
-| `research-intake`（コマンド） | 入れなかった理由は、OSS の URL の分岐で引き継ぎ先のスキルを手元のホームのパスで読ませていたことだった。#703 でスキルの置き場を道具によらない書き方に直したので、一覧に入れるかは決め直せる（未決） |
+| `research-intake`（コマンド） | 入れなかった理由は、OSS の URL の分岐で引き継ぎ先のスキルを手元のホームのパスで読ませていたことだった。#703 でスキルの置き場をツールによらない書き方に直したので、一覧に入れるかは決め直せる（未決） |
 | `delegate-task`・`judgment-board-flow`・`orchestration-toolkit`・`doc-flow-guardrail` | orchestration-engine（`oe-*`）と tmux の統括の形。cloud で動く範囲は #779 の子の作業で確かめる |
 | `worktrunk-worktrees`・`branch-finish` | `wt`（Worktrunk） |
 | `sentry-investigation` | Sentry の API トークン |
 | `playwright-browser`（スキル）・`playwright-agent`（エージェント） | Playwright MCP。cloud スレッドは `.mcp.json` を読まない |
 
-## 一覧に入れたものの既知の穴
+## 一覧に入れたものの既知の問題
 
 - `oss-research-session` のエージェントの置き場の説明はホームのパスだが、`canonical/agents/oss-researcher.md` を読んで渡すフォールバックが本文にある。
 

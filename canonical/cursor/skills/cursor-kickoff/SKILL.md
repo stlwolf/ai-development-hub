@@ -28,7 +28,7 @@ depends:
 
 ## 設計方針
 
-本スキルは**新規実装ではなく wrapper / orchestrator**。Composer 2.5 が拾いきれない暗黙のお膳立てを補い、既存の汎用スキル (`question-driven-design`, `plan-to-kickoff`, `kickoff-to-plan`, `adversarial-review`) へ橋渡しする。
+本スキルは**新規実装ではなく wrapper / orchestrator**。Composer 2.5 が読み取りきれない暗黙のお膳立てを補い、既存の汎用スキル (`question-driven-design`, `plan-to-kickoff`, `kickoff-to-plan`, `adversarial-review`) へ橋渡しする。
 
 「贅肉」（解釈能力の弱さを補う冗長性）は意図的なコスト。再実装はしない。
 
