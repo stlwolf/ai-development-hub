@@ -13,7 +13,7 @@ related:
     reason: "判定の表・ゲート1 で退けた案・セカンドオピニオンの指摘と採否。本 decision は長く効く判断と理由に絞る"
   - type: reference
     ref: "docs/harness/episodes/2026-12-24-episode-766-one-pager-rendered-font-check.md"
-    reason: "測った値の出どころ（フォントの読み込み方ごとの記録・Chrome のバージョンごとの違い）"
+    reason: "測った値の出典（フォントの読み込み方ごとの記録・Chrome のバージョンごとの違い）"
 tags: [skill, html-one-pager, font, test, decision]
 ---
 
@@ -46,7 +46,7 @@ tags: [skill, html-one-pager, font, test, decision]
 
 ### 決定3（BIZ UDPGothic かどうかだけ）
 
-- 代わりに使われるフォントは、Chrome のバージョンで変わる（145 と 159 で違った）。名前を決め打ちにすると、Chrome を上げただけで落ちる。
+- 代わりに使われるフォントは、Chrome のバージョンで変わる（145 と 159 で違った）。名前を固定すると、Chrome を上げただけで落ちる。
 - 英数字のフォントまで合わせる案は、一度 plan に入れて外した。英数字のフォントを変えただけのページも落とすようになり、確かめたいことを越えるためである。
 
 ## 結果

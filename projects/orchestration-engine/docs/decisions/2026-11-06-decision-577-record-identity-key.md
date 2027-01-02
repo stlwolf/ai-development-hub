@@ -16,7 +16,7 @@ related:
     reason: "実装の分け方と、達成を見る数の確かめ方"
   - type: reference
     ref: "projects/orchestration-engine/docs/episodes/2026-11-06-episode-577-record-identity-key.md"
-    reason: "作業の記録。実機と公式の文書で確かめた事実・網羅の確かめ・SO の採否"
+    reason: "作業の記録。実機と公式の文書で確かめた事実・網羅の確認・SO の採否"
   - type: design_context
     ref: "projects/orchestration-engine/docs/decisions/2026-06-19-decision-188-identity-unification.md"
     reason: "一部を置き換える前の決定（DJ-188-3）"
@@ -46,24 +46,24 @@ tags: [orchestration, registry, identity, supervisor, delegation, decision]
 
 - **D1 `lease_id` と `generation` の記録の2段にする**（discussion の DJ-1・owner の答え: Q65「1つの ID に2つの意味を持たせない」）。`lease` は人が入れ替わっても続く持ち場（統括の `lease`・委譲1件）で、ID は ULID である。`generation` は `lease` に座った1つの会話で、交代（`oe-handoff take`）でだけ進む。宛先は `lease`、本人確認は `generation` の `binding`（claude の pid と開始時刻）で行う。
 - **D2 置き場は `~/.claude/state/oe-lease/<lease_id>.json`** で、`lease` ごとに1ファイルの中に、`lease` の表と `generation` の表を分けて持つ（DJ-2・owner の答え Q73）。書くのは verb だけで、`lease` ごとのロックの中で、`epoch` を比べてから書く（DJ-5）。
-- **D3 ペインと tmux server の pid は属性で、観測は heartbeat の sidecar に残す**（DJ-3）。sidecar の書き手は statusLine の producer だけのままにし、環境に `OE_LEASE_ID` と `OE_GENERATION` があるときだけ `lease_id` と `generation` を足す。server は、いままでどおり pid で区別する（開始時刻でも区別する案は owner の答え Q76 で外した）。heartbeat からペインを引く規則は lib の1つの関数にまとめる（計測の道具 `scripts/measure-delivery-arrival.py` は、#299 の到達率と比べる物差しを変えないために外す・owner の答え Q83）。
-- **D4 `lease` と `generation` は、server の世代やペインの生死では消さない**（DJ-4）。閉じた `lease` を、明示の掃除（`oe-lease gc`）で、一定の日数のあとに消す。heartbeat の sidecar の掃除も同じ verb で行う。gc は `oe-handoff take` のついでに走らせる。書き込みの途中の一時ファイル（`.hb.*`）が残る漏れは、heartbeat を書く側の直しとして別 issue にする（owner の答え Q78）。
-- **D5 取り合わない決まり**（DJ-5・owner の答え: Q72。下の「plan-390 のゲート3 の回答1 との関係」）。`binding` の張り替えと `generation` を進めるのは、ロックの中で `epoch` を比べる compare-and-swap で行い、1つの session_id は開いた `lease` の1か所にしか入れず、session_id を登録する操作はすべての `lease` に共通の1つのロックの中で行う。親の書き換えでも `epoch` を増やす。保証するのは正本の `binding` が1つになるまでで、同じ会話の2つ目のプロセスが起きること自体は防がない（負けた側は bind で失敗して統括の操作に進まない）。張り替えは、前の `binding` のプロセスが生きていないと機械で確かめられたときか、本人が張り替えるときだけ許す。`lease` の記録の1回の書き込みを commit point にし、board の行・registry の複製・event は、`lease` の記録から作り直せる派生の記録にする。
+- **D3 ペインと tmux server の pid は属性で、観測は heartbeat の sidecar に残す**（DJ-3）。sidecar の書き手は statusLine の producer だけのままにし、環境に `OE_LEASE_ID` と `OE_GENERATION` があるときだけ `lease_id` と `generation` を足す。server は、いままでどおり pid で区別する（開始時刻でも区別する案は owner の答え Q76 で外した）。heartbeat からペインを引く規則は lib の1つの関数にまとめる（計測のツール `scripts/measure-delivery-arrival.py` は、#299 の到達率と比べる物差しを変えないために外す・owner の答え Q83）。
+- **D4 `lease` と `generation` は、server の世代やペインの生死では消さない**（DJ-4）。閉じた `lease` を、明示の掃除（`oe-lease gc`）で、一定の日数のあとに消す。heartbeat の sidecar の掃除も同じ verb で行う。gc は `oe-handoff take` のついでに走らせる。書き込みの途中の一時ファイル（`.hb.*`）が残る漏れは、heartbeat を書く側の修正として別 issue にする（owner の答え Q78）。
+- **D5 取り合わない決まり**（DJ-5・owner の答え: Q72。下の「plan-390 のゲート3 の回答1 との関係」）。`binding` の更新と `generation` を進めるのは、ロックの中で `epoch` を比べる compare-and-swap で行い、1つの session_id は開いた `lease` の1か所にしか入れず、session_id を登録する操作はすべての `lease` に共通の1つのロックの中で行う。親の書き換えでも `epoch` を増やす。保証するのは正本の `binding` が1つになるまでで、同じ会話の2つ目のプロセスが起きること自体は防がない（負けた側は bind で失敗して統括の操作に進まない）。更新は、前の `binding` のプロセスが生きていないと機械で確かめられたときか、本人が更新するときだけ許す。`lease` の記録の1回の書き込みを commit point にし、board の行・registry の複製・event は、`lease` の記録から作り直せる派生の記録にする。
 - **D6 送る前の確かめ**（DJ-6）。`lease` → いまの `generation` → heartbeat の候補のペイン → `tmux list-panes -a` の所属 → ペインの端末のフォアグラウンドのプロセスの pid と開始時刻が `binding` と一致、の順で引き、どれかで外れたら送らない。確かめと Enter のあいだの窓は残る。別のペインに届いた取り違えは receipt で後から見つけるが、同じペインの中で会話が替わった場合は見つけられない（Enter の前の確かめ直しは owner の答え Q76 で外した）。
-- **D7 resume したセッションが自分の `lease` と `generation` を知る方法**（DJ-7・owner の答え: Q69「推測するな計測せよ」）。環境変数 → `CLAUDE_CODE_SESSION_ID` と `generation` の session_id の並びの照合 → 会話の記録にある `lease_id` を `oe-lease bind` に渡す、の順に使う。どの方法も「どの `lease` か」を決めるだけで、`binding` の張り替えは必ず D5 の条件を通す。3 だけで名乗るときは workspace の一致を確かめ、統括の `lease` なら owner の確かめを1回求める。owner の resume の打ち方は決まりにしない。I0 の計測で、id を付けた `--resume` と `--continue` のどちらでも Bash の `CLAUDE_CODE_SESSION_ID` が会話の id と一致したためである。対話の一覧から選ぶ resume は計測していない（成り立たなければ方法3 に落ちる）。
+- **D7 resume したセッションが自分の `lease` と `generation` を知る方法**（DJ-7・owner の答え: Q69「推測するな計測せよ」）。環境変数 → `CLAUDE_CODE_SESSION_ID` と `generation` の session_id の並びの照合 → 会話の記録にある `lease_id` を `oe-lease bind` に渡す、の順に使う。どの方法も「どの `lease` か」を決めるだけで、`binding` の更新は必ず D5 の条件を通す。3 だけで名乗るときは workspace の一致を確かめ、統括の `lease` なら owner の確認を1回求める。owner の resume の実行の仕方は決まりにしない。I0 の計測で、id を付けた `--resume` と `--continue` のどちらでも Bash の `CLAUDE_CODE_SESSION_ID` が会話の id と一致したためである。対話の一覧から選ぶ resume は計測していない（成り立たなければ方法3 に落ちる）。
 - **D8 退任した統括の見分け**（DJ-8）。`generation` の記録に状態（在任・退任）・退任した時刻・後任の `generation` を持ち、退任した `generation` のセッションは統括の操作に進まない。
-- **D9 生きていないことの機械の確かめ**（DJ-9）。`binding` するときにそのプロセスのコマンドが claude であることを確かめる。`binding` のプロセス（pid と、`LC_ALL=C` で取った開始時刻）が無ければ生きていない。問い合わせが失敗したときは「分からない」として張り替えない。heartbeat の古さ・画面・累積の CPU 時間では決めない。`oe-handoff retire` はこの確かめで、シェルで始まるペインの前任も閉じてよいかを判定できる。retire は引き継ぎ文書の機械の節を読まず、`lease` の記録だけで判定する。機械の節は `lease` の記録から作る表示にする（owner の答え Q84）。
+- **D9 生きていないことの機械の確かめ**（DJ-9）。`binding` するときにそのプロセスのコマンドが claude であることを確かめる。`binding` のプロセス（pid と、`LC_ALL=C` で取った開始時刻）が無ければ生きていない。問い合わせが失敗したときは「分からない」として更新しない。heartbeat の古さ・画面・累積の CPU 時間では決めない。`oe-handoff retire` はこの確認で、シェルで始まるペインの前任も閉じてよいかを判定できる。retire は引き継ぎ文書の機械の節を読まず、`lease` の記録だけで判定する。機械の節は `lease` の記録から作る表示にする（owner の答え Q84）。
 - **D10 transport は tmux の send-keys のままにする**（DJ-10・owner の答え: Q67）。Claude Code への依存を深めないので、セッション間の文を送る機能には乗らず、別の issue も起こさない。Claude Code に頼るのは、文書化された環境変数（`CLAUDE_CODE_SESSION_ID`・`CLAUDE_PID`）だけにする。
 - **D11 移行は両方書いて読む側を1つずつ切り替える**（DJ-11・owner の答え: Q66）。両方書く期間は復帰のテスト（#355 の drill）までとし、registry をキーとして読むのをやめる最後の切り替えは、そのとき一度に行ってよい。進行中の委譲は一度だけの取り込みで引き取り、`PARENT_TMUX_PANE` しか持たない子は古い宛先のまま終わらせる（owner の答え Q76 で D14 の古い子の経路を外したので、この D11 が正である）。ほかのリポジトリの統括には sync の前に知らせる。
   - （2026-11-09・PR-6 で追記）drill は 2026-11-08 に通ったが、両方書く期間はまだ終わっていない。ほかのリポジトリで PR-2 より前から動いている統括3つが `lease` を持たず、`PARENT_TMUX_PANE` だけを持つ子が5つ生きていたので、registry の両方書き・`oe-lease adopt`・`PARENT_TMUX_PANE` の注入・スキルの古い規則・`oe-report` は外さず、外す作業を #603 に移した。外したのは、書く側の無かった `/tmp/oe-parent-<N>` のフォールバックだけである。確かめた結果は episode の「I6: 外す条件を本物の記録で確かめた」、行ごとの判定は plan の「移行の終わり方」にある。
 - **D12 統括の `lease` の正本は `lease` の記録にする**（DJ-12）。board の `現統括:` の行は、`oe-handoff take` が書き続ける表示である。読み手（`oe-vitals`）と書き手（`oe-handoff take`）を同じ PR で切り替える（board schema の §9）。board の散文の形は変えない。
-- **D13 event の snapshot に `lease_id` と `generation` を足す**（DJ-13）。`binding` の張り替え（復帰）の型を足す。
+- **D13 event の snapshot に `lease_id` と `generation` を足す**（DJ-13）。`binding` の更新（復帰）の型を足す。
 - **D14 子の報告は親の `lease` へ送る**（DJ-15）。`OE_LEASE_ID` を持つ子は、親の `lease` のいまの `generation` へ送る。label は `lease` の記録から引き、pane-issue からは引かない。生の `%N` はフォールバックとして残す。`OE_LEASE_ID` を持たない古い子は D11 のとおり古い宛先のまま終わらせる（古い子も親の `lease` へ送れるようにする案は owner の答え Q76 で外した）。移行のあいだは、`#N` のラベルを `lease` の記録で引けなければ古い引き方に落とす（owner の答え Q77）。委譲固定節の「報告の宛先」の規則を、この形に置き換える。
-- **D15 送れないときの保留は、この decision では決めない**（DJ-16・owner の答え Q80）。`delivery_held` の event と、送れないときに止めて保留する動きは、#355（復帰）で拾い方と一緒に決める。送る前の確かめ（D6）で外れたときは、いまの `oe-send` と同じく失敗の終了コードで返す。
+- **D15 送れないときの保留は、この decision では決めない**（DJ-16・owner の答え Q80）。`delivery_held` の event と、送れないときに止めて保留する動きは、#355（復帰）で集め方と一緒に決める。送る前の確認（D6）で外れたときは、いまの `oe-send` と同じく失敗の終了コードで返す。
 - **D16 新しい概念は識別子で呼ぶ**（discussion の §5.0・DJ-17・owner の答え: Q71）。持ち場は `lease`（ID の項目は `lease_id`・verb は `oe-lease`。Kubernetes の Lease に合わせた。時間で期限切れにならない点は Kubernetes と違う）、その持ち場に座った会話は既存の `generation`、プロセスとの結び付きは `binding`、比べる番号は `epoch`、送れなかったことを残す events の型の名前の案は `delivery_held` である（使うかは #355 で決める）。`seat` は current_supervisor の意味から外す方向（#564）なので使わない。
-- **D17 最初の `binding` と、あとから増える session_id の書き手**（DJ-18）。起こした子と後継は、起こした側の verb（`oe-delegate`・`oe-handoff start`）が、ペインの生存を確かめる時点で、端末のフォアグラウンドのプロセスの pid と開始時刻を `binding` に書く（コマンドが claude であることを確かめ、確かめられなければ未確定で止める）。手で立てた統括は、本人が `oe-lease create --root` を打つ。session_id を登録するのは、本人が動かす `oe-lease` の verb だけで、自分の `CLAUDE_PID` が `binding` と一致するときに自分の `CLAUDE_CODE_SESSION_ID` を登録する。heartbeat の sidecar は登録の根拠にしない。
-- **D18 ペインの本人確認を1つの関数にする**（DJ-19）。tmux に固有の確かめを集めた小さな lib に置き、送信・adopt・retire・`oe-jump`・`oe-select` がそれを使う。
-- **D19 子から親への報告の入口を `oe-send --to-parent` の1本にする**（DJ-20）。PR-3 では配っているスキルの文を替え、`oe-report` と `/tmp/oe-parent-<N>` は、古い子が残っていないと確かめてから PR-6 で廃止する。（2026-11-09・PR-6 で追記）PR-6 で外したのは書く側の無い `/tmp/oe-parent-<N>` のフォールバックだけで、`oe-report` の verb は、それを呼びうる古い子が生きていたので #603 に移した。
+- **D17 最初の `binding` と、あとから増える session_id の書き手**（DJ-18）。起こした子と後継は、起こした側の verb（`oe-delegate`・`oe-handoff start`）が、ペインの生存を確かめる時点で、端末のフォアグラウンドのプロセスの pid と開始時刻を `binding` に書く（コマンドが claude であることを確かめ、確かめられなければ未確定で止める）。手で立てた統括は、本人が `oe-lease create --root` を実行する。session_id を登録するのは、本人が動かす `oe-lease` の verb だけで、自分の `CLAUDE_PID` が `binding` と一致するときに自分の `CLAUDE_CODE_SESSION_ID` を登録する。heartbeat の sidecar は登録の根拠にしない。
+- **D18 ペインの本人確認を1つの関数にする**（DJ-19）。tmux に固有の確認を集めた小さな lib に置き、送信・adopt・retire・`oe-jump`・`oe-select` がそれを使う。
+- **D19 子から親への報告の送り方を `oe-send --to-parent` の1本にする**（DJ-20）。PR-3 では配っているスキルの文を替え、`oe-report` と `/tmp/oe-parent-<N>` は、古い子が残っていないと確かめてから PR-6 で廃止する。（2026-11-09・PR-6 で追記）PR-6 で外したのは書く側の無い `/tmp/oe-parent-<N>` のフォールバックだけで、`oe-report` の verb は、それを呼びうる古い子が生きていたので #603 に移した。
 
 ## decision #188・#206・#238/#239 との関係
 
@@ -98,26 +98,26 @@ decision #188 の本文は変えず、frontmatter の `superseded_by` に「DJ-1
 discussion の §7 の探索木が正本である。要点だけを書く。
 
 - **案B（`generation` ごとの ID）**: 子の宛先が前任の `generation` を指して残る。
-- **案C（ID を作らず、掃除を直して張り替えの verb を足す）**: 「復帰は属性を書き換えるだけ」と「生きていないことを機械で確かめてから走らせる」に届かない。
+- **案C（ID を作らず、掃除を直して更新の verb を足す）**: 「復帰は属性を書き換えるだけ」と「生きていないことを機械で確かめてから走らせる」に届かない。
 - **常駐の管理プロセス**・**event の再生**・**ワークスペースへの置き場**・**長寿の中継のセッション**: それぞれ、新しい常駐を増やす・best-effort の記録に「いま」を頼る・ワークスペースをまたぐ委譲が成り立たない・中継も context を使い切る、の理由で採らなかった。
 - **配送を Claude Code のセッション間の文を送る機能へ移す**: owner が採らなかった（D10）。採っても `lease` の記録は要った。
 
 ## 帰結
 
-- 統括が交代しても、子の宛先を付け替える手（`oe-register link` を子ごとに打つ）が要らなくなる。
+- 統括が交代しても、子の宛先を付け替える手（`oe-register link` を子ごとに実行する）が要らなくなる。
 - tmux を起こし直しても、`lease` と `generation` の記録は残り、前の統括と子を ID で一覧できる。
 - `oe-handoff retire` が、シェルで始まるペインの前任を閉じてよいかを判定できる。
-- 残る穴:
-  - 送る前の確かめと Enter のあいだの窓。別のペインに届いた取り違えは receipt で後から見つけるが、同じペインの中で会話が替わった場合は見つけられない。
+- 残る抜け:
+  - 送る前の確認と Enter のあいだの窓。別のペインに届いた取り違えは receipt で後から見つけるが、同じペインの中で会話が替わった場合は見つけられない。
   - 移行のあいだ、`PARENT_TMUX_PANE` しか持たない古い子は、親の交代のあとに前任へ送るか、ペインの番号の使い回しで別人へ送りうる（D11 のとおり古い宛先のまま終わらせることの残り）。
   - 復帰の手順が出すコマンドを使わずに resume すると、環境変数（1 の方法）が入らない。そのときは session_id の照合（2 の方法）に頼る。id を付けない resume で 2 の方法が成り立つかは、実機で確かめるまで分からない。
   - `binding` の pid を持たない `lease`（取り込みで pid を取れなかった `lease`）は、生きているか分からないとして人の判断に回る。
-  - D6 の送る前の確かめと D9 の retire の判定がペインの端末のフォアグラウンドのプロセスで本人を確かめるのは、claude がフォアグラウンドのプロセスグループの長であることが前提である。非対話の wrapper（`bash -c` など）の子として claude を起こすと、フォアグラウンドのプロセスは wrapper のシェルになり、本人を確かめられない（`binding` できない・送れない・閉じてよいと判定できない）。`oe-delegate` と `oe-handoff start` は `exec` で起こすので当たらない。由来は #355 の drill で、knowledge `01M6XN85N408CMMERA12QR1C3F` にある（2026-11-09・PR-6 で足した）。
+  - D6 の送る前の確認と D9 の retire の判定がペインの端末のフォアグラウンドのプロセスで本人を確かめるのは、claude がフォアグラウンドのプロセスグループの長であることが前提である。非対話の wrapper（`bash -c` など）の子として claude を起こすと、フォアグラウンドのプロセスは wrapper のシェルになり、本人を確かめられない（`binding` できない・送れない・閉じてよいと判定できない）。`oe-delegate` と `oe-handoff start` は `exec` で起こすので当たらない。由来は #355 の drill で、knowledge `01M6XN85N408CMMERA12QR1C3F` にある（2026-11-09・PR-6 で足した）。
 - 新しい write path（`lease` の記録）が1つ増える。書き手は verb だけで、heartbeat の write path には入らない。
 
 ## 確定したときに直したこと
 
-- D1・D10・D11・D16 は owner の答え（Q65〜Q67・Q71）を入れた。D7 の resume の打ち方は、I0 の計測のあとに決める。D5 の epoch と compare-and-swap は、owner の答え（Q72）で、`lease` の記録への書き込みだけに効かせると決まった。
+- D1・D10・D11・D16 は owner の答え（Q65〜Q67・Q71）を入れた。D7 の resume の実行の仕方は、I0 の計測のあとに決める。D5 の epoch と compare-and-swap は、owner の答え（Q72）で、`lease` の記録への書き込みだけに効かせると決まった。
 - （済み・2026-11-07・PR #580）status を accepted にし、置き換えられる側の decision に印を足した。どれも本文は変えず、frontmatter の `superseded_by` か、末尾の追記の節に1つずつ書いた。
   - decision #188: 「DJ-188-3 の `oe-delegate`（tmux）の部分を、#577 の decision で置き換えた。DJ-188-1・2・4・5 は残る」。
   - decision #238/#239: 「lean の決定（新しい engine state を作らない・seat の先送り）を、identity について #577 の decision で覆した。declared・observed・producer の形は残る」。

@@ -13,13 +13,13 @@ related:
     reason: "判定の材料。設計判断 DJ-1〜DJ-7・ゲート3 のあとの補正 H1"
   - type: reference
     ref: "projects/orchestration-engine/docs/episodes/2026-11-08-episode-576-supervisor-session-name.md"
-    reason: "作業の記録。設計SO・実装SO・Copilot の採否と実物の確かめ"
+    reason: "作業の記録。設計SO・実装SO・Copilot の採否と実物での確認"
   - type: design_context
     ref: "projects/orchestration-engine/docs/decisions/2026-11-06-decision-577-record-identity-key.md"
     reason: "統括の lease（session_id と generation を持つ記録）の決定。要求の ID の材料"
   - type: future_hook
     ref: "https://github.com/stlwolf/ai-development-hub/issues/355"
-    reason: "統括の復帰。resume する id を探す工程を、名前で `claude -r` を打つだけにできる"
+    reason: "統括の復帰。resume する id を探す工程を、名前で `claude -r` を実行するだけにできる"
 tags: [orchestration, hooks, session-name, supervisor, decision]
 ---
 
@@ -55,10 +55,10 @@ tags: [orchestration, hooks, session-name, supervisor, decision]
 
 ### 決定4 受け入れ基準の書き換え（Q100）
 
-`claude -r <語>` が開く一覧は今のリポジトリのセッションだけである（公式ドキュメント https://code.claude.com/docs/en/sessions.md ）。そのため受け入れ基準を「`claude -r cockpit` で今のリポジトリの統括が並び、一覧に移ってから `Ctrl+A` を押すとほかのリポジトリの統括も並び、`claude -r "<名前>"` で直接入れる」にした。全リポジトリの統括を一度に並べる別の道具は作らない。
+`claude -r <語>` が開く一覧は今のリポジトリのセッションだけである（公式ドキュメント https://code.claude.com/docs/en/sessions.md ）。そのため受け入れ基準を「`claude -r cockpit` で今のリポジトリの統括が並び、一覧に移ってから `Ctrl+A` を押すとほかのリポジトリの統括も並び、`claude -r "<名前>"` で直接入れる」にした。全リポジトリの統括を一度に並べる別のツールは作らない。
 
 ## 当時の前提（偽になったら見直す）
 
 - `claude -r` の名前の resume と一覧の既定の範囲が、今のリポジトリとその worktree であること（Claude Code v2.1.319 で実測）。範囲が広がれば決定4 は要らなくなる。
 - UserPromptSubmit の hook が `sessionTitle` で名前を変えられ、名前が会話の記録に残ること。
-- take が代を知っている（`--generation` か board の「現統括」の行）こと。代の出どころが lease に移れば、名前の代の取り方を見直す。
+- take が代を知っている（`--generation` か board の「現統括」の行）こと。代をどこから取るかが lease に変われば、名前の代の取り方を見直す。

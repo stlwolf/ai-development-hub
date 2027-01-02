@@ -47,7 +47,7 @@ owner は判定ページ（統括が作った claude.ai の artifact・2026-10-1
 3. **`sync.sh --check` に許可規則の形の検査を足す（論点3・3A と 3B）。** Claude Code では、hub の3ファイル（手元の層・共有の層・ユーザー層）の規則について、Bash の全体を許す形（裸の `Bash`・`Bash(*)`）・`*` が末尾でない形・任意の実行や書き込みのできるプログラムに付いた末尾の `*` の前方一致の3種を見る。Codex では、`~/.codex/rules/*.rules` の短い前方一致の allow（たとえば `["git","push"]`）を見る。ほかのリポジトリの手元の層は、明示したときだけ数え、出力は手元の端末だけにする。実装は #460。
 4. **検査は警告にとどめ、終了コードを赤にしない（論点3）。** 出た警告は、sync を回した統括が owner への報告に含め、直すかは owner が決める。
 5. **実行の直前に確認へ回す仕組みは別の issue（#461）にし、本命を PreToolUse hook にする（論点4・4B）。** ここで決めたのは方向だけで、採るかどうか・3つのツールでの作り・代わりの方式は #461 で決める。Codex のいまの PreToolUse は `"ask"` に対応していないので、Codex で「確認へ回す」という目的をどう果たすかも #461 の論点になる（結果の節）。
-6. **狭める側の規則（ask・deny、Codex の `prompt`・`forbidden`）を配ることになったら、外した項目は知らせて手で消す（論点2・2B'）。** 自動では消さない。出どころが分からない項目は残す。Codex では `default.rules` と別のファイルを同じ `rules/` に置く。
+6. **狭める側の規則（ask・deny、Codex の `prompt`・`forbidden`）を配ることになったら、外した項目は知らせて手で消す（論点2・2B'）。** 自動では消さない。どこから来たか分からない項目は残す。Codex では `default.rules` と別のファイルを同じ `rules/` に置く。
 7. **検査と hook が入るまで、残っている広い規則はそのままにする。** hub と別のリポジトリの手元の層、Codex の `default.rules` の広い規則は、#460 の警告が出てから owner が個別に決める。Bash の sandbox（5E・5E'）は、試す場所を作れたら検討する候補として残す。
 8. **hub の `.claude/settings.local.json` の top-level の `defaultMode` を消す。** 統括が 2026-10-18 に消した。消す前の写しと比べて、変わったのはこの1キーだけだった。このキーは公式の `permissions.defaultMode` ではなく、しかも `auto` は手元の層からは効かない。
 
@@ -85,13 +85,13 @@ owner は判定ページ（統括が作った claude.ai の artifact・2026-10-1
 ## 結果
 
 - hub の宣言（`settings.harness.json`）は変わらない。許可規則は、これまでどおり各ツールと owner が手元とユーザー層に書く。
-- #460 で、`sync.sh --check` が Claude Code の3種の形と Codex の短い前方一致の allow を警告するようになる。警告は統括が owner への報告に含める。いまの hub の手元の層では、少なくとも5件（`Bash(git:*)`・`Bash(curl:*)`・`Bash(gh api:*)`・`Bash(python3:*)`・`Bash(bash -c ':*)`）が出るはずである。Codex の `default.rules` では2語の git の4件が出るはずである。Codex の検査に `codex execpolicy check` を使うなら、この道具は渡された引数の並びをそのまま当てるだけで、実行のときの `bash -lc` の分け方は再現しないことに注意する（discussion の論点3）。
+- #460 で、`sync.sh --check` が Claude Code の3種の形と Codex の短い前方一致の allow を警告するようになる。警告は統括が owner への報告に含める。いまの hub の手元の層では、少なくとも5件（`Bash(git:*)`・`Bash(curl:*)`・`Bash(gh api:*)`・`Bash(python3:*)`・`Bash(bash -c ':*)`）が出るはずである。Codex の `default.rules` では2語の git の4件が出るはずである。Codex の検査に `codex execpolicy check` を使うなら、このツールは渡された引数の並びをそのまま当てるだけで、実行のときの `bash -lc` の分け方は再現しないことに注意する（discussion の論点3）。
 - #461 で、実行の直前に確認へ回す hook を3つのツールで決める。決めるときの前提として次を申し送る。
   - **Codex のいまの PreToolUse は `"ask"` に対応していない。** 返すと hook の失敗として扱われ、コマンドはそのまま続く（Codex の公式の hooks の文書）。#461 の題の「確認へ回す」は、Codex の PreToolUse では、そのままの形では果たせない。PreToolUse でその呼び出しを止めるなら deny か exit 2 になり、正当な使い方をその場で通す道が無いので、誤って止める例の重さが Claude Code より大きい。確認という目的を Codex でどう果たすか（ほかの仕組みを含む）と、採るかどうかは #461 で決める。
-  - **Codex の hook は、新しく足したものと定義を変えたものは、owner が `/hooks` で信頼し直すまで動かない**（公式の hooks の文書）。起動時に警告は出るが、そのあいだその守りは抜ける。信頼し直しが要るのは変えた項目だけで、ほかの項目の信頼は残る、という読みは `openai/codex` の main のソースによるもので、手元の版では確かめていない。
+  - **Codex の hook は、新しく足したものと定義を変えたものは、owner が `/hooks` で信頼し直すまで動かない**（公式の hooks の文書）。起動時に警告は出るが、そのあいだその保護は効かない。信頼し直しが要るのは変えた項目だけで、ほかの項目の信頼は残る、という読みは `openai/codex` の main のソースによるもので、手元のバージョンでは確かめていない。
   - **Codex では、すでに動いている実行のセッションへ `write_stdin` で送った入力に PreToolUse が動き直さない。**
-  - Claude Code では、ユーザー層の hook はリポジトリの設定の `disableAllHooks: true` で切られ、入れた mod は managed でない hook の止めを置き換えられる。hook はどのツールでも、破れない境界ではなく、通常の運用での守りである。
+  - Claude Code では、ユーザー層の hook はリポジトリの設定の `disableAllHooks: true` で切られ、入れた mod は managed でない hook による停止を置き換えられる。hook はどのツールでも、破れない境界ではなく、通常の運用での保護である。
   - Cursor の hook が確認を求められるか、既存の規則より先に効くかは確かめていない。
   - discussion の 3.3 節（T0〜T5）と 3.5 節（R1〜R3）の試験は、本体を上げたときに前提が変わっていないかを見る回帰の試験として使える。
 - 検査と hook が入るまでのあいだ、残っている広い規則による危険は owner が受け入れる（決定7）。
-- 本 decision は、#385 の枝の PR に discussion・episode と一緒に入り、マージ前に着地する。
+- 本 decision は、#385 のブランチの PR に discussion・episode と一緒に入り、マージ前に着地する。

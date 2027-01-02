@@ -97,7 +97,7 @@ tags: [orchestration, succession, watchdog, statusline, heartbeat, phase5, decis
 - declared 層（board schema）で **構造・鮮度が強制**され、handoff の唯一の正本が散文から構造化 doc になる。
 - 新 engine state を作らない（C1/DJ-188-4 尊重）。seat 系の系列 PR を段階1 に持ち込まない。
 
-### 注意点・残る穴（段階1 でカバーしない）
+### 注意点・残る抜け（段階1 でカバーしない）
 
 - **defer の安全性リスク**: seat defer 下では報告は pane アドレスのまま＝stranding は「検知」されるが「予防」されない。段階0 検知が interim safety の全て。stranding が高頻度なら不足しうる → **運用観測で stranding 頻度を測り再評価**。
 - **mode2 お見合い / mode4 state 乖離 / 低 context hang**: 段階1 では取りこぼす（owner 目視）。低 context hang（プロセス生存 × context 低 × model 停止）は beat も context% も動かない。
@@ -114,7 +114,7 @@ tags: [orchestration, succession, watchdog, statusline, heartbeat, phase5, decis
 
 ### ポインタ
 
-- 段階1 実装（PR 分割 + open question 解消 + 設計 SO 反映）の committed 正本群（#250 で昇格元の working plan `.oe/plan-stage1.md` を (b) 張替。掃除後 dead-end 化しない）: Q3-Q8 の解消は本 decision の §open questions / §注意点、consumer 側の実装レベル設計判断（Q3 OS cron・Q7 閾値）と実装 SO は `projects/orchestration-engine/docs/plans/2026-07-11-plan-239-pr-b-vitals-consumer.md`、board schema（PR-C・Q8）は `projects/orchestration-engine/docs/decisions/2026-07-10-decision-238-board-schema.md`、各 PR の実装記録は `projects/orchestration-engine/docs/episodes/2026-07-10-episode-239-statusline-heartbeat-producer.md`（PR-A）/ `projects/orchestration-engine/docs/episodes/2026-07-11-episode-239-pr-b-vitals-consumer.md`（PR-B）/ `projects/orchestration-engine/docs/episodes/2026-07-10-episode-238-board-schema-validator.md`（PR-C）、設計 SO 3段の軌跡・代替案・却下根拠は `projects/orchestration-engine/docs/discussions/2026-07-12-discussion-238-239-succession-watchdog-design-rationale.md`（§4・§6）。
+- 段階1 実装（PR 分割 + open question 解消 + 設計 SO 反映）の committed 正本群（#250 で昇格元の working plan `.oe/plan-stage1.md` への参照を (b) のとおり更新。掃除後 dead-end 化しない）: Q3-Q8 の解消は本 decision の §open questions / §注意点、consumer 側の実装レベル設計判断（Q3 OS cron・Q7 閾値）と実装 SO は `projects/orchestration-engine/docs/plans/2026-07-11-plan-239-pr-b-vitals-consumer.md`、board schema（PR-C・Q8）は `projects/orchestration-engine/docs/decisions/2026-07-10-decision-238-board-schema.md`、各 PR の実装記録は `projects/orchestration-engine/docs/episodes/2026-07-10-episode-239-statusline-heartbeat-producer.md`（PR-A）/ `projects/orchestration-engine/docs/episodes/2026-07-11-episode-239-pr-b-vitals-consumer.md`（PR-B）/ `projects/orchestration-engine/docs/episodes/2026-07-10-episode-238-board-schema-validator.md`（PR-C）、設計 SO 3段の軌跡・代替案・却下根拠は `projects/orchestration-engine/docs/discussions/2026-07-12-discussion-238-239-succession-watchdog-design-rationale.md`（§4・§6）。
 - 段階0（`oe-undelivered`・報告未達検知・#241 済）: `/Users/eddy/work/repos/github.com/stlwolf/ai-development-hub.docs-#238_succession_watchdog_design/projects/orchestration-engine/docs/episodes/2026-07-09-episode-239-report-undelivered-watchdog.md`
 
 ## 段階2 の pane-capture heuristic に課す制約 — 1枚の画面から状態を決めない（#239 の判定から追記・2026-08-11）
@@ -125,7 +125,7 @@ tags: [orchestration, succession, watchdog, statusline, heartbeat, phase5, decis
 
 ### なぜ段階2 でこの制約が要るのか
 
-段階1 の拍動は **hang 検知ではなくプロセス死検知**である（§根拠「正直な残余」）[verified]。**低 context hang（プロセス生存 × context 低 × model 停止）は beat も context% も動かず**、mode2 お見合いも段階1 では取りこぼす（§結果「注意点・残る穴」）[verified]。つまり段階2 は、機械が読める既存の信号が尽きたところから始まる。**そこで最初に手が伸びるのが画面であり、最初に踏むのが「1枚の画面から状態を読む」形である。**
+段階1 の拍動は **hang 検知ではなくプロセス死検知**である（§根拠「正直な残余」）[verified]。**低 context hang（プロセス生存 × context 低 × model 停止）は beat も context% も動かず**、mode2 お見合いも段階1 では取りこぼす（§結果「注意点・残る抜け」）[verified]。つまり段階2 は、機械が読める既存の信号が尽きたところから始まる。**そこで最初に手が伸びるのが画面であり、最初に踏むのが「1枚の画面から状態を読む」形である。**
 
 ### 決定
 

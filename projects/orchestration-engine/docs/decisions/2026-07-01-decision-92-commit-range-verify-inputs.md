@@ -41,7 +41,7 @@ tags: [orchestration, verification-gate, commit-range, worker-commit, reframe, d
 
 検証ゲート v1（[2026-05-16 ADR](./2026-05-16-decision-verification-gate-design.md)）は、検証 agent（Compliance Review）へ「変更ファイル一覧」と「完了報告」を渡して実装の妥当性を評価させる。v1 はこれを **working-tree diff の推定**で得ていた（`oe_verify_prompt_build` が KVS `outputs[]`、空なら `git diff --name-only` フォールバック）。#92 はこの入力の質不足（F-SO-8: 変更ファイル per-pane 化 / F-SO-9: 完了報告の充実）を扱う。
 
-working-tree diff 推定は共有 workspace で構造的に破綻する: repo-wide `git diff` は検証対象外の dirty を拾い、commit 済みなら空になり、複数 pane 並走ではどの pane の変更か区別できない。#92 の当初 framing は「commit すると `git diff` が空になる（＝"バグ"）」だったが、これは**フレーム自体の誤り**だった（後述）。
+working-tree diff 推定は共有 workspace で構造的に破綻する: repo-wide `git diff` は検証対象外の dirty を含み、commit 済みなら空になり、複数 pane 並走ではどの pane の変更か区別できない。#92 の当初 framing は「commit すると `git diff` が空になる（＝"バグ"）」だったが、これは**フレーム自体の誤り**だった（後述）。
 
 ## 決定
 

@@ -50,7 +50,7 @@ orchestration-engine は orchestrate 対象（target）と検証者（reviewer�
 1. **正準取得チャネル**: orchestrate 対象の**完了/出力 acquisition** は「非対話 one-shot の `2>&1` transcript（stdout+stderr）を**協調 file-redirect**（per-session ログ）し、engine が `tail` で走査する」を正準ベースラインとする。target も reviewer と同じ経路へ統一する（#98）。
 2. **scrape の降格スコープ**: `wez pane capture`（2D グリッド scrape）は**非対話 target の完了 acquisition から降格**する。ただし次は scrape を機械的に継続する（降格は acquisition 限定）:
    - spawn 前 readiness 判定（`oe_board_wait_ready` / `_wez_wait_pane_ready`〔lib/spawn.sh:102-106〕。出力の非空・安定のみを見る用途）。
-   - 対話ペインへの attach（`bin/oe-capture`、#109。対話中ペインを壊さず viewport を読む独立入口）。
+   - 対話ペインへの attach（`bin/oe-capture`、#109。対話中ペインを壊さず viewport を読む独立したコマンド）。
 3. **記述軸**: 本チャネル選択を以下の軸で位置づけ、将来の進化余地を明示する（agmsg prior-art の軸）:
    - **取得 (how)**: scrape / file-redirect / 所有 subprocess / 構造化イベント。本決定は file-redirect。
    - **配送 (when)**: poll（現行・`tail` ポーリング）/ push（割込・将来）。本決定は poll 相当。

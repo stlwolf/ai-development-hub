@@ -13,7 +13,7 @@ related:
     reason: "設計判断 DJ-1〜DJ-12・ゲート1 で退けた案・設計SO の指摘と採否・測った結果・ゲート3 のあとの変更。本 decision は長く効く判断と理由に絞る"
   - type: reference
     ref: "docs/harness/episodes/2026-12-09-episode-741-ja-wording-check-hook.md"
-    reason: "実物の Claude Code で確かめた hook の入力と指摘の届き方、測った値の出どころ、語を集めた手順"
+    reason: "実物の Claude Code で確かめた hook の入力と指摘の届き方、測った値の出典、語を集めた手順"
   - type: reference
     ref: "docs/harness/decisions/2026-11-05-decision-571-term-choice-criterion.md"
     reason: "根拠の節で、言い換えを見つけたら止める hook を「機械の検査は作らない」として退けていた。本 decision はその判断を変える"

@@ -10,7 +10,7 @@ related:
     reason: "統括 succession を第一級概念に。board schema = declared 層（PR-C）"
   - type: design_context
     ref: "projects/orchestration-engine/docs/decisions/2026-07-09-decision-238-239-succession-watchdog-lean-arch.md"
-    reason: "上位アーキ（lean・declared 層 = PR-C）の committed 正本。§2 PR-C（schema/validator）・§4 Q8（置き場・粒度・advisory）相当は本 decision 自身が持つ。#250 で昇格元 working plan .oe/ref-plan-stage1.md（out-of-repo・gitignore）を (b) 張替し dead-end 化を解消。"
+    reason: "上位アーキ（lean・declared 層 = PR-C）の committed 正本。§2 PR-C（schema/validator）・§4 Q8（置き場・粒度・advisory）相当は本 decision 自身が持つ。#250 で昇格元 working plan .oe/ref-plan-stage1.md（out-of-repo・gitignore）への参照を (b) のとおり更新し dead-end 化を解消。"
   - type: reference
     ref: "projects/orchestration-engine/scripts/validate-envelope.sh"
     reason: "踏襲した validator idiom（exit code・VERBOSE・helper 構造）"
@@ -134,7 +134,7 @@ cockpit を早めに整備し運用に回して改善を続ける。
 ## 8. 関連リンク
 
 - Issue #238: https://github.com/stlwolf/ai-development-hub/issues/238
-- 段階1（PR-C = board schema）の committed 正本: 本 decision（§2 = PR-C 設計 / §4 = Q8 置き場・粒度）+ 実装記録 `projects/orchestration-engine/docs/episodes/2026-07-10-episode-238-board-schema-validator.md`。上位アーキ全体は `projects/orchestration-engine/docs/decisions/2026-07-09-decision-238-239-succession-watchdog-lean-arch.md`（#250 で昇格元 working plan `.oe/ref-plan-stage1.md` を (b) 張替）
+- 段階1（PR-C = board schema）の committed 正本: 本 decision（§2 = PR-C 設計 / §4 = Q8 置き場・粒度）+ 実装記録 `projects/orchestration-engine/docs/episodes/2026-07-10-episode-238-board-schema-validator.md`。上位アーキ全体は `projects/orchestration-engine/docs/decisions/2026-07-09-decision-238-239-succession-watchdog-lean-arch.md`（#250 で昇格元 working plan `.oe/ref-plan-stage1.md` への参照を (b) のとおり更新）
 - validator: `projects/orchestration-engine/scripts/validate-board.sh`
 - 踏襲した sibling validator: `projects/orchestration-engine/scripts/validate-envelope.sh` / `projects/orchestration-engine/scripts/validate-session-state.sh`
 

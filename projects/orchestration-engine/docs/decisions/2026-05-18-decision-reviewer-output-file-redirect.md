@@ -35,7 +35,7 @@ tags: [orchestration, mvp, step-4-4, decision, verification, reviewer-output, fi
 
 Step 4-3 ([2026-05-16-decision-verification-gate-design.md](2026-05-16-decision-verification-gate-design.md)) で検証ゲート v1 のアーキテクチャを確定した: Compliance Review only + 疎結合 skill 統合 + pane-keyed KVS + end-of-session 発火。
 
-Step 4-4 で実 agent (target = cursor-agent / composer-2、reviewer = claude / sonnet-4-6) を起動して 1 サイクル E2E 検証したところ、初回 smoke で reviewer の `@@OE_VERIFY` marker が engine に拾えず `verification_protocol_error` (`exit_without_verify_marker`) が発生した。本 ADR は 2 つの設計決定を確定する:
+Step 4-4 で実 agent (target = cursor-agent / composer-2、reviewer = claude / sonnet-4-6) を起動して 1 サイクル E2E 検証したところ、初回 smoke で reviewer の `@@OE_VERIFY` marker を engine が読み取れず `verification_protocol_error` (`exit_without_verify_marker`) が発生した。本 ADR は 2 つの設計決定を確定する:
 
 1. **reviewer の出力経路を wez pane capture から file redirect に変更**
 2. **adversarial-review skill の Status → engine marker (`@@OE_VERIFY:{pass\|fail\|warn}`) の mapping を ADR レベルで固定化** (so-compare iter2 で「task.description 依存だと運用ブレ要因」と指摘されたため)
@@ -133,7 +133,7 @@ Step 4-3 では mapping を `lib/verify.sh:oe_verify_envelope_create()` の `tas
 
 ### 実装上の反映
 
-`lib/verify.sh:oe_verify_envelope_create()` の `task.description` 末尾に上記表の自然言語版を埋め込む (現状実装と整合):
+`lib/verify.sh:oe_verify_envelope_create()` の `task.description` 末尾に上記表の自然言語で書いたものを埋め込む (現状実装と整合):
 
 ```text
 Emit exactly one of the following on a new line at the very end, immediately before exiting:

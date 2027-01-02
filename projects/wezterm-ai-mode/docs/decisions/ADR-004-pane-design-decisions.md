@@ -46,7 +46,7 @@ ADR-001 の `bin/wez` + `lib/*.sh` パターンを踏襲し、`lib/pane.sh` を�
 
 - デフォルト（`--raw` なし）: `wezterm cli get-text`（エスケープなし）+ `_wez_strip_trailing_blank`
 - `--raw`: `wezterm cli get-text --escapes`（ANSI シーケンス付き）をそのまま返す
-- `_wez_strip_ansi` 関数は用意したが Phase 1 では dormant。CSI 完全版（`?` private mode、DEC sequences 等）は将来の `--raw` 後処理オプション追加時に拡充予定
+- `_wez_strip_ansi` 関数は用意したが Phase 1 では dormant。CSI の完全な対応（`?` private mode、DEC sequences 等）は将来の `--raw` 後処理オプション追加時に拡充予定
 - so-compare レビューで CSI パターン網羅不足を指摘されており、Phase 2 での拡充が推奨
 
 ## DJ-6: send の入力制約
