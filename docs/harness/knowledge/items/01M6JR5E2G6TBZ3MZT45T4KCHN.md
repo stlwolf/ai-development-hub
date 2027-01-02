@@ -36,7 +36,7 @@ observations:
 
 **ゲート3 の答えを plan に写すときは、答えで変わる判断の語（発火の条件・対象・置き場など）で plan の全文を grep し、設計判断の節だけでなく description・受入の条件・CATALOG の行・SKILL.md の「いつ使うか」まで当たりを全部直してから実装に入る。**
 
-#565 の humanize-ja で、owner の答え（試用のあいだは名前で呼んだときだけ使う）を plan の DJ-1 に写したとき、発火の条件の行に「推敲をはっきり頼んだ依頼」も含む旧条件が残った。description・CATALOG の行・受入 A1 も旧条件のままで、A1 は旧条件で合格した。ずれは実装SO が拾い、description・CATALOG・A1 を直して A1 を回し直した。
+#565 の humanize-ja で、owner の答え（試用のあいだは名前で呼んだときだけ使う）を plan の DJ-1 に写したとき、発火の条件の行に「推敲をはっきり頼んだ依頼」も含む旧条件が残った。description・CATALOG の行・受入 A1 も旧条件のままで、A1 は旧条件で合格した。ずれは実装SO が見つけ、description・CATALOG・A1 を直して A1 を回し直した。
 
 ## なぜ非自明か
 

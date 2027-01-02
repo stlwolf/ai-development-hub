@@ -24,7 +24,7 @@ owner から URL を示された。**レビューはその直後に付いてい�
 
 **サンプルが1件しかないことに気づきにくい。** 「前回は4分、今回は12分待った、3倍だから来ない」という推論は形としてもっともらしいが、分布を1点から推定している。到着時刻のばらつきが大きい相手には当たらない。
 
-もう1つ、**確認手段の側にも穴があった**。GraphQL 経由（`gh pr view --json reviews`）では author が `copilot-pull-request-reviewer`、REST 経由では `copilot-pull-request-reviewer[bot]` と表記が違う。片方だけで判定していたので、仮に到着していても取りこぼす形になっていた。
+もう1つ、**確認手段の側にも抜けがあった**。GraphQL 経由（`gh pr view --json reviews`）では author が `copilot-pull-request-reviewer`、REST 経由では `copilot-pull-request-reviewer[bot]` と表記が違う。片方だけで判定していたので、仮に到着していても取りこぼす形になっていた。
 
 そして「来ない」の宣言は、そこで止まらない。**それを前提にした提案（ステップを省略して進める）を人に出してしまう**ので、誤りが人の判断に載る。
 
