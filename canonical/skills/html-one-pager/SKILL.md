@@ -714,6 +714,8 @@ python3 '<このスキルのフォルダ>/diagram.py' render '<Mermaid のファ
 - 読み比べ・「何もしなければ受け入れ」の印付けの部品は、まだ無い。図はデータの部品でなく本文に置くので、本文を置けない種別（認識合わせ・一覧から選ぶ・判断ボード）には図を置けない。
 - 図の見た目（`diagram.css`）は、mermaid-cli が出す SVG の class（`node`・`cluster`・`flowchart-link`・`edgeLabel` など）に頼る。Mermaid の版が上がって名前が変わると、線や字が型の色にならない。`tests/test_diagram.py` の `test_mermaid_classes` が見るのは、試験の中の描いた SVG（`tests/fixtures/small.svg`）だけなので、版を上げたら描き直して走らせる。
 - 図の箱の大きさは、描いた環境のフォントで決まる。読む画面のフォントが違うと（BIZ UDPGothic を読み込めない表示など）、字が箱からはみ出しうる。図の中の字は検索とページの中のリンクの対象にならない。
+- `diagram.py render` の `MMDC` の既定（`npx -y @mermaid-js/mermaid-cli@12`）は、描くたびに npm から mermaid-cli を取り、固定するのはメジャー版だけである。同じ Mermaid から同じ SVG を作りたいときは、版を固定して入れた mermaid-cli を `MMDC` に書く。
+- `CHROME` を渡すと、`diagram.py` は mermaid-cli の Chrome を `--no-sandbox` で起こす（root で動く入れ物の中では、sandbox のままだと起動できないため）。自分で書いた Mermaid を描くための設定で、信頼できない Mermaid を描く用途には使わない。
 - 図を広げる操作は、headless の Chrome（明るい表示・暗い表示・幅 390px の指の操作）でだけ確かめた。Safari と Firefox では確かめていない。
 - 状況の部品は、ページを出し直すときに描き直されるだけで、出来事で行を書き換える仕組みは無い。完了の行が直近2日から外れても、ページを出し直すまで残る。
 - 状況に誰も持っていない作業を入れていないか、概要の3つの見出しがそろっているかは、`check` で見ない。

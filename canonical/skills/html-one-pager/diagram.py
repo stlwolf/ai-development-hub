@@ -12,7 +12,7 @@
 
 このスクリプトは標準ライブラリだけで動く。SVG にするところだけ、Node と Chromium の上の mermaid-cli を呼ぶ。
   MMDC   mermaid-cli を呼ぶコマンド（既定: npx -y @mermaid-js/mermaid-cli@12）
-  CHROME Chrome か Chromium の実行ファイル（任意。mermaid-cli が自分の Chrome を見つけられないときに書く）
+  CHROME Chrome か Chromium の実行ファイル（任意。mermaid-cli が自分の Chrome を見つけられないときに書く。--no-sandbox で起こす）
 
 使い方:
   python3 diagram.py render <Mermaid のファイル> --id <figure の id> --caption <図が言う1つのこと> [-o <書き出す HTML>]
