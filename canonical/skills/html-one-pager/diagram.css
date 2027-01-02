@@ -4,9 +4,10 @@
 .hp-diagram { margin: 0; display: grid; gap: 10px; min-width: 0; }
 .hp-diagram-canvas { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 /* 幅は描いた幅（--w。diagram.py が書く）まで。狭い画面では 70% までしか縮めず、枠の中を横に送る（字が小さくなりすぎないため）。
-   字の大きさは mermaid-cli が字の幅を測った 16px にそろえる（変えると箱から字がはみ出す） */
+   字の大きさは mermaid-cli が字の幅を測った 16px にそろえる（変えると箱から字がはみ出す）。フォントは body から受け継ぐ
+   （page.css の決まりで、var(--font-body) は body の規則にだけ書く。tests/test_build.py の FontWeightCss がこのファイルも見る） */
 .hp-diagram-canvas svg { display: block; margin: 0 auto; width: 100%; max-width: var(--w, 100%); height: auto;
-  font-family: var(--font-body); font-size: 16px; color: var(--ink); }
+  font-size: 16px; color: var(--ink); }
 @media (max-width: 640px) { .hp-diagram-canvas svg { min-width: calc(var(--w, 0px) * .7); } }
 .hp-diagram-canvas svg text, .hp-diagram-canvas svg tspan { fill: currentColor; }
 .hp-diagram-canvas svg .node .label text, .hp-diagram-canvas svg .edgeLabel text { text-anchor: middle; }
