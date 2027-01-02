@@ -1,6 +1,6 @@
 ---
 name: c4-architecture
-description: 構造化データ（インベントリJSON・設計メモ・棚卸し結果）からC4アーキテクチャ図（Mermaid）を生成する。アーキテクチャ設計・議論時の図示、System Context / Container / Component / Deployment の作図時に使用する。graph TD + classDef 色凡例（Notion互換）、AS-IS/TO-BE 描き分け、入力契約を含む。インフラ・アプリ問わず汎用。データ収集・秘匿値スキャンは対象外。
+description: 構造化データ（インベントリJSON・設計メモ・棚卸し結果）からC4アーキテクチャ図（Mermaid）を生成する。アーキテクチャ設計・議論時の図示、System Context / Container / Component / Deployment の作図時に使用する。graph TD + classDef 色凡例（Notion互換）、AS-IS/TO-BE 描き分け、入力契約、html-one-pager のページ（見取り図・読み物）に SVG で載せるときの選び方を含む。インフラ・アプリ問わず汎用。データ収集・秘匿値スキャンは対象外。
 ---
 
 # C4 アーキテクチャ図化スキル
@@ -15,6 +15,7 @@ C4 は notation-independent な**ソフトウェアアーキテクチャ記法**
 - System Context / Container / Component / Deployment のいずれかの視点で作図するとき
 - AS-IS（現状）と TO-BE（移行後）を描き分けたいとき
 - 棚卸し結果や設計メモを、人間と LLM が同じ認識を持てる図に落とすとき
+- `html-one-pager` で見取り図や読み物のページを作り、構成要素とそのつながりを見せるとき（「ページに載せるとき」の節）
 
 ## いつ使わないか
 
@@ -457,10 +458,22 @@ C4 の価値は「人間と LLM の共通言語」であること。図が一意
 - [softaworks/agent-toolkit](https://github.com/softaworks/agent-toolkit/blob/main/skills/c4-architecture/README.md)（Mermaid C4 ネイティブ構文）— 作図のベストプラクティス（要素属性・単方向矢印・要素数上限・レベル要否・Dynamic ビュー）を流用。ただし記法は **Notion 互換のため C4 ネイティブ構文（`C4Context` 等）を使わず `graph TD` + `classDef`** にした
 - [bitsmuggler/c4-skill](https://github.com/bitsmuggler/c4-skill)（Structurizr DSL）— レンダリングが重く、収集（コードベース解析）まで含むため**不採用**。本スキルは変換レイヤーに限定する
 
+## ページに載せるとき（html-one-pager）
+
+`html-one-pager` の見取り図や読み物のページに図を置くときは、この規約で Mermaid を書き、`html-one-pager` のフォルダの `diagram.py render` で SVG の図の断片にして、本文（`--body`）に貼る。ページは Mermaid を読み込まない（artifact のサーバは Mermaid を描かない）。作り方・色の置き換え・凡例の扱いは、`html-one-pager` の SKILL.md の「図を置く」の節にある。
+
+- **レベルはページの種別で選ぶ。** 見取り図は L1 と L2 の2枚をズームの順に、読み物は論点がかかるレベルの1枚（流れの説明なら Dynamic）を、承認のページは AS-IS と TO-BE を置く。
+- **1枚の図は1つのことを言う。** そのことを1文で書き、`render` の `--caption` に渡す（図の下の題になる）。図に描くのは、その1文が頼る箱と線だけにする。
+- **色は推奨の色から選ぶ。** 「色凡例」の表の4つ（と Network Topology の例の色）は、ページの色のトークン（黄土・緑・灰・青）に置き換わり、暗い表示でも読める。ほかの色は置き換わらず、暗い表示で読めないことがある。
+- **凡例の行の色の名前は、オレンジ・黄土・緑・グレー・灰・青で書く。** `%% 凡例:` の行から、色の見本つきの凡例が図の下に作られる。線は `実線=…`・`破線=…` と書く。
+- **折り返しは `<br/>` で書く。** ページの図は自動で折り返さないので、長い名前は `<br/>` で区切る（日本語を語の途中で折らないため）。
+- Mermaid の元は、図の下に畳んで添えられる。Notion や GitHub にはそれを貼る。
+
 ## 既存スキルとの関係
 
 - **`markdown-conventions`**: Mermaid コードブロックは言語指定（` ```mermaid `）必須、箇条書きはハイフン。本スキルの出力も準拠する
 - **`spec-card`**: 設計ドキュメント（kickoff / decision 等）に C4 図を埋め込む際は spec-card のフォーマットに従う
+- **`html-one-pager`**: ページ（見取り図・読み物・承認）に図を載せるときは、上の「ページに載せるとき」の節と、`html-one-pager` の「図を置く」の節に従う
 - **`so-compare` / `arena-compare`**: 上記「往復理解テスト」で図の曖昧性を検証する手段として利用する
 
 本スキルはこれらを置き換えない。「構造化データ → C4 Mermaid 図」の変換規約に特化する。

@@ -2372,8 +2372,11 @@ class BodyLooks(unittest.TestCase):
         sec = re.search(r"^## 本文（`--body`）の見た目\n(.*?)^## ", text, re.S | re.M).group(1)
         listed = set(re.findall(r"`(hp-[a-z0-9-]+)`", sec))
         self.assertGreaterEqual(len(listed), 10)
-        with open(build.CSS, encoding="utf-8") as fh:
-            defined = set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
+        defined = set()
+        # 図の class（hp-diagram）は、図のあるページにだけ入る diagram.css が持つ
+        for css in (build.CSS, build.DIAGRAM_CSS):
+            with open(css, encoding="utf-8") as fh:
+                defined |= set(re.findall(r"\.(hp-[a-z0-9-]+)", fh.read()))
         self.assertEqual(listed - defined, set())
 
     def test_bare_rules_only_touch_elements_without_class(self):
@@ -2570,6 +2573,11 @@ class ExternalLoads(unittest.TestCase):
     def test_css_urls_without_url_function(self):
         self.check('<style>.x { background-image: image-set("https://evil.example/a.png" 1x); }</style>', 1)
         self.check('<div style="background: url(//evil.example/a.png)"></div>', 1)
+
+    def test_empty_style_attribute(self):
+        # mermaid-cli の SVG は style="" を多く持つ。空の style で落ちず、ほかの style の URL は見る
+        self.check('<p style="">a</p><p style=\'\'>b</p>', 0)
+        self.check('<p style="">a</p><div style="background:url(https://evil.example/a.png)"></div>', 1)
 
     def test_links_and_fragments_are_not_loads(self):
         self.check('<a href="https://evil.example/">リンク</a><svg><use href="#icon"/></svg>'
@@ -3790,20 +3798,20 @@ def read_file(path):
         return fh.read()
 
 
-def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_stack=MONO_STACK):
+def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_stack=MONO_STACK, diagram_css=""):
     """本文のフォントの太さの決まり（page.css の --font-body と --font-mono の注記）を破る宣言を、
     (ファイル, 選び方, 性質, 値, 理由) の並びで返す。本文のフォントになる道を body の規則からの受け継ぎだけに絞るので、
     規則の文字だけで、本文のフォントに読み込まない太さが付かないことを言える（#715 の plan の DJ-2）。"""
     errs = []
     loads = font_loads(template_text)
-    files = (("page.css", css_blocks(page_css)), ("status.css", css_blocks(status_css)))
+    files = (("page.css", css_blocks(page_css)), ("status.css", css_blocks(status_css)), ("diagram.css", css_blocks(diagram_css)))
     defs, body_rule = {}, False
     for fname, blocks in files:
         for path, decls in blocks:
             sel = " ".join(path)
             if decls is None:
                 errs.append((fname, sel, "", "", "ブロックの外の文は読めない（@import でほかの CSS を読むと、"
-                             "太さとフォントを決める場所が page.css と status.css の外に出る）"))
+                             "太さとフォントを決める場所が page.css・status.css・diagram.css の外に出る）"))
                 continue
             for prop, val in decls:
                 if prop in ("--font-body", "--font-mono"):
@@ -3872,7 +3880,7 @@ def font_rule_errors(page_css, status_css, template_text, code_texts=(), mono_st
     for fname, text in code_texts:
         for m in _FONT_CODE_RE.finditer(text):
             errs.append((fname, "%d 行目" % (text.count("\n", 0, m.start()) + 1), "", m.group(0),
-                         "太さとフォントは page.css と status.css の規則だけで指定する"))
+                         "太さとフォントは page.css・status.css・diagram.css の規則だけで指定する"))
     return errs
 
 
@@ -3896,15 +3904,17 @@ class FontWeightCss(unittest.TestCase):
     def setUpClass(cls):
         cls.page = read_file(build.CSS)
         cls.status = read_file(build.STATUS_CSS)
+        cls.diagram = read_file(build.DIAGRAM_CSS)  # 図のあるページにだけ入る CSS（#813）も同じ決まりで見る
         cls.template = read_file(build.TEMPLATE)
         # build.py のうち、本文の CSS の太さを見る区間（E-B2）は、性質の名前を読むために持つので除く。ページには何も描かない
         code, n = re.subn(r"# -+ 本文の CSS の太さ（E-B2）\n.*?(?=\n# -{10,} )", "", read_file(BUILD), flags=re.S)
         assert n == 1, "build.py の E-B2 の区間が1つでない"
-        cls.code = (("build.py", code),) + tuple((os.path.basename(p), read_file(p)) for p in (build.JS, build.TABS_JS))
+        cls.code = (("build.py", code),) + tuple((os.path.basename(p), read_file(p)) for p in (build.JS, build.TABS_JS, build.DIAGRAM_JS))
 
-    def errors(self, page=None, status=None, template=None, code=None):
+    def errors(self, page=None, status=None, template=None, code=None, diagram=None):
         return font_rule_errors(self.page if page is None else page, self.status if status is None else status,
-                                self.template if template is None else template, self.code if code is None else code)
+                                self.template if template is None else template, self.code if code is None else code,
+                                diagram_css=self.diagram if diagram is None else diagram)
 
     def test_skill_follows_the_rule(self):
         errs = self.errors()
@@ -3959,6 +3969,13 @@ class FontWeightCss(unittest.TestCase):
             ("等幅の並びを issue の本文の並びにする",
              {"page": self.page.replace(MONO_STACK, '"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace')},
              [("page.css", ":root", "--font-mono", '"IBM Plex Mono", "BIZ UDPGothic", ui-monospace, Menlo, monospace')]),
+            # 図の CSS（#813）も同じ決まりで見る。最初の版は SVG に本文のフォントを書き直していた
+            ("図の SVG のフォントを本文のフォントへ戻す",
+             {"diagram": self.diagram + "\n.hp-diagram-canvas svg { font-family: var(--font-body); }\n"},
+             [("diagram.css", ".hp-diagram-canvas svg", "font-family", "var(--font-body)")]),
+            ("図の Mermaid の元を 500 にする（本文のフォントのまま）",
+             {"diagram": self.diagram + "\n.hp-diagram-src summary { font-weight: 500; }\n"},
+             [("diagram.css", ".hp-diagram-src summary", "font-weight", "500")]),
             ("script で太さを指定する", {"code": self.code + (("page.js", 'el.style.fontWeight = "500";'),)},
              [("page.js", "1 行目", "", "fontWeight")]),
             # 実装SO（Codex）の反例。どれも、前の読み方では検査を黙って通った
@@ -4632,13 +4649,20 @@ FONT_BROKEN = "測定に失敗した"
 FONT_OTHER = "別のフォントで描かれた"
 
 # 測る本文。CDP が返すのはフォントごとの字数の合計で、どの字かは分からない。日本語の欠けがほかの字で埋め合わされないよう、
-# code と pre は日本語だけにし、記号は別の pre に分ける。font-menlo は、記号を受け持つ Menlo が環境にあるかを見る字である
+# code と pre は日本語だけにし、記号は別の pre に分ける。font-menlo は、記号を受け持つ Menlo が環境にあるかを見る字である。
+# 図（#813）は diagram.py の出力と同じ形で置く。本文に figure.hp-diagram があるので diagram.css も入り、図の下の
+# 「Mermaid の元」（diagram.css の .hp-diagram-src pre の中の code）の日本語を測れる。元は開いておく（畳むと描かれない）
 FONT_CODE = '<code id="font-code">設定の名前</code>'
 FONT_BODY = """<h2>描かれたフォントを測る本文</h2>
 <p>%s</p>
 <pre id="font-pre">整形済みの日本語</pre>
 <pre id="font-symbols">→ ≤ ●</pre>
 <p><span id="font-menlo" style="font-family: Menlo, serif">x</span></p>
+<figure class="hp-diagram" id="font-fig">
+<div class="hp-diagram-canvas"><svg id="font-fig-svg" viewBox="0 0 240 40" role="img" aria-label="図" style="--w:240px"><g class="node"><g class="label"><text x="120" y="26">図の中の字</text></g></g></svg></div>
+<figcaption>図の題</figcaption>
+<details class="hp-diagram-src" open><summary>Mermaid の元</summary><pre><code id="font-diagram-src">図の元の日本語</code></pre></details>
+</figure>
 """ % FONT_CODE
 
 FONT_SYMBOLS = "記号の pre"
@@ -4647,6 +4671,7 @@ FONT_PLACES = {
     "code": 'document.getElementById("font-code")',
     "pre": 'document.getElementById("font-pre")',
     "返答の文の欄": 'document.getElementById("hp-reply-text")',
+    "図の Mermaid の元": 'document.getElementById("font-diagram-src")',
     FONT_SYMBOLS: 'document.getElementById("font-symbols")',
 }
 FONT_JA_PLACES = [p for p in FONT_PLACES if p != FONT_SYMBOLS]
@@ -5103,7 +5128,7 @@ class RenderedFontVerdict(unittest.TestCase):
 
 
 class RenderedFonts(unittest.TestCase):
-    """等幅の部分（札・code・pre・返答の文の欄）の日本語が、実際に BIZ UDPGothic で描かれたかを、Google Fonts を読み込んだ
+    """等幅の部分（札・code・pre・返答の文の欄・図の Mermaid の元）の日本語が、実際に BIZ UDPGothic で描かれたかを、Google Fonts を読み込んだ
     ページを headless の Chrome で開いて測る（#766）。通信が要る。control の付くテストは、1か所だけ崩した写しで、この検査が
     期待した理由と場所で落ちることを確かめる。"""
 

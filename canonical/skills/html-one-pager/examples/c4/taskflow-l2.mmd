@@ -1,0 +1,39 @@
+%% C4 Container — TaskFlow
+%% 凡例: 実線=同期 / 破線=非同期・イベント / オレンジ=本システム / 緑=データ / グレー=外部
+graph TD
+    user(["👤 メンバー"])
+    admin(["👤 管理者"])
+
+    subgraph TaskFlow ["🎯 TaskFlow"]
+        spa["Web SPA<br/>(ブラウザ)"]
+        api["API サーバ<br/>(REST, アプリロジック)"]
+        worker["非同期ワーカー<br/>(通知・集計)"]
+        db[("DB<br/>(RDB)")]
+        cache[("キャッシュ<br/>(セッション)")]
+        queue[["メッセージキュー"]]
+    end
+
+    idp["IdP<br/>(OIDC SSO)"]
+    store[("オブジェクトストレージ")]
+    mail["メール配信"]
+    chat["チャット通知"]
+
+    user -->|HTTPS| spa
+    admin -->|HTTPS| spa
+    spa -->|JSON / HTTPS| api
+    api -->|OIDC| idp
+    api -->|SQL| db
+    api -->|GET / SET| cache
+    api -->|S3 API| store
+    api -->|enqueue| queue
+    queue -->|dequeue| worker
+    worker -->|SQL| db
+    worker -->|API| mail
+    worker -.->|Webhook| chat
+
+    classDef focus fill:#FFE4B5,stroke:#FF8C00,stroke-width:2px,color:#000
+    classDef data fill:#E8F5E9,stroke:#2E7D32,color:#000
+    classDef ext fill:#ECEFF1,stroke:#607D8B,color:#000
+    class spa,api,worker focus
+    class db,cache,queue data
+    class idp,store,mail,chat ext
