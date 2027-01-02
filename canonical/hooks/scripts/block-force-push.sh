@@ -178,8 +178,10 @@ trap on_unexpected_exit EXIT
 # 走査器は文字列を1回だけ通す（各周回で必ず位置が進む）。扱うのは、引用符（'…'・"…"・
 # $'…'）、$( )（文脈を積んで同じ走査で segment にする）、` `（bash と同じく、先に閉じの ` までを
 # 切り出し、\ を解いてから、その文字列を走査する。#858）、$(( )) と (( )) と $[ ]
-# （算術式。中の $( ) と ` ` だけ見る）、${ }（引用符と ${ の入れ子を追い、1 token に残す。
-# 中の $( ) は見る）、# の注釈（語の先頭だけ）、heredoc（区切り語の引用の有無・<<- のタブ・
+# （算術式。中の $( ) と ` ` だけ見る。)) が隣り合って閉じない $(( と (( は、bash と同じくコマンドとして
+# 読む。#858）、配列の添字（a[…]= と a=([…]=…)。中の $( ) と ` ` だけ見る。#858）、
+# ${ }（引用符と ${ の入れ子を追い、1 token に残す。中の $( ) は見る）、# の注釈（語の先頭だけ）、
+# heredoc（区切り語の引用の有無・<<- のタブ・
 # 引用なしの本文の \ と改行の連結）、転送（演算子と相手を token から除く）、\ と改行の連結
 # である。変数・glob・標準入力・alias で決まる対象や brace expansion などは扱わない（careful-operations-rule
 # で、エージェントが自分で止める）。
@@ -220,8 +222,12 @@ _C_RE_AR=$'^[^()$`]*'                        # $(( )) / (( )) の中: ( ) $ ` �
 _C_RE_AQ=$'^[^][$`]*'                        # $[ ] の中: [ ] $ ` 以外
 _C_RE_BT=$'^[^\\`]*'                         # ` ` の中身の切り出し: \ ` 以外
 _C_RE_VB=$'^[^}{$`"\'\\\\]*'                 # ${ } の中（引用の外）: } { $ ` " ' \ 以外
-_C_RE_PL=$'^[^ \t\n\\\'"$`#&|;(){}!<>]*'     # 引用符の外: 区切り・引用・転送などの記号以外
-_C_SET_MT=$'\n\\\'"$`#&|;(){}!<>'             # 引用符の外で「語と空白だけの並び」を止める記号（空白とタブは含めない）
+_C_RE_PL=$'^[^ \t\n\\\'"$`#&|;(){}!<>[]*'    # 引用符の外: 区切り・引用・転送などの記号と [ 以外
+_C_SET_MT=$'\n\\\'"$`#&|;(){}!<>['            # 引用符の外で「語と空白だけの並び」を止める記号（空白とタブは含めない）
+_C_RE_FC=$'^[^][(){}$\'"\\`]*'                # 対応する閉じを探すとき: 括弧と引用の記号・$・\ 以外
+_C_RE_PB=$'^[^ \t\n\\\'"$`#&|;(){}!<>]*'     # _C_RE_PL に [ を含めたもの（添字の開きが来えない所で使う）
+_C_RE_SB="^\\[[A-Za-z0-9_@*+./%:,^~?-]*\\]${_C_RE_PB#^}"   # どう読んでも同じになる [ … ]（a[1]=x・a[i+1]・[a-z]*）
+_C_RE_ID='^[A-Za-z_][A-Za-z0-9_]*$'           # 変数名
 
 # 区切りのバイトの候補（制御文字）。コマンド全文に現れないものを cmd_analyze が選ぶ。
 _CMD_US_CANDIDATES=$'\037\036\035\034\001\002\003\004\005\006\016\017\020\021\022\023\024\025\026\027\030\031\032'
@@ -254,6 +260,9 @@ _C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_
 # _C_HB = いまの文脈で積んだ heredoc が、待ち行列の何番目から始まるか。置換の中の改行で読むのは
 # その置換の中で積んだ分だけで、外側の行の heredoc は、外側の改行まで待つ（#858）。
 _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=(); _C_HB=0; _C_ST_HB=()
+# _C_CA = 開いている a=( の位置。「文脈の深さ:( の入れ子の数」を空白でつなぎ、末尾がいちばん内側。
+# _C_AT・_C_NX = _cmd_find_close が見つけた閉じの位置と、その次の文字。_C_FCN = 探すのに使った歩数。
+_C_CA=''; _C_AT=0; _C_NX=''; _C_FCN=0
 
 # 今の token を segment に加える。転送の相手（_C_DROP=1）なら捨てる。
 _cmd_tok_end() {
@@ -396,6 +405,124 @@ _cmd_backtick() { # $1 = いまの状態（二重引用符の中なら "）
   _cmd_pop
 }
 
+# 位置 i（開きの次）から、対応する閉じを探す。見つけたら位置を _C_AT に、その次の文字を _C_NX に入れて 0、
+# 無ければ 1 を返す。i と buf は動かさない（同じ名前のローカル変数に写して使う）。bash が語の範囲を
+# 決めるときと同じく、引用符と置換の中は飛ばし、注釈や heredoc は見ない。
+# 歩数の合計に上限を置く。入れ子の (( は1段ごとに探し直すので、上限が無いと長さの2乗の時間がかかる。
+_cmd_find_close() { # $1 = 開きの文字（引用符なら空）, $2 = 閉じの文字, $3 = 引用符と置換の入れ子の深さ
+  local i=$i base=$base buf="$buf" lv="${3:-0}" rd=0 re="$_C_RE_FC" ch nx op cl
+  if (( lv > CMD_MAX_NEST )); then
+    deny "Command nesting too deep to analyze (substitutions nested over ${CMD_MAX_NEST} levels); blocked conservatively: $cmd" "nesting-limit"
+  fi
+  case "$2" in "'") re="$_C_RE_SQ" ;; '`') re="$_C_RE_BT" ;; esac
+  while (( i < n )); do
+    _C_FCN=$((_C_FCN + 1))
+    if (( _C_FCN > CMD_MAX_LEN )); then
+      deny "Too many nested parentheses or brackets to analyze; blocked conservatively: $cmd" "nesting-limit"
+    fi
+    _cmd_fill $((_C_WIN + 3))
+    [[ "${buf:i-base:_C_WIN}" =~ $re ]]
+    i=$((i + ${#BASH_REMATCH[0]}))
+    ch="${buf:i-base:1}"; nx="${buf:i-base+1:1}"; i=$((i + 1))
+    if [[ "$ch" == "$2" ]]; then
+      if (( rd == 0 )); then _C_AT=$((i - 1)); _C_NX="$nx"; return 0; fi
+      rd=$((rd - 1)); continue
+    fi
+    if [[ "$2" == "'" ]]; then continue; fi
+    if [[ "$ch" == "\\" ]]; then i=$((i + 1)); continue; fi
+    if [[ "$2" == '`' ]]; then continue; fi
+    op=''; cl=''
+    case "$ch" in
+      '`'|'"') cl="$ch" ;;
+      "'") if [[ "$2" != '"' ]]; then cl="'"; fi ;;
+      '$') case "$nx" in '(') op='('; cl=')' ;; '{') op='{'; cl='}' ;; '[') op='['; cl=']' ;; esac ;;
+      "$1") rd=$((rd + 1)) ;;
+    esac
+    if [[ -n "$cl" ]]; then
+      if [[ "$ch" == '$' ]]; then i=$((i + 1)); fi
+      if ! _cmd_find_close "$op" "$cl" $((lv + 1)); then return 1; fi
+      i=$((_C_AT + 1))
+    fi
+  done
+  return 1
+}
+
+# $(( か (( の中身（頭は $1）が算術式なら 0。bash は、中身の括弧の対応が取れて )) が隣り合って閉じるときだけ
+# 算術式とし、それ以外（$((cmd) ) や ((cmd); cmd)）は、中の ( ) をサブシェルとして実行する（#858）。
+# 閉じが無い行は構文の誤りで実行されないので、算術式としておく。
+_cmd_is_arith() {
+  local i=$1
+  if _cmd_find_close '(' ')'; then [[ "$_C_NX" == ')' ]]; return; fi
+  return 0
+}
+
+# $( か $(( を読む（i は $ の位置）。算術式の中（r と q）では、字面を語に足さない。
+# 算術式でない $((…) …) は、bash が先に閉じの ) までを切り出してから読むので、同じ順で読む。中で開いた
+# heredoc は、バッククォートと同じく、その中で終わる（$((1) + (2<<1)) の << を後ろの行まで持ち出さない。#858）。
+# shellcheck disable=SC2016  # '$(' などは語の字面に残す文字列で、展開させない
+_cmd_dollar_paren() {
+  local lit='$(' kind=p at=-1 sub
+  if [[ "${buf:i-base+2:1}" == '(' ]]; then
+    if _cmd_is_arith $((i + 3)); then
+      lit='$(('; kind=r
+    else
+      i=$((i + 2)); if _cmd_find_close '(' ')'; then at=$_C_AT; fi; i=$((i - 2))
+    fi
+  fi
+  case "$st" in r|q) ;; *) _C_TOK+="$lit" ;; esac
+  _cmd_push "$kind"; i=$((i + ${#lit}))
+  if (( at >= 0 )); then
+    sub="${s:i:at-i}"; i=$((at + 1))
+    _cmd_scan_text "$sub"
+    _cmd_heredoc_drop
+    _cmd_pop
+  fi
+}
+
+# いま a=( … ) の中（その ( ) の直下）なら 0。
+_cmd_in_compound() {
+  [[ -n "$_C_CA" && "$_C_CA" == *" $_C_DEPTH:$_C_RD" ]]
+}
+
+# 位置 i の [ が、bash が ] までを1語に読む添字の開きなら 0。コマンドの位置の a[ と、a=( の中の語の頭の [ である
+# （echo a[ や declare a[ は違う）。前に並ぶ語は、予約語と代入だけであることを見る。
+_cmd_at_subscript() {
+  local us="$CMD_US" lead='then|do|else|elif|if|while|until|time|coproc'
+  if [[ "$_C_TOKQ" != 0 || "$_C_DROP" != 0 || -n "${_C_PTOK[_C_SL]}" ]]; then return 1; fi
+  if (( ${#_C_TOK} == 0 )); then _cmd_in_compound; return; fi
+  # 長い語を [ のたびに写さないように、長さを先に見る（変数名がこの長さになることはない）
+  if (( ${#_C_TOK} > _C_WIN )) || [[ ! "$_C_TOK" =~ $_C_RE_ID ]]; then return 1; fi
+  if (( _C_SEGN == 0 )); then return 0; fi
+  # 前の語をまとめて見直すので、数に上限を置く（上限が無いと、代入を並べた行で長さの2乗の時間がかかる）
+  if (( _C_SEGN > CMD_MAX_RESCANS )); then return 1; fi
+  lead="^(($lead|[A-Za-z_][A-Za-z0-9_]*(\\[[^$us]*\\])?\\+?=[^$us]*)$us)*\$"
+  [[ "${_C_PSEG[_C_SL]}$_C_SEG$us" =~ $lead ]]
+}
+
+# [ を読む（i は [ の位置）。添字なら ] までを1語の続きとし、中身は $( ) と ` ` だけ見る。中の << や # を
+# heredoc や注釈と読むと、後ろの行を飲み込む（#858）。
+_cmd_bracket() {
+  local at sub
+  _C_WB=0
+  if [[ "${buf:i-base:_C_WIN}" =~ $_C_RE_SB ]]; then
+    _C_TOK+="${BASH_REMATCH[0]}"; i=$((i + ${#BASH_REMATCH[0]}))
+    return 0
+  fi
+  i=$((i + 1))
+  if _cmd_at_subscript && _cmd_find_close '[' ']'; then
+    at=$_C_AT; sub="${s:i:at-i}"; i=$((at + 1))
+    _C_TOK+='['; _cmd_push q; _C_Q=h
+    _cmd_scan_text "$sub"
+    _C_TOK=''; _C_TOKQ=0
+    _cmd_pop
+  else
+    # この語にはもう [ があるので、後ろの [ が添字の開きになることはない。まとめて進む
+    _cmd_fill $((_C_WIN + 3))
+    [[ "${buf:i-base:_C_WIN}" =~ $_C_RE_PB ]]
+    _C_TOK+="[${BASH_REMATCH[0]}"; i=$((i + ${#BASH_REMATCH[0]}))
+  fi
+}
+
 # 今の token が数字だけなら fd 番号（2>&1 の 2）なので捨てる。それ以外は普通に終える。
 _cmd_tok_fd_end() {
   if [[ "$_C_TOKQ" == 0 && "$_C_TOK" =~ ^[0-9]+$ ]]; then
@@ -424,6 +551,8 @@ _cmd_redirect() {
       case "${buf:i-base:1}" in
         '<')
           i=$((i + 1)); _cmd_skip_cont
+          # a=( … ) の中に heredoc は書けない（構文の誤りになり、次の行から実行が続く）
+          if _cmd_in_compound; then return 0; fi
           if [[ "${buf:i-base:1}" == '<' ]]; then i=$((i + 1)); _C_DROP=1; else _cmd_heredoc_start; fi
           return 0
           ;;
@@ -612,7 +741,7 @@ cmd_scan() {
   _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; _C_Q="${3:-}"; _C_DROP=0; _C_DEPTH=0; _C_RD=0; _C_WB=1
   _C_SL=0; _C_PSEG=(''); _C_PDEF=(''); _C_PTOK=(''); _C_PIN=(''); _C_PINN=(0)
   _C_ST_SEGN=(); _C_ST_DEFERN=(); _C_ST_TOKQ=(); _C_ST_Q=(); _C_ST_KIND=(); _C_ST_DROP=(); _C_ST_RD=(); _C_ST_SL=()
-  _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=(); _C_HB=0; _C_ST_HB=()
+  _C_HD_WORD=(); _C_HD_Q=(); _C_HD_STRIP=(); _C_HB=0; _C_ST_HB=(); _C_CA=''
   _cmd_scan_text "$1"
   # h モードの外側（heredoc の本文そのもの）はデータなので segment にしない。
   if [[ "$_C_Q" == h ]]; then _C_TOK=''; _C_TOKQ=0; _C_SEG=''; _C_SEGN=0; _C_DEFER=''; _C_DEFERN=0; fi
@@ -722,10 +851,7 @@ _cmd_scan_text() {
           '`') _C_TOK+='`'; i=$((i + 1)); _cmd_backtick "$st"; continue ;;
           '$')
             nx="${buf:i-base+1:1}"
-            if [[ "$nx" == '(' ]]; then
-              if [[ "${buf:i-base+2:1}" == '(' ]]; then _C_TOK+='$(('; _cmd_push r; i=$((i + 3)); else _C_TOK+='$('; _cmd_push p; i=$((i + 2)); fi
-              continue
-            fi
+            if [[ "$nx" == '(' ]]; then _cmd_dollar_paren; continue; fi
             if [[ "$nx" == '{' ]]; then _C_TOK+='${'; _cmd_push v; _C_TOKQ=1; i=$((i + 2)); continue; fi
             if [[ "$nx" == '[' ]]; then _C_TOK+='$['; _cmd_push q; i=$((i + 2)); continue; fi
             _C_TOK+='$'; i=$((i + 1)); continue ;;
@@ -746,7 +872,7 @@ _cmd_scan_text() {
           '$')
             nx="${buf:i-base+1:1}"
             if [[ "$nx" == '(' ]]; then
-              if [[ "${buf:i-base+2:1}" == '(' ]]; then _cmd_push r; i=$((i + 3)); else _cmd_push p; i=$((i + 2)); fi
+              _cmd_dollar_paren
             elif [[ "$nx" == '[' ]]; then
               _cmd_push q; i=$((i + 2))
             else
@@ -767,8 +893,7 @@ _cmd_scan_text() {
           '$')
             nx="${buf:i-base+1:1}"
             if [[ "$nx" == '{' ]]; then _C_TOK+='${'; _C_RD=$((_C_RD + 1)); i=$((i + 2))
-            elif [[ "$nx" == '(' ]]; then
-              if [[ "${buf:i-base+2:1}" == '(' ]]; then _C_TOK+='$(('; _cmd_push r; i=$((i + 3)); else _C_TOK+='$('; _cmd_push p; i=$((i + 2)); fi
+            elif [[ "$nx" == '(' ]]; then _cmd_dollar_paren
             elif [[ "$nx" == '[' ]]; then _C_TOK+='$['; _cmd_push q; i=$((i + 2))
             else _C_TOK+='$'; i=$((i + 1)); fi
             ;;
@@ -816,9 +941,7 @@ _cmd_scan_text() {
         nx="${buf:i-base+1:1}"
         case "$nx" in
           "'") _C_Q=a; _C_TOKQ=1; _C_WB=0; i=$((i + 2)) ;;
-          '(')
-            if [[ "${buf:i-base+2:1}" == '(' ]]; then _C_TOK+='$(('; _cmd_push r; i=$((i + 3)); else _C_TOK+='$('; _cmd_push p; i=$((i + 2)); fi
-            ;;
+          '(') _cmd_dollar_paren ;;
           '{') _C_TOK+='${'; _cmd_push v; _C_TOKQ=1; i=$((i + 2)) ;;
           '[') _C_TOK+='$['; _cmd_push q; i=$((i + 2)) ;;
           *) _C_TOK+='$'; _C_WB=0; i=$((i + 1)) ;;
@@ -849,16 +972,19 @@ _cmd_scan_text() {
         ;;
       ';') _cmd_seg_end; i=$((i + 1)) ;;
       '(')
-        if (( _C_WB == 1 )) && [[ "${buf:i-base+1:1}" == '(' ]]; then
+        if (( _C_WB == 1 )) && [[ "${buf:i-base+1:1}" == '(' ]] && _cmd_is_arith $((i + 2)); then
           # 行の先頭の (( … )) は算術式のコマンド
           _cmd_seg_end; _cmd_push r; i=$((i + 2))
         else
-          # サブシェルの開き。置換の中では ( ) の入れ子を数え、対応する ) で置換を閉じない
+          # サブシェルか a=( の開き。置換の中では ( ) の入れ子を数え、対応する ) で置換を閉じない
+          case "$_C_TOK" in *=) nx='=' ;; *) nx='' ;; esac
           _cmd_seg_end; _C_RD=$((_C_RD + 1)); i=$((i + 1))
+          if [[ -n "$nx" ]]; then _C_CA+=" $_C_DEPTH:$_C_RD"; fi
         fi
         ;;
       ')')
         if (( _C_RD > 0 )); then
+          if [[ -n "$_C_CA" ]]; then _C_CA="${_C_CA%" $_C_DEPTH:$_C_RD"}"; fi
           _C_RD=$((_C_RD - 1)); _cmd_seg_end
         elif (( _C_DEPTH > 0 )) && [[ "${_C_ST_KIND[_C_DEPTH-1]}" == p ]]; then
           _cmd_pop
@@ -867,6 +993,7 @@ _cmd_scan_text() {
         fi
         i=$((i + 1))
         ;;
+      '[') _cmd_bracket ;;
       '{'|'}') _cmd_tok_end; _C_WB=0; i=$((i + 1)) ;;
       '!')
         if (( _C_WB == 1 )); then _C_WB=0; i=$((i + 1)); else _C_TOK+='!'; i=$((i + 1)); fi
@@ -996,7 +1123,7 @@ cmd_analyze() { # $1 = コマンド全文, $2 = 判定の関数名
     deny "Command too long for the safety hook to analyze (${#1} > ${CMD_MAX_LEN}). If it writes a file, use your file-editing tool instead of a shell heredoc; otherwise split it into smaller commands. Blocked conservatively." "too-long"
   fi
   cmd_pick_separator "$1"
-  CMD_QUEUE=("$1"); CMD_QDEPTH=(0); CMD_QMODE=('')
+  CMD_QUEUE=("$1"); CMD_QDEPTH=(0); CMD_QMODE=(''); _C_FCN=0
   while (( qi < ${#CMD_QUEUE[@]} )); do
     text="${CMD_QUEUE[qi]}"; d="${CMD_QDEPTH[qi]}"
     if (( d > CMD_MAX_DEPTH )); then

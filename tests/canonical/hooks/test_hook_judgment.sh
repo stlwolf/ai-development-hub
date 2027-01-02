@@ -330,6 +330,36 @@ t B deny bd rm-destructive "echo \"\$(cat <<EOF${NL}body${NL}E\\${NL}O\\${NL}F) 
 t B deny bd rm-destructive "echo \"\$(cat <<EOF${NL}body${NL}EOF) \" \\${NL} x${NL}rm -rf ~${NL}"
 t B deny bd rm-destructive "echo \$(cat <<'A' <<'B'${NL}a${NL}A${NL}b${NL}B)${NL}rm -rf ~${NL}"
 t B deny bd unanalyzable "echo \$(cat <<'A' <<'B'${NL}a${NL}A)${NL}it's${NL}B${NL}rm -rf ~${NL}"
+# $(( と (( は、)) が隣り合って閉じるときだけ算術式で、それ以外は中のサブシェルを実行する（#858）
+t B deny bd rm-destructive 'echo $((rm -rf ~) )'
+t B deny fp force-push 'echo $((git push --force) )'
+t B deny bd rm-destructive 'echo $((rm -rf ~); echo x)'
+t B deny bd rm-destructive 'echo "$((rm -rf ~) )"'
+t B deny bd rm-destructive 'echo $((rm -rf ~) | (cat))'
+t B deny bd rm-destructive 'echo $(((rm -rf ~) ) )'
+t B deny bd rm-destructive "echo \$((echo ')' ; rm -rf ~) )"
+t B deny bd rm-destructive 'echo $((echo "$(echo ")")"; rm -rf ~) )'
+t B deny bd rm-destructive 'echo $(( $((rm -rf ~) ) + 1 ))'
+t B deny bd rm-destructive 'echo ${x:-$((rm -rf ~) )}'
+t B deny bd rm-destructive "cat <<E${NL}\$((rm -rf ~) )${NL}E"
+t B deny bd rm-destructive '((rm -rf ~) )'
+t B deny fp force-push '((git push --force); echo x)'
+t B deny bd rm-destructive 'if ((rm -rf ~) ); then :; fi'
+# 算術式でない $((…) …) の中で開いた heredoc は、その中で終わる（#858）
+t B deny bd rm-destructive "echo \$((1) + (2<<1))${NL}rm -rf ~${NL}"
+# 配列の添字の中の << と # は、heredoc でも注釈でもない（#858）
+t B deny bd rm-destructive "a[1<<2]=1${NL}rm -rf ~"
+t B deny fp force-push "a[1<<2]=1${NL}git push --force"
+t B deny bd rm-destructive "a[1 << 2]+=1${NL}rm -rf ~"
+t B deny bd rm-destructive "a[x|1<<2]=1${NL}rm -rf ~"
+t B deny bd rm-destructive "a[b[1]<<2]=1${NL}rm -rf ~"
+t B deny bd rm-destructive "x=1 a[1]=2 b[1<<2]=1${NL}rm -rf ~"
+t B deny bd rm-destructive "if true; then a[1<<2]=1${NL}fi${NL}rm -rf ~"
+t B deny bd rm-destructive "a=([1<<2]=x)${NL}rm -rf ~"
+t B deny bd rm-destructive "declare -a a=(${NL}[1<<2]=x${NL})${NL}rm -rf ~"
+t B deny bd rm-destructive 'declare -A a; a[x #]=1; rm -rf ~'
+t B deny bd rm-destructive 'declare -A a; a=([x #]=1); rm -rf ~'
+t B deny bd rm-destructive 'a["]"<<$(rm -rf ~)]=1'
 
 echo "[C] 安全な形の守り（今 allow・変更後も allow）"
 t C allow bd - "echo 'rm -rf /'"
@@ -363,6 +393,15 @@ t C allow bd - "(cat <<'EOF'${NL}EOF)${NL}rm -rf /${NL}EOF${NL})"
 t C allow bd - "echo \`cat <<'EOF'${NL}EOF)${NL}rm -rf /${NL}EOF${NL}\`"
 t C allow bd - "cat <<'X' \$(cat <<'EOF'${NL}body${NL}EOF)${NL}rm -rf /${NL}X"
 t C allow fp - "echo \"\$(cat <<'EOF'${NL}see EOF) and${NL}git push --force${NL}EOF${NL})\""
+t C allow bd - "echo \$((cat <<'E'${NL}rm -rf /${NL}E${NL}) )"
+t C allow bd - "echo \$((echo 'rm -rf /') )"
+t C allow bd - 'x=$(( (1<<2) + (3) )); (( x > (1<<2) )) && rm -rf node_modules'
+t C allow bd - 'for ((i=0; i<(1<<2); i++)); do rm -rf node_modules; done'
+t C allow bd - 'a[1<<2]=1; a["x y"]=2; b=([1<<2]=x "y#") && rm -rf node_modules'
+t C allow bd - "a=(x) cat a[1 <<'E'${NL}rm -rf /${NL}E"
+t C allow bd - "grep 'a[' <<'E'${NL}rm -rf /${NL}E"
+t C allow bd - "[ -n x ] <<'E'${NL}rm -rf /${NL}E"
+t C allow bd - "declare a[1<<2]=1${NL}rm -rf /${NL}2]=1"
 t C allow bd - 'cd x && rm -rf node_modules'
 t C allow bd - 'rm -rf node_modules > "/tmp/log"'
 t C allow bd - 'rm -rf node_modules >/tmp/log'
